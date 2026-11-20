@@ -50,3 +50,21 @@ def test_active_camry_command_serializes(curvature):
     True, state, vm, params, False, curvature, False, .22, None, None, None)
   with car.CarControl.from_bytes(command.to_bytes()) as decoded:
     assert decoded.actuators.steer == pytest.approx(command.actuators.steer)
+
+
+@pytest.mark.parametrize("speed,feedback_gain", [
+  (1.5, 120.0 + (11.775 / 1.5) ** 2),
+  (3.0, 30.0 + (11.55 / 3.0) ** 2),
+  (4.0, .5 * (20.75 + (11.4 / 4.0) ** 2 + 1.0 + (14.2 / 4.0) ** 2)),
+  (5.0, 1.0 + (14.0 / 5.0) ** 2),
+  (10.0, 1.0 + (13.0 / 10.0) ** 2),
+])
+@pytest.mark.parametrize("curvature", [-.0004, .0004])
+def test_camry_crawl_feedback_fades_into_frogpilot(speed, feedback_gain, curvature):
+  ctrl = controller()
+  cs = State(vEgo=speed, steeringAngleDeg=0., steeringPressed=False, steeringTorque=0.)
+  vm = State(calc_curvature=lambda angle, speed, roll: 0.)
+  steer, _, state = ctrl.update(True, cs, vm, State(angleOffsetDeg=0., roll=0.), False,
+                                curvature, False, .22, None, None, None)
+  assert state.p == pytest.approx(feedback_gain * curvature * speed ** 2)
+  assert steer * curvature < 0

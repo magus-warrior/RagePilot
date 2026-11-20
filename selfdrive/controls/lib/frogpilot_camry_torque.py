@@ -5,6 +5,7 @@ from collections import deque
 
 from cereal import log
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.common.numpy_fast import interp
 from openpilot.selfdrive.car.interfaces import FRICTION_THRESHOLD
 from openpilot.selfdrive.controls.lib.drive_helpers import MIN_SPEED, get_friction
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
@@ -25,6 +26,9 @@ from openpilot.selfdrive.controls.lib.vehicle_model import ACCELERATION_DUE_TO_G
 
 LOW_SPEED_X = [0, 10, 20, 30]
 LOW_SPEED_Y = [15, 13, 10, 5]
+
+CRAWL_KP_SPEEDS = (1.0, 1.5, 2.0, 3.0, 5.0)
+CRAWL_KP = (250.0, 120.0, 65.0, 30.0, 11.5)
 
 MAX_LAT_JERK_UP = 2.5            # m/s^3
 
@@ -120,6 +124,15 @@ class FrogPilotCamryTorque(LatControl):
       setpoint = lat_delay * desired_lateral_jerk + expected_lateral_accel
       error = setpoint - measurement
       error_lsf = error + low_speed_factor / self.torque_params.kp * error
+
+      # Restore the Camry's previous proportional feedback at crawl speeds.
+      # Fade to the normal FrogPilot response before the integrator becomes active.
+      if CS.vEgo < 5.0:
+        crawl_kp = interp(CS.vEgo, CRAWL_KP_SPEEDS, CRAWL_KP)
+        crawl_low_speed = (interp(CS.vEgo, (0.0, 10.0), (12.0, 10.5)) / max(CS.vEgo, MIN_SPEED)) ** 2
+        crawl_error = error * (crawl_kp + crawl_low_speed) / self.torque_params.kp
+        crawl_weight = interp(CS.vEgo, (3.0, 5.0), (1.0, 0.0))
+        error_lsf += crawl_weight * (crawl_error - error_lsf)
 
       # do error correction in lateral acceleration space, convert at end to handle non-linear torque responses correctly
       pid_log.error = float(error_lsf)
