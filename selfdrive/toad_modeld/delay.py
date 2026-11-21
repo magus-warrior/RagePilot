@@ -4,11 +4,23 @@ import json
 import time
 from pathlib import Path
 
+from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+
 
 class DelaySelector:
   def __init__(self, fallback):
     self.fallback = float(fallback)
     self.current = self.fallback
+
+  @classmethod
+  def for_model(cls, car_params):
+    delay = car_params.steerActuatorDelay
+    # The FrogPilot Camry torque port and the delay publisher both add 0.2 s
+    # before any model smoothing or camera-frame timing is accounted for.
+    if (car_params.carName == 'toyota' and car_params.carFingerprint == TOADPILOT_FINGERPRINT and
+        car_params.steerControlType != 'angle' and car_params.lateralTuning.which() == 'torque'):
+      delay += 0.2
+    return cls(delay)
 
   def update(self, enabled, estimate, valid, age, dt=0.05):
     if not enabled:

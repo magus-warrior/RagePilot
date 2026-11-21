@@ -154,7 +154,7 @@ def main(shadow=False, max_frames=0, model_id=None, check_camera_timing=False):
     CP = msg.as_builder()
   cloudlog.info("tinygrad_modeld got CarParams: %s", CP.carName)
 
-  delay_selector = DelaySelector(CP.steerActuatorDelay)
+  delay_selector = DelaySelector.for_model(CP)
   camera_timing = CameraTiming()
 
   DH = DesireHelper()
