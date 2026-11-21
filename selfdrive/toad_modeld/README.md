@@ -49,8 +49,10 @@ The v15 action's first component is divided by `max(1, vEgo)^2` to obtain
 curvature. Lateral and longitudinal output smoothing use 0.1 and 0.3 seconds,
 respectively. v11 derives acceleration and curvature from the plan at the
 configured action horizon, following the pinned upstream mlsim path. A v15 stop uses the raw acceleration and upstream 0.3 m/s and 0.1 m/s²
-thresholds. The configured `CarParams.steerActuatorDelay` supplies the fallback
-delay; the optional estimator below can supply validated live estimates. Smoothing and the
+thresholds. The model uses the vehicle’s configured steering delay as its fallback.
+On the torque-steered TSS2 Camry it includes FrogPilot’s 0.2-second offset,
+matching the controller and the delay publisher. A validated live estimate can
+replace the fallback. Smoothing and the
 0.075-second frame/action horizon are added explicitly.
 
 Normal cruise retains ToadPilot's existing longitudinal planner. Experimental

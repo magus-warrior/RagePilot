@@ -54,6 +54,24 @@ def estimate(**changes):
                    lateralDelay=0.35, lateralDelayEstimateStd=0.02) | changes)
 
 
+@pytest.mark.parametrize("name,fingerprint,steer_type,tuning,expected", [
+  ("toyota", "TOYOTA_CAMRY_TSS2", "torque", "torque", .32),
+  ("toyota", "TOYOTA_CAMRY_TSS2", "torque", "pid", .12),
+  ("toyota", "TOYOTA_CAMRY_TSS2", "angle", "torque", .12),
+  ("toyota", "other", "torque", "torque", .12),
+  ("other", "TOYOTA_CAMRY_TSS2", "torque", "torque", .12),
+])
+def test_model_uses_the_selected_steering_controller_fallback(name, fingerprint, steer_type, tuning, expected):
+  cp = car.CarParams.new_message(carName=name, carFingerprint=fingerprint,
+                                 steerControlType=steer_type, steerActuatorDelay=.12)
+  cp.lateralTuning.init(tuning)
+  selector = DelaySelector.for_model(cp)
+  assert selector.fallback == pytest.approx(expected)
+  assert selector.update(True, estimate(status='unestimated'), True, .05) == pytest.approx(expected)
+  assert selector.update(True, estimate(), True, .05) == pytest.approx(expected + .005)
+  assert selector.update(False, estimate(), True, .05) == pytest.approx(expected)
+
+
 def test_delay_accepts_only_confident_fresh_estimate_and_limits_changes():
   selector = DelaySelector(0.12)
   assert selector.update(True, estimate(), True, 0.1) == pytest.approx(0.125)
