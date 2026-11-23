@@ -525,7 +525,9 @@ class TorqueEstimator(ParameterEstimator):
         filtered_offset = float(np.clip(filtered_offset, -TOADPILOT_LAT_ACCEL_OFFSET_MAX, TOADPILOT_LAT_ACCEL_OFFSET_MAX))
     liveTorqueParameters.latAccelFactorFiltered = float(frogpilot_toggles.steer_lat_accel_factor if use_custom_factor
                                                          else filtered_factor)
-    liveTorqueParameters.latAccelOffsetFiltered = filtered_offset
+    # The Camry's saved torque tune has a zero offset. The fitted offset belongs to the learner's calibration.
+    saved_camry_tune = self.toadpilot_capable and use_custom_factor and use_custom_friction
+    liveTorqueParameters.latAccelOffsetFiltered = 0.0 if saved_camry_tune else filtered_offset
     liveTorqueParameters.frictionCoefficientFiltered = float(frogpilot_toggles.steer_friction if use_custom_friction
                                                               else filtered_friction)
     liveTorqueParameters.totalBucketPoints = len(self.filtered_points)

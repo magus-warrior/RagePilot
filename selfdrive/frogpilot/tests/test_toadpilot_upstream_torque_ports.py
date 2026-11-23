@@ -3,7 +3,7 @@ import unittest
 
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 from panda import Panda
@@ -15,6 +15,7 @@ from openpilot.selfdrive.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.car.toyota.interface import CarInterface
 from openpilot.selfdrive.car.toyota.values import CAR
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
+from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque
 from openpilot.selfdrive.controls.lib.latcontrol_torque import (DelayedLateralResponse,
                                                                  LatControlTorque,
                                                                  kp_independent_low_speed_error,
@@ -254,6 +255,49 @@ class TestTorqueResponseOutputNeutrality(CamryControllerFixture):
       missing_output = self.update_controller(missing, missing_vm, toggles, None)
       self.assertAlmostEqual(complete_output[0], missing_output[0], places=12)
       self.assertAlmostEqual(complete_output[2].error, missing_output[2].error, places=12)
+
+
+class TestCamrySavedTorqueTune(CamryControllerFixture):
+  def test_saved_tune_and_learned_offset(self):
+    CP = CarInterface.get_params(
+      CAR.TOYOTA_CAMRY_TSS2, gen_empty_fingerprint(), [], False, False, self.params, False,
+    )
+    with patch("openpilot.selfdrive.locationd.torqued.Params", return_value=self.params):
+      estimator = TorqueEstimator(CP)
+    controller = FrogPilotCamryTorque(CP, None)
+    toggles = controller_toggles(profile="observe")
+    toggles.force_auto_tune = toggles.force_auto_tune_off = False
+    toggles.use_custom_lat_accel_factor = toggles.use_custom_steer_friction = True
+    toggles.steer_lat_accel_factor, toggles.steer_friction = 2.37, 0.13
+    sm = MagicMock()
+    sm.all_checks.return_value = True
+    for offset in (0.145, -0.145):
+      with self.subTest(offset=offset):
+        estimator.filtered_params["latAccelOffset"].x = offset
+        live = estimator.get_msg(frogpilot_toggles=toggles).liveTorqueParameters
+        sm.__getitem__.return_value = live
+        controller.update_tune(sm, toggles)
+        self.assertTrue(controller.using_adjusted_tune)
+        self.assertAlmostEqual(controller.torque_params.latAccelFactor, 2.37, places=6)
+        self.assertAlmostEqual(controller.torque_params.friction, 0.13)
+        self.assertEqual(controller.torque_params.latAccelOffset, 0.0)
+        cached = estimator.get_msg(with_points=True, frogpilot_toggles=toggles).liveTorqueParameters
+        self.assertAlmostEqual(cached.latAccelOffsetFiltered, offset)
+
+    learned_offset = estimator.filtered_params["latAccelOffset"].x
+    for factor, friction in ((True, False), (False, True), (False, False)):
+      with self.subTest(factor=factor, friction=friction):
+        toggles.use_custom_lat_accel_factor, toggles.use_custom_steer_friction = factor, friction
+        live = estimator.get_msg(frogpilot_toggles=toggles).liveTorqueParameters
+        self.assertAlmostEqual(live.latAccelOffsetFiltered, learned_offset)
+
+    toggles.use_custom_lat_accel_factor = toggles.use_custom_steer_friction = True
+    toggles.toadpilot_auto_tune = True
+    toggles.toadpilot_profile = "adaptive"
+    learned = estimator.get_msg(frogpilot_toggles=toggles).liveTorqueParameters
+    self.assertAlmostEqual(learned.latAccelOffsetFiltered, learned_offset)
+    self.assertAlmostEqual(learned.latAccelFactorFiltered, estimator.filtered_params["latAccelFactor"].x, places=6)
+    self.assertAlmostEqual(learned.frictionCoefficientFiltered, estimator.filtered_params["frictionCoefficient"].x)
 
 
 class TestTorqueLearnerLocationValidity(CamryControllerFixture):
