@@ -12,7 +12,8 @@ from openpilot.selfdrive.frogpilot import frogpilot_variables as settings
   ("gm", "torque", False, False, True, ""),
   ("gm", "torque", True, False, False, ""),
   ("toyota", "pid", False, False, False, ""),
-  ("toyota", "torque", False, False, True, "TOYOTA_CAMRY_TSS2"),
+  ("toyota", "torque", False, False, False, "TOYOTA_CAMRY_TSS2"),
+  ("toyota", "torque", False, True, True, "TOYOTA_CAMRY_TSS2"),
 ])
 def test_saved_torque_overrides_follow_auto_tune(make, tuning, force_on, force_off, expect_custom, fingerprint, tmp_path, monkeypatch):
   for name in ("params", "params_default", "params_memory"):

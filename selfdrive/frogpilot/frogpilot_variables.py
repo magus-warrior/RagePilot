@@ -487,18 +487,16 @@ class FrogPilotVariables:
     advanced_lateral_tuning = params.get_bool("AdvancedLateralTune") if tuning_level >= level["AdvancedLateralTune"] else default.get_bool("AdvancedLateralTune")
     toggle.force_auto_tune = advanced_lateral_tuning and not has_auto_tune and is_torque_car and (params.get_bool("ForceAutoTune") if tuning_level >= level["ForceAutoTune"] else default.get_bool("ForceAutoTune"))
     toggle.force_auto_tune_off = advanced_lateral_tuning and has_auto_tune and is_torque_car and (params.get_bool("ForceAutoTuneOff") if tuning_level >= level["ForceAutoTuneOff"] else default.get_bool("ForceAutoTuneOff"))
-    # The Camry torque port used its saved factor and friction before the auto-tune switch.
-    use_saved_torque = not has_auto_tune or (car_make == "toyota" and car_model == TOADPILOT_FINGERPRINT)
     stock_steer_friction = params.get_float("SteerFrictionStock")
     toggle.steer_friction = np.clip(params.get_float("SteerFriction") if advanced_lateral_tuning and tuning_level >= level["SteerFriction"] else stock_steer_friction, 0, 0.5)
     toggle.use_custom_steer_friction = (toggle.steer_friction != stock_steer_friction and is_torque_car and
-                                        use_saved_torque and not toggle.force_auto_tune) or toggle.force_auto_tune_off
+                                        not has_auto_tune and not toggle.force_auto_tune) or toggle.force_auto_tune_off
     stock_steer_kp = params.get_float("SteerKPStock")
     toggle.steer_kp = [[0], [np.clip(params.get_float("SteerKP") if advanced_lateral_tuning and is_torque_car and tuning_level >= level["SteerKP"] else stock_steer_kp, stock_steer_kp * 0.75, stock_steer_kp * 1.25)]]
     stock_steer_lat_accel_factor = params.get_float("SteerLatAccelStock")
     toggle.steer_lat_accel_factor = np.clip(params.get_float("SteerLatAccel") if advanced_lateral_tuning and tuning_level >= level["SteerLatAccel"] else stock_steer_lat_accel_factor, stock_steer_lat_accel_factor * 0.75, stock_steer_lat_accel_factor * 1.25)
     toggle.use_custom_lat_accel_factor = (toggle.steer_lat_accel_factor != stock_steer_lat_accel_factor and is_torque_car and
-                                          use_saved_torque and not toggle.force_auto_tune) or toggle.force_auto_tune_off
+                                          not has_auto_tune and not toggle.force_auto_tune) or toggle.force_auto_tune_off
     stock_steer_ratio = params.get_float("SteerRatioStock")
     toggle.steer_ratio = np.clip(params.get_float("SteerRatio") if advanced_lateral_tuning and tuning_level >= level["SteerRatio"] else stock_steer_ratio, stock_steer_ratio * 0.75, stock_steer_ratio * 1.25)
     toggle.use_custom_steer_ratio = toggle.steer_ratio != stock_steer_ratio and not toggle.force_auto_tune or toggle.force_auto_tune_off
