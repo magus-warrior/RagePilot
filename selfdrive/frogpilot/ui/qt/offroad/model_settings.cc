@@ -25,7 +25,7 @@ FrogPilotModelPanel::FrogPilotModelPanel(FrogPilotSettingsWindow *parent) : Frog
     {"ModelRandomizer", tr("Model Randomizer"), tr("Driving models are chosen at random each drive and feedback prompts are used to find the model that best suits your needs."), ""},
     {"ManageBlacklistedModels", tr("Manage Model Blacklist"), tr("Add or remove models from the <b>Model Randomizer</b>'s blacklist list."), ""},
     {"ManageScores", tr("Manage Model Ratings"), tr("Reset or view the saved ratings for the driving models."), ""},
-    {"SelectModel", tr("Select Driving Model"), tr("Select an installed model. Offroad changes apply next drive. While driving, confirm a reboot manually or by switching cruise off; reboot waits until all driving control is inactive."), ""}
+    {"SelectModel", tr("Select Driving Model"), tr("Select an installed model. Offroad changes apply next drive. With the ignition on, you can queue a reboot. It waits until the car is parked, the wheels have stopped, and cruise and driving controls are off."), ""}
   };
 
   for (const auto &[param, title, desc, icon] : modelToggles) {
@@ -409,7 +409,7 @@ void FrogPilotModelPanel::hideEvent(QHideEvent *event) {
 }
 
 void FrogPilotModelPanel::queueModelReboot(const QString &id, const QString &name) {
-  ConfirmationDialog dialog(tr("Reboot with %1?\n\nTap Reboot, or switch cruise off to confirm automatically. Reboot waits for cruise, steering control and acceleration control to be inactive. Cancel keeps the current model.").arg(name),
+  ConfirmationDialog dialog(tr("Reboot with %1?\n\nTap Reboot to queue the switch. Switching cruise and driving controls off also confirms. The device restarts once the car is parked, all wheels have stopped, and the controls are off.").arg(name),
                             tr("Reboot"), tr("Cancel"), false, this, true);
   QTimer watcher(&dialog);
   watcher.setInterval(100);
@@ -456,7 +456,8 @@ void FrogPilotModelPanel::refreshModelReboot() {
     const bool wasPending = rebootPending;
     rebootPending = state.value("pending").toBool();
     selectModelBtn->setText(rebootPending ? tr("CANCEL") : tr("SELECT"));
-    if (rebootPending || state.value("state").toString() == "rebooting")
+    const QString status = state.value("state").toString();
+    if (rebootPending || status == "rebooting" || (wasPending && (status == "expired" || status == "failed")))
       selectModelBtn->setValue(state.value("message").toString());
     else if (wasPending) loadInstalledModels(false);
   });

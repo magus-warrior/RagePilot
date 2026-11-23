@@ -31,6 +31,21 @@ class DiagnosticsTests(unittest.TestCase):
     snapshot.alive['frogpilotCarState'] = False
     self.assertIsNone(driving_sample(snapshot, 11.)['traffic_mode'])
 
+  def test_lane_position_preserves_signed_distances_and_model_confidence(self):
+    from cereal import messaging
+    from openpilot.selfdrive.frogpilot.diagnostics import lane_position
+    model = messaging.new_message('modelV2').modelV2
+    self.assertIsNone(lane_position(model))
+    lines = model.init('laneLines', 4)
+    lines[1].x, lines[1].y = [0.], [-1.4]
+    lines[2].x, lines[2].y = [0.], [1.8]
+    model.laneLineProbs = [0., .99, .94, 0.]
+    self.assertEqual(lane_position(model), dict(left_y_m=-1.4, right_y_m=1.8,
+                                                left_prob=.99, right_prob=.94,
+                                                left_of_center_m=.2, lane_change='off'))
+    lines[2].x = [2.]
+    self.assertIsNone(lane_position(model))
+
   def test_vehicle_fault_records_invalid_can_and_panda_health(self):
     from cereal import messaging
     controls = messaging.new_message('controlsState').controlsState

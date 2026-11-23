@@ -17,9 +17,10 @@ from msgq.visionipc import VisionIpcClient, VisionStreamType
 from openpilot.common.params import Params
 from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.selfdrive.frogpilot.crosswalk_geometry import camera_distance, stripe_row
+from openpilot.selfdrive.frogpilot.diagnostics import diagnostic_car_state
 
 ROOT = Path('/data/toadpilot/crosswalk-observations')
-SERVICES = ['carState', 'carControl', 'controlsState', 'roadCameraState', 'liveCalibration',
+SERVICES = ['carControl', 'controlsState', 'roadCameraState', 'liveCalibration',
             'modelV2', 'frogpilotPlan', 'longitudinalPlan', 'radarState', 'frogpilotCarState']
 PERIOD = .25
 MAX_BYTES = 48 * 1024**2
@@ -54,9 +55,9 @@ def observation(sm, frame, client, memory, cfg, now):
   if (not fresh('roadCameraState') or client.frame_id != camera.frameId or client.timestamp_eof != camera.timestampEof
       or not 0 <= now - client.timestamp_eof*1e-9 <= .20):
     return None
-  if not fresh('carState') or not sm['carState'].canValid:
+  cs = diagnostic_car_state(sm)
+  if not fresh('frogpilotCarState') or cs is None or not cs.canValid:
     return None
-  cs = sm['carState']
   sample = dict(t=time.time(), mono=now, frame=client.frame_id, eof=client.timestamp_eof,
                 vipc_valid_bit=client.valid, gear=str(cs.gearShifter), speed_mps=cs.vEgo, brake=cs.brakePressed,
                 gas=cs.gasPressed, standstill=cs.standstill, left_blinker=cs.leftBlinker, right_blinker=cs.rightBlinker,

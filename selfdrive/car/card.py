@@ -185,6 +185,9 @@ class Car:
     fpcs_send = messaging.new_message('frogpilotCarState')
     fpcs_send.valid = CS.canValid
     fpcs_send.frogpilotCarState = FPCS
+    # Diagnostic readers share this existing queue. Keep the original sample timestamp and validity.
+    fpcs_send.logMonoTime = cs_send.logMonoTime
+    fpcs_send.frogpilotCarState.vehicleState = cs_send.carState
     self.pm.send('frogpilotCarState', fpcs_send)
 
   def controls_update(self, CS: car.CarState, CC: car.CarControl):

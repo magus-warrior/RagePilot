@@ -1,12 +1,14 @@
 """Explicitly requested model reboot, deferred until controls are fully disengaged.
 
-No cruise-cancel or actuator commands are sent. A daemon thread exists only while
-an explicit request is pending; restarting Fleet Manager cancels that request.
+The worker sleeps between explicit requests and reuses its telemetry subscriptions.
+Restarting Fleet Manager cancels the pending request.
 """
 import threading
 import time
 
-SERVICES = ('carState', 'carControl', 'controlsState')
+from openpilot.selfdrive.frogpilot.diagnostics import diagnostic_car_state
+
+SERVICES = ('frogpilotCarState', 'carControl', 'controlsState')
 TIMEOUT = 120.0
 STABLE_TIME = 1.0
 
@@ -24,12 +26,19 @@ def disengagement_snapshot(sm, now, params):
     if not (sm.valid[name] and sm.alive[name] and 0 <= now - sm.recv_time[name] <= .5 and
             0 <= now - sm.logMonoTime[name] / 1e9 <= .5):
       return False, 'Waiting for fresh control state'
-  car = sm['carState']
+  car = diagnostic_car_state(sm)
+  if car is None or not car.canValid:
+    return False, 'Waiting for fresh vehicle state'
   command = sm['carControl']
   if car.cruiseState.enabled:
     return False, 'Switch cruise off to continue'
   if sm['controlsState'].enabled or command.enabled or command.latActive or command.longActive:
     return False, 'Waiting for steering and acceleration control to disengage'
+  wheels = car.wheelSpeeds
+  parked = car.gearShifter == 'park' or (car.gearShifter == 'neutral' and car.parkingBrake)
+  if (not parked or not car.standstill or
+      not all(abs(speed) < 0.01 for speed in (car.vEgo, wheels.fl, wheels.fr, wheels.rl, wheels.rr))):
+    return False, 'Park and stop to reboot'
   return True, 'Disengagement confirmed'
 
 
@@ -39,6 +48,8 @@ class ModelReboot:
     self.installed = installed
     self.clock = clock
     self.lock = threading.RLock()
+    self.work = threading.Event()
+    self.worker = None
     self.state = dict(state='idle', pending=False)
     self.generation = 0
     self.ready_since = None
@@ -57,15 +68,16 @@ class ModelReboot:
       if self.state['pending']:
         raise ValueError('Cancel the pending reboot before requesting another.')
       self.generation += 1
-      generation = self.generation
       self.ready_since = None
       self.last_check = None
       self.state = dict(state='waiting', pending=True, model=model,
-                        requested_at=self.clock(), message='Switch cruise off to continue')
-      result = dict(self.state)
-    if start_thread:
-      threading.Thread(target=self._run, args=(generation,), daemon=True, name='model-reboot').start()
-    return result
+                        requested_at=self.clock(), message='Checking vehicle and control state')
+      if start_thread:
+        if self.worker is None:
+          self.worker = threading.Thread(target=self._run, daemon=True, name='model-reboot')
+          self.worker.start()
+        self.work.set()
+      return dict(self.state)
 
   def cancel(self):
     with self.lock:
@@ -82,7 +94,7 @@ class ModelReboot:
       if generation != self.generation or not self.state['pending']:
         return False
       if now - self.state['requested_at'] >= TIMEOUT:
-        self.state.update(state='expired', pending=False, message='Timed out; current model retained')
+        self.state.update(state='expired', pending=False, message=f'Model switch timed out. {self.state["message"]}. Select again to retry.')
         return False
       if self.last_check is not None and (now < self.last_check or now - self.last_check > .5):
         self.ready_since = None
@@ -117,21 +129,30 @@ class ModelReboot:
       self.state.update(state='rebooting', pending=False, message='Disengaged; rebooting with selected model')
       return False
 
-  def _run(self, generation):
+  def _run(self):
     from cereal import messaging
-    try:
-      sm = messaging.SubMaster(['deviceState', *SERVICES], frequency=5)
-      while True:
-        sm.update(0)
-        now = self.clock()
-        ready, message = disengagement_snapshot(sm, now, self.params)
-        if not self.step(generation, ready, message, now):
-          return
-        time.sleep(.2)
-    except Exception:
+    sm = None
+    while True:
+      self.work.wait()
       with self.lock:
-        if generation == self.generation and self.state['pending']:
-          self.state.update(state='failed', pending=False, message='Control state unavailable; reboot cancelled')
+        self.work.clear()
+        if not self.state['pending']:
+          continue
+        generation = self.generation
+      try:
+        if sm is None:
+          sm = messaging.SubMaster(['deviceState', *SERVICES], poll='frogpilotCarState')
+        while True:
+          sm.update(100)
+          now = self.clock()
+          ready, message = disengagement_snapshot(sm, now, self.params)
+          if not self.step(generation, ready, message, now):
+            break
+          time.sleep(.04)
+      except Exception:
+        with self.lock:
+          if generation == self.generation and self.state['pending']:
+            self.state.update(state='failed', pending=False, message='Control state unavailable; reboot cancelled')
 
 
 _instance = None

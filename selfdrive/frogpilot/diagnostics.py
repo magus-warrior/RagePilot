@@ -21,10 +21,33 @@ def finite(value):
   return round(value, 5) if math.isfinite(value) else None
 
 
-def driving_sample(sm, now):
-  cs, cc, output = sm['carState'], sm['carControl'], sm['carOutput'].actuatorsOutput
+def diagnostic_car_state(sm):
+  packet = sm['frogpilotCarState']
+  return packet.vehicleState if sm.alive['frogpilotCarState'] and packet._has('vehicleState') else None
+
+
+def lane_position(model):
+  # Positive offset means the model reference point is left of the lane midpoint.
+  if len(model.laneLines) < 3 or len(model.laneLineProbs) < 3:
+    return None
+  left, right = model.laneLines[1], model.laneLines[2]
+  if any(not len(line.x) or not len(line.y) or abs(line.x[0]) > 0.01 for line in (left, right)):
+    return None
+  ly, ry = left.y[0], right.y[0]
+  lp, rp = model.laneLineProbs[1], model.laneLineProbs[2]
+  if not all(math.isfinite(v) for v in (left.x[0], right.x[0], ly, ry, lp, rp)) or ly >= ry:
+    return None
+  return dict(left_y_m=finite(ly), right_y_m=finite(ry), left_prob=finite(lp), right_prob=finite(rp),
+              left_of_center_m=finite((ly + ry) / 2), lane_change=str(model.meta.laneChangeState))
+
+
+def driving_sample(sm, now, cs=None):
+  if cs is None:
+    cs = sm['carState']
+  cc, output = sm['carControl'], sm['carOutput'].actuatorsOutput
   controls, plan, model = sm['controlsState'], sm['longitudinalPlan'], sm['modelV2']
   return dict(t=round(time.time(), 3), mono=round(now, 3), speed=finite(cs.vEgo),
+    lane=lane_position(model), left_blinker=bool(cs.leftBlinker), right_blinker=bool(cs.rightBlinker),
     accel=finite(cs.aEgo), steering_pressed=bool(cs.steeringPressed), brake_pressed=bool(cs.brakePressed),
     steering_angle_deg=finite(cs.steeringAngleDeg), requested_curvature=finite(controls.desiredCurvature),
     measured_curvature=finite(controls.curvature), long_control_state=str(controls.longControlState),
@@ -43,11 +66,12 @@ def driving_sample(sm, now):
     model_ms=finite(model.modelExecutionTime * 1000), frame_drop_percent=finite(model.frameDropPerc))
 
 
-def vehicle_fault_sample(sm, now):
+def vehicle_fault_sample(sm, now, cs=None):
   controls = sm['controlsState']
   car = None
-  if sm.alive['carState']:
+  if cs is None and sm.alive.get('carState', False):
     cs = sm['carState']
+  if cs is not None:
     car = dict(can_valid=cs.canValid, can_timeout=cs.canTimeout, can_error_counter=cs.canErrorCounter,
                acc_faulted=cs.accFaulted, temporary_acc_fault=cs.carFaultedNonCritical)
 
@@ -195,7 +219,7 @@ def main():
   from openpilot.common.params import Params
   from openpilot.selfdrive.frogpilot.frogpilot_variables import params_memory
   from openpilot.selfdrive.frogpilot.toadpilot import read_toadpilot_config
-  sm = messaging.SubMaster(['deviceState', 'carState', 'carControl', 'carOutput', 'controlsState',
+  sm = messaging.SubMaster(['deviceState', 'carControl', 'carOutput', 'controlsState',
                             'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates'], frequency=5)
   params = Params()
   recorder = Recorder()
@@ -215,8 +239,9 @@ def main():
       start = time.monotonic()
       sm.update(0)
       onroad = bool(sm.alive['deviceState'] and sm.valid['deviceState'] and sm['deviceState'].started)
-      required = ['carState', 'carControl', 'carOutput', 'controlsState', 'modelV2', 'longitudinalPlan']
-      healthy = sm.all_checks(required)
+      required = ['frogpilotCarState', 'carControl', 'carOutput', 'controlsState', 'modelV2', 'longitudinalPlan']
+      cs = diagnostic_car_state(sm)
+      healthy = sm.all_checks(required) and cs is not None
       if tick % 5 == 0 or not onroad:
         recording_enabled = read_toadpilot_config(params).telemetry
       error = None
@@ -226,13 +251,13 @@ def main():
         elif not onroad or not recording_enabled:
           recorder.close('offroad' if not onroad else 'disabled')
         if onroad and recording_enabled and healthy:
-          recorder.sample(driving_sample(sm, start))
+          recorder.sample(driving_sample(sm, start, cs))
         if recorder.file and sm.alive['controlsState']:
           # A CAN error also invalidates ordinary control telemetry. The alert
           # still arrives and can be recorded during that invalid interval.
           fault = sm['controlsState'].alertType.partition('/')[0]
           if fault in VEHICLE_FAULT_ALERTS and fault != previous_fault:
-            recorder.fault(vehicle_fault_sample(sm, start))
+            recorder.fault(vehicle_fault_sample(sm, start, cs))
           previous_fault = fault
         else:
           previous_fault = ''
@@ -256,6 +281,10 @@ def main():
           model_ms=finite(sm['modelV2'].modelExecutionTime * 1000) if sm.alive['modelV2'] else None,
           frame_drop_percent=finite(sm['modelV2'].frameDropPerc) if sm.alive['modelV2'] else None,
           disk_budget_bytes=MAX_TOTAL_BYTES)
+        # Keep the health endpoint's carState key for existing clients.
+        vehicle_health = health['services'].pop('frogpilotCarState')
+        health['services']['carState'] = dict(alive=vehicle_health['alive'] and cs is not None,
+                                               valid=vehicle_health['valid'] and cs is not None)
         params_memory.put(HEALTH_KEY, json.dumps(health, allow_nan=False))
       tick += 1
       time.sleep(max((.2 if onroad else 1.) - (time.monotonic() - start), 0.01))

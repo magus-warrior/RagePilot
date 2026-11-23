@@ -3,6 +3,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from cereal import messaging
+
 from openpilot.selfdrive.frogpilot.model_reboot import ModelReboot, disengagement_snapshot
 
 
@@ -21,7 +23,12 @@ class Params:
 
 class State(dict):
   def __init__(self):
-    super().__init__(deviceState=NS(started=True), carState=NS(cruiseState=NS(enabled=False)),
+    packet = messaging.new_message('frogpilotCarState').frogpilotCarState
+    car = packet.init('vehicleState')
+    car.canValid = True
+    car.gearShifter = 'park'
+    car.standstill = True
+    super().__init__(deviceState=NS(started=True), frogpilotCarState=packet,
       controlsState=NS(enabled=False), carControl=NS(enabled=False, latActive=False, longActive=False))
     self.valid = dict.fromkeys(self, True)
     self.alive = dict.fromkeys(self, True)
@@ -33,18 +40,33 @@ class State(dict):
 def test_reboot_requires_every_disengagement_check(blocker):
   state, params = State(), Params()
   assert disengagement_snapshot(state, 10., params)[0]
-  if blocker == 'cruise': state['carState'].cruiseState.enabled = True
+  if blocker == 'cruise': state['frogpilotCarState'].vehicleState.cruiseState.enabled = True
   if blocker == 'controls': state['controlsState'].enabled = True
   if blocker == 'enabled': state['carControl'].enabled = True
   if blocker == 'steering': state['carControl'].latActive = True
   if blocker == 'acceleration': state['carControl'].longActive = True
   if blocker == 'invalid': state.valid['carControl'] = False
   if blocker == 'dead': state.alive['controlsState'] = False
-  if blocker == 'stale': state.recv_time['carState'] = 9.
-  if blocker == 'old_source': state.logMonoTime['carState'] = int(9e9)
-  if blocker == 'future': state.logMonoTime['carState'] = int(11e9)
+  if blocker == 'stale': state.recv_time['frogpilotCarState'] = 9.
+  if blocker == 'old_source': state.logMonoTime['frogpilotCarState'] = int(9e9)
+  if blocker == 'future': state.logMonoTime['frogpilotCarState'] = int(11e9)
   if blocker == 'missing_device': state.alive['deviceState'] = False
   assert not disengagement_snapshot(state, 10., params)[0]
+
+
+@pytest.mark.parametrize('blocker', ['legacy_packet', 'invalid_can', 'drive', 'rolling', 'wheel', 'speed', 'nonfinite'])
+def test_reboot_requires_a_fresh_stationary_vehicle_sample(blocker):
+  state = State()
+  car = state['frogpilotCarState'].vehicleState
+  if blocker == 'legacy_packet':
+    state['frogpilotCarState'] = messaging.new_message('frogpilotCarState').frogpilotCarState
+  if blocker == 'invalid_can': car.canValid = False
+  if blocker == 'drive': car.gearShifter = 'drive'
+  if blocker == 'rolling': car.standstill = False
+  if blocker == 'wheel': car.wheelSpeeds.rr = 0.2
+  if blocker == 'speed': car.vEgo = 1.
+  if blocker == 'nonfinite': car.wheelSpeeds.fl = float('nan')
+  assert not disengagement_snapshot(state, 10., Params())[0]
 
 
 def test_offroad_requires_fresh_device_and_matching_flags():
@@ -134,6 +156,18 @@ def test_a_worker_pause_restarts_the_disengagement_confirmation_window():
   for tick in (20.2, 20.4, 20.6, 20.8):
     assert control.step(generation, True, 'Ready', tick)
   assert not control.step(generation, True, 'Ready', 21.)
+
+
+def test_resubmitting_after_cancel_reuses_the_same_worker():
+  control = ModelReboot(Params(), lambda _: True)
+  with patch('threading.Thread.start') as start:
+    control.submit('first')
+    worker = control.worker
+    control.cancel()
+    control.submit('second')
+    start.assert_called_once()
+    assert control.worker is worker
+    assert control.status()['model'] == 'second'
 
 
 def test_http_request_only_queues_and_get_is_read_only():
