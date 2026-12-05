@@ -398,7 +398,8 @@ class FrogPilotVariables:
       "PAUSE_LATERAL": 3,
       "PAUSE_LONGITUDINAL": 4,
       "EXPERIMENTAL_MODE": 5,
-      "TRAFFIC_MODE": 6
+      "TRAFFIC_MODE": 6,
+      "CYCLE_POSTED_SPEED": 7,
     }
 
     for k, v, _ in frogpilot_default_params:
@@ -407,6 +408,7 @@ class FrogPilotVariables:
     params_memory.put("FrogPilotTuningLevels", json.dumps(self.tuning_levels))
 
   def update(self, holiday_theme, started, boot_run=False):
+    params_memory.remove("FrogPilotTogglesUpdated")
     default = params_default
     level = self.tuning_levels
     toggle = self.frogpilot_toggles
@@ -692,6 +694,8 @@ class FrogPilotVariables:
     toggle.pause_longitudinal_via_lkas = openpilot_longitudinal and lkas_button_control == self.button_functions["PAUSE_LONGITUDINAL"]
     toggle.personality_profile_via_lkas = openpilot_longitudinal and lkas_button_control == self.button_functions["PERSONALITY_PROFILE"]
     toggle.traffic_mode_via_lkas = openpilot_longitudinal and lkas_button_control == self.button_functions["TRAFFIC_MODE"]
+    toggle.cycle_posted_speed_via_lkas = (openpilot_longitudinal and car_model == TOADPILOT_FINGERPRINT
+                                        and lkas_button_control == self.button_functions["CYCLE_POSTED_SPEED"])
 
     toggle.lock_doors_timer = params.get_int("LockDoorsTimer") if car_make == "toyota" and tuning_level >= level["LockDoorsTimer"] else default.get_int("LockDoorsTimer")
 
@@ -758,7 +762,7 @@ class FrogPilotVariables:
     toggle.full_map = toggle.big_map and (params.get_bool("FullMap") if tuning_level >= level["FullMap"] else default.get_bool("FullMap"))
     toggle.map_style = params.get_int("MapStyle") if toggle.navigation_ui and tuning_level >= level["MapStyle"] else default.get_int("MapStyle")
     toggle.road_name_ui = toggle.navigation_ui and (params.get_bool("RoadNameUI") if tuning_level >= level["RoadNameUI"] else default.get_bool("RoadNameUI"))
-    toggle.show_speed_limits = toggle.navigation_ui and (params.get_bool("ShowSpeedLimits") if tuning_level >= level["ShowSpeedLimits"] else default.get_bool("ShowSpeedLimits"))
+    toggle.show_speed_limits = (toggle.navigation_ui or toggle.cycle_posted_speed_via_lkas) and (params.get_bool("ShowSpeedLimits") if tuning_level >= level["ShowSpeedLimits"] else default.get_bool("ShowSpeedLimits"))
     toggle.speed_limit_vienna = toggle.navigation_ui and (params.get_bool("UseVienna") if tuning_level >= level["UseVienna"] else default.get_bool("UseVienna"))
 
     toggle.old_long_api = openpilot_longitudinal and car_make == "gm" and has_cc_long and not has_pedal
@@ -886,4 +890,3 @@ class FrogPilotVariables:
     toggle.volt_sng = car_model == "CHEVROLET_VOLT" and (params.get_bool("VoltSNG") if tuning_level >= level["VoltSNG"] else default.get_bool("VoltSNG"))
 
     params_memory.put("FrogPilotToggles", json.dumps(toggle.__dict__))
-    params_memory.remove("FrogPilotTogglesUpdated")

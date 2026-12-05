@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from cereal import car, custom
 from openpilot.selfdrive.controls.lib.drive_helpers import CRUISE_LONG_PRESS
 from openpilot.selfdrive.controls.lib.events import ET, EventName
 
-from openpilot.selfdrive.frogpilot.frogpilot_variables import NON_DRIVING_GEARS, params, params_memory
+from openpilot.selfdrive.frogpilot.frogpilot_variables import NON_DRIVING_GEARS, params, params_memory, update_frogpilot_toggles
 
 ButtonType = car.CarState.ButtonEvent.Type
 FrogPilotButtonType = custom.FrogPilotCarState.ButtonEvent.Type
@@ -60,6 +61,17 @@ def handle_experimental_mode(conditional_experimental_mode):
   else:
     params.put_bool_nonblocking("ExperimentalMode", not params.get_bool("ExperimentalMode"))
 
+def cycle_posted_speed():
+  if params.get_bool("SpeedLimitController"):
+    params.put_bool("ShowSpeedLimits", False)
+    params.put_bool("SpeedLimitController", False)
+  elif params.get_bool("ShowSpeedLimits"):
+    params.put_bool("SpeedLimitController", True)
+  else:
+    params.put_bool("ShowSpeedLimits", True)
+  update_frogpilot_toggles()
+
+
 class FrogPilotCard:
   def __init__(self, Car):
     self.car = Car
@@ -73,6 +85,7 @@ class FrogPilotCard:
     self.pause_lateral = False
     self.pause_longitudinal = False
     self.prev_distance_button = False
+    self.posted_speed_executor = ThreadPoolExecutor(max_workers=1)
     self.traffic_mode = False
     self.traffic_mode_override = 0
 
@@ -185,7 +198,10 @@ class FrogPilotCard:
 
     lkas_button = any(be.pressed and be.type == FrogPilotButtonType.lkas for be in carState.buttonEvents)
 
-    if lkas_button:
+    if lkas_button and getattr(self.car.frogpilot_toggles, "cycle_posted_speed_via_lkas", False):
+      if carState.canValid:
+        self.posted_speed_executor.submit(cycle_posted_speed)
+    elif lkas_button:
       self.update_lkas_button(sm)
 
     frogpilotCarState.accelPressed = self.accel_pressed

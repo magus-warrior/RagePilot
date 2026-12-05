@@ -70,6 +70,8 @@ class CarState(CarStateBase):
     self.low_speed_lockout = False
     self.acc_type = 1
     self.lkas_hud = {}
+    self.last_lda_message = None
+    self.lkas_button_pressed = False
     self.gvc = 0.0
     self.secoc_synchronization = None
 
@@ -253,6 +255,8 @@ class CarState(CarStateBase):
     self.lkas_previously_enabled = self.lkas_enabled
     if self.CP.carFingerprint != CAR.TOYOTA_PRIUS_V:
       self.lkas_enabled = self.lkas_hud.get("LDA_ON_MESSAGE") == 1
+    if self.CP.carFingerprint == CAR.TOYOTA_CAMRY_TSS2:
+      self.update_lkas_button(cp_cam.vl_all["LKAS_HUD"].get("LDA_ON_MESSAGE", ()))
 
     # ZSS Support - Credit goes to Erich!
     if self.CP.flags & ToyotaFlags.ZSS:
@@ -346,6 +350,14 @@ class CarState(CarStateBase):
       messages += [("SECONDARY_STEER_ANGLE", 0)]
 
     return CANParser(DBC[CP.carFingerprint]["pt"], messages, 0)
+
+  def update_lkas_button(self, messages):
+    self.lkas_button_pressed = False
+    # A press changes the dash announcement. The eventual clear is a timeout.
+    for message in messages:
+      if self.last_lda_message is not None and message in (1, 2) and message != self.last_lda_message:
+        self.lkas_button_pressed = True
+      self.last_lda_message = message
 
   @staticmethod
   def get_cam_can_parser(CP):

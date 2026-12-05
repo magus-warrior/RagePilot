@@ -22,18 +22,29 @@ FrogPilotWheelPanel::FrogPilotWheelPanel(FrogPilotSettingsWindow *parent) : Frog
       {6, tr("Toggle \"Traffic Mode\" On/Off")}
     };
 
+    const QString cyclePostedSpeed = tr("Cycle Posted Speed Display and Limiter");
     ButtonControl *wheelToggle = new ButtonControl(title, tr("SELECT"), desc);
-    QObject::connect(wheelToggle, &ButtonControl::clicked, [this, functionsMap, longitudinalFunctionsMap, key = param, wheelToggle]() mutable {
+    QObject::connect(wheelToggle, &ButtonControl::clicked, [this, functionsMap, longitudinalFunctionsMap, cyclePostedSpeed, key = param, wheelToggle]() {
+      auto availableFunctions = functionsMap;
       if (hasOpenpilotLongitudinal) {
         QMap<int, QString>::const_iterator it;
         for (it = longitudinalFunctionsMap.constBegin(); it != longitudinalFunctionsMap.constEnd(); ++it) {
-          functionsMap[it.key()] = it.value();
+          availableFunctions[it.key()] = it.value();
+        }
+        if (key == "LKASButtonControl" && uiState()->scene.frogpilot_toggles.value("car_model").toString() == "TOYOTA_CAMRY_TSS2") {
+          availableFunctions[7] = cyclePostedSpeed;
         }
       }
 
-      QString selection = MultiOptionDialog::getSelection(tr("Select a function to assign to this button"), functionsMap.values(), functionsMap[params.getInt(key.toStdString())], this);
+      QString selection = MultiOptionDialog::getSelection(tr("Select a function to assign to this button"), availableFunctions.values(), availableFunctions.value(params.getInt(key.toStdString())), this);
       if (!selection.isEmpty()) {
-        params.putInt(key.toStdString(), functionsMap.key(selection));
+        const int action = availableFunctions.key(selection);
+        if (action == 7 && params.getInt(key.toStdString()) != action) {
+          params.putBool("ShowSpeedLimits", false);
+          params.putBool("SpeedLimitController", false);
+        }
+        params.putInt(key.toStdString(), action);
+        updateFrogPilotToggles();
 
         wheelToggle->setValue(selection);
       }
@@ -42,6 +53,9 @@ FrogPilotWheelPanel::FrogPilotWheelPanel(FrogPilotSettingsWindow *parent) : Frog
     QMap<int, QString>::const_iterator it;
     for (it = longitudinalFunctionsMap.constBegin(); it != longitudinalFunctionsMap.constEnd(); ++it) {
       mergedFunctionsMap[it.key()] = it.value();
+    }
+    if (param == "LKASButtonControl") {
+      mergedFunctionsMap[7] = cyclePostedSpeed;
     }
     wheelToggle->setValue(mergedFunctionsMap[params.getInt(param.toStdString())]);
 

@@ -107,8 +107,11 @@ void AnnotatedCameraWidget::updateState(int alert_height, const UIState &s) {
   speedLimit *= s.scene.is_metric ? MS_TO_KPH : MS_TO_MPH;
 
   const bool vienna = nav_alive ? speed_limit_sign == cereal::NavInstruction::SpeedLimitSign::VIENNA : s.scene.speed_limit_vienna;
-  has_us_speed_limit = !s.scene.hide_speed_limit && !vienna;
-  has_eu_speed_limit = !s.scene.hide_speed_limit && vienna;
+  const bool cycle_posted_speed = s.scene.frogpilot_toggles.value("cycle_posted_speed_via_lkas").toBool();
+  const bool show_speed_sign = !s.scene.hide_speed_limit &&
+                               (!cycle_posted_speed || s.scene.show_speed_limits || s.scene.speed_limit_controller);
+  has_us_speed_limit = show_speed_sign && !vienna;
+  has_eu_speed_limit = show_speed_sign && vienna;
   is_metric = s.scene.is_metric;
   speedUnit =  s.scene.is_metric ? tr("km/h") : tr("mph");
   turnArrows = s.scene.frogpilot_toggles.value("signal_icons").toString() == "arrows";
@@ -140,7 +143,7 @@ void AnnotatedCameraWidget::updateState(int alert_height, const UIState &s) {
                                 s.scene.vtsc_enabled, s.scene.vtsc_speed);
   speed_limit_btn->updateState(s.scene.longitudinal_control, s.scene.speed_limit_controller, vienna);
   speed_limit_btn->setGeometry(setSpeedRect().adjusted(12, 204, -12, -12));
-  speed_limit_btn->setVisible(s.scene.longitudinal_control && !s.scene.hide_speed_limit && !hideBottomIcons && !bigMapOpen);
+  speed_limit_btn->setVisible(s.scene.longitudinal_control && show_speed_sign && !hideBottomIcons && !bigMapOpen);
 }
 
 QRect AnnotatedCameraWidget::setSpeedRect() const {
