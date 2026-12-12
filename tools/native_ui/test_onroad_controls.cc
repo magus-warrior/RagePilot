@@ -12,7 +12,7 @@
 #include <stdexcept>
 
 #include "selfdrive/ui/qt/maps/map_settings.h"
-#include "selfdrive/ui/qt/onroad/junction_hint.h"
+#include "selfdrive/ui/qt/onroad/drive_status_icons.h"
 #include "selfdrive/ui/qt/onroad/annotated_camera.h"
 #include "selfdrive/ui/qt/sidebar.h"
 #include "selfdrive/ui/qt/onroad/speed_limit_button.h"
@@ -21,6 +21,53 @@
 
 static void check(bool condition, const char *message) {
   if (!condition) throw std::runtime_error(message);
+}
+
+static void checkDriveIcons() {
+  using namespace drive_status;
+  QJsonObject status{{"path_recovery_enabled", true}, {"path_recovery_active", true},
+                     {"path_recovery_curvature_delta", .00004}, {"path_recovery_state", "recovering"},
+                     {"centering_condition", "consistent"}};
+  check(laneState(status, .1, true, true) == Lane::Correcting, "Show applied correction requests");
+  check(laneState(status, .1, true, false) == Lane::Off, "No correction icon with lateral assist off");
+  check(laneState(status, .1, false, true) == Lane::Unknown, "Missing controls cannot show correction");
+  for (double age : {-1., 1.26}) check(laneState(status, age, true, true) == Lane::Unknown, "Stale steering state");
+  status["path_recovery_curvature_delta"] = 0.;
+  check(laneState(status, .1, true, true) != Lane::Correcting, "Zero correction must not show green");
+  status["path_recovery_active"] = false;
+  status["path_recovery_state"] = "centered_or_recovering";
+  check(laneState(status, .1, true, true) == Lane::Standby, "Neutral lane icon");
+  status["path_recovery_state"] = "confirming";
+  check(laneState(status, .1, true, true) == Lane::Checking, "Confirmation icon");
+  status["centering_condition"] = "weak_lines";
+  check(laneState(status, .1, true, true) == Lane::Weak, "Dashed lanes for weak lines");
+  status["centering_condition"] = "limited";
+  check(laneState(status, .1, true, true) == Lane::Limited, "Steering limit icon");
+  status["centering_condition"] = "brake";
+  check(laneState(status, .1, true, true) == Lane::Paused, "Paused icon");
+  check(speedState(true, true, true, true) == Speed::Lead && speedState(true, true, false, true) == Speed::Cruise &&
+        speedState(true, false, true, true) == Speed::Off && speedState(false, true, true, true) == Speed::Unknown,
+        "Speed icon follows longitudinal engagement and fresh radar");
+  check(!visible({1800, 1020}, 420, false) && !visible({1800, 1020}, 0, true), "Give alerts and full map priority");
+  for (int width : {940, 1800}) {
+    const int size = iconSize(width);
+    check(visible({width, 1020}, 0, false) && visible({width, 1020}, 256, false), "Keep icons clear of small alerts");
+    const auto cue = icons(Lane::Standby, Speed::Lead, size, "Route right · Steer manually");
+    check(cue.width()+30 < width && iconTop(1020, size)+size < 1020-256, "Fit the split screen and preserve the bottom alert");
+  }
+  QImage samples(832, 820, QImage::Format_RGB32);
+  samples.fill(QColor("#283e51"));
+  QPainter painter(&samples);
+  int i = 0;
+  for (Lane lane : {Lane::Correcting, Lane::Standby, Lane::Weak, Lane::Checking, Lane::Limited, Lane::Paused, Lane::Off, Lane::Unknown}) {
+    const Speed speed = i < 2 ? Speed::Lead : i < 6 ? Speed::Cruise : i == 6 ? Speed::Off : Speed::Unknown;
+    const QPixmap pair = icons(lane, speed, 188);
+    check(pair.cacheKey() == icons(lane, speed, 188).cacheKey(), "Reuse rendered icons");
+    painter.drawPixmap(12 + (i%2)*416, 8 + (i/2)*205, pair);
+    ++i;
+  }
+  painter.end();
+  check(samples.save("drive-icons.png"), "Render the driving icon states");
 }
 
 class HudPreview : public AnnotatedCameraWidget {
@@ -111,6 +158,9 @@ static void checkOnroadAppearance() {
   QPainter p(&screen);
   p.drawImage(0, 0, rail);
   p.drawImage(330, 30, frame);
+  const int size = drive_status::iconSize(frame.width());
+  p.drawPixmap(360, 30 + drive_status::iconTop(frame.height(), size),
+               drive_status::icons(drive_status::Lane::Correcting, drive_status::Speed::Lead, size));
   p.end();
   check(QDir::setCurrent(savedCwd) && QDir().mkpath("../.native-preview") && screen.save("../.native-preview/onroad-hud.jpg", nullptr, 88),
         "Save driving HUD preview");
@@ -204,6 +254,7 @@ int main(int argc, char **argv) {
   // The caller must isolate both persistent and shared Params before starting.
   check(qEnvironmentVariable("OPENPILOT_PREFIX").startsWith("onroad-test-"), "Isolated Params required");
   QApplication app(argc, argv);
+  checkDriveIcons();
   checkDestinationSearch();
   QJsonObject nav{{"kind", "fork"}, {"source", "route"}, {"side", "right"}};
   QJsonObject health{{"onroad", true}, {"junction", nav}};

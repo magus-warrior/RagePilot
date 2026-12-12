@@ -16,6 +16,24 @@ Trip diagnostics record junction source, distance, direction and camera evidence
 
 The repository, storage keys and API retain the ToadPilot name for compatibility.
 
+## Driving icons
+
+The [driving display](docs/assets/ragepilot/drive-display.jpg) shows a pair of icons below the speed sign. The left icon describes the extra lane correction. The right icon shows automatic speed control. A navigation cue temporarily replaces the right icon. Large alerts take priority.
+
+[View all eight icon pairs](docs/assets/ragepilot/drive-icons.png)
+
+| Left icon | Meaning |
+| --- | --- |
+| Green inward arrows | The latest controller sample requested a centering correction. |
+| White car between lane lines | No extra correction was requested. This does not establish the actual lane position. |
+| Blue dots | Checking whether the offset persists. |
+| Amber pause with dashed lines | Lane confidence is too low. |
+| Amber steering wheel | Steering limit reported. |
+| Amber pause with solid lines | Another condition paused correction, such as braking, low speed or a maneuver. |
+| Gray slash or question mark | Off or unavailable, respectively. |
+
+The blue dial means automatic speed control is active. A blue car with two bars means the radar service also reports a lead. The two bars have a fixed size regardless of following distance. A gray slash means speed control is off. A question mark means current control data is unavailable.
+
 ## Which Camrys?
 
 | Vehicle | Status |

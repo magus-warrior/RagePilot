@@ -1,6 +1,7 @@
 #include "selfdrive/ui/qt/onroad/onroad_home.h"
 
-#include "selfdrive/ui/qt/onroad/junction_hint.h"
+#include "selfdrive/ui/qt/onroad/drive_status_icons.h"
+#include "common/timing.h"
 
 #include <QApplication>
 #include <QPainter>
@@ -26,8 +27,8 @@ OnroadWindow::OnroadWindow(QWidget *parent) : QWidget(parent) {
   toadStatus = new QLabel(nvg);
   toadStatus->setTextFormat(Qt::PlainText);
   toadStatus->setAttribute(Qt::WA_TransparentForMouseEvents);
-  toadStatus->setStyleSheet("color: #edf7fc; background: rgba(10,28,45,232); border: 2px solid #35566d;"
-                            "font-size: 29px; padding: 9px 18px; border-radius: 16px;");
+  toadStatus->setStyleSheet("background: transparent; border: none; padding: 0;");
+  toadStatus->hide();
 
   QWidget * split_wrapper = new QWidget;
   split = new QHBoxLayout(split_wrapper);
@@ -74,22 +75,61 @@ void OnroadWindow::updateState(const UIState &s) {
   alerts->updateState(s);
   nvg->updateState(alerts->alert_height, s);
 
-  if (s.sm->frame % (UI_FREQ / 4) == 0) {
-    auto health = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotHealth"))).object();
-    double age = QDateTime::currentMSecsSinceEpoch() / 1000. - health.value("published_at_unix").toDouble();
-    QString mode = s.scene.traffic_mode_active ? tr("Traffic") : s.scene.experimental_mode ? tr("Experimental") : tr("Cruise");
-    QString record = age >= 0 && age < 5 && health.value("recording").toBool() ? tr("REC") : tr("Diagnostics waiting");
-    const auto hint = junctionHint(health, age);
+  const auto &sm = *s.sm;
+  const int size = drive_status::iconSize(nvg->width());
+  const int top = drive_status::iconTop(nvg->height(), size);
+  const bool show = drive_status::visible(nvg->size(), alerts->alert_height, s.scene.full_map);
+  if (show && (sm.frame % (UI_FREQ / 4) == 0 || toadStatus->isHidden() || size != toadStatus->height())) {
+    const auto health = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotHealth"))).object();
     const auto steering = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotSteeringStatus"))).object();
-    const double steeringAge = QDateTime::currentMSecsSinceEpoch() / 1000. - steering.value("published_at_unix").toDouble();
-    // Put the state first on the split screen, where the trailing details can be elided.
-    const QString label = hint.isEmpty() ? centeringHint(steering, steeringAge) : hint;
-    const auto text = QString("%1 · %2 · %3 · %4").arg(label, s.scene.model_name, mode, record);
-    toadStatus->setText(toadStatus->fontMetrics().elidedText(text, Qt::ElideRight, std::max(0, nvg->width()-120)));
-    toadStatus->adjustSize();
+    const double now = QDateTime::currentMSecsSinceEpoch() / 1000.;
+    const double age = now - health.value("published_at_unix").toDouble();
+    const double steeringAge = now - steering.value("published_at_unix").toDouble();
+    const auto mono = nanos_since_boot();
+    const auto fresh = [&](const char *service) {
+      const auto stamp = sm[service].getLogMonoTime();
+      return sm.alive(service) && sm.valid(service) && mono >= stamp && mono - stamp <= 250000000ULL;
+    };
+    const bool valid = fresh("carControl");
+    const auto cc = sm["carControl"].getCarControl();
+    const bool locationOk = fresh("liveLocationKalman") && sm["liveLocationKalman"].getLiveLocationKalman().getInputsOK();
+    auto lane = drive_status::laneState(steering, steeringAge, valid && locationOk, cc.getLatActive());
+    // A one-second controller heartbeat can outlive the lane estimate or driver override.
+    if (lane == drive_status::Lane::Correcting) {
+      const auto car = sm["carState"].getCarState();
+      const auto probs = sm["modelV2"].getModelV2().getLaneLineProbs();
+      if (!fresh("carState") || !car.getCanValid() || !fresh("modelV2")) {
+        lane = drive_status::Lane::Unknown;
+      } else if (car.getSteeringPressed() || car.getBrakePressed() || car.getLeftBlinker() || car.getRightBlinker() || car.getVEgo() < 5.) {
+        lane = drive_status::Lane::Paused;
+      } else if (probs.size() < 3 || !(probs[1] >= .9f && probs[2] >= .9f)) {
+        lane = drive_status::Lane::Weak;
+      }
+    }
+    const bool radarFresh = fresh("radarState");
+    const auto radar = sm["radarState"].getRadarState();
+    const auto speed = drive_status::speedState(valid, cc.getLongActive(), radarFresh,
+                                               radar.getLeadOne().getStatus() || radar.getLeadTwo().getStatus());
+    const auto hint = junctionHint(health, age);
+    const auto icons = drive_status::icons(lane, speed, size, hint);
+    if (toadStatus->property("statusKey").toLongLong() != icons.cacheKey()) {
+      toadStatus->setPixmap(icons);
+      toadStatus->setFixedSize(icons.size());
+      toadStatus->setProperty("statusKey", icons.cacheKey());
+    }
+    const QString mode = s.scene.traffic_mode_active ? tr("Traffic") : s.scene.experimental_mode ? tr("Experimental") : tr("Cruise");
+    const QString record = age >= 0 && age < 5 && health.value("recording").toBool() ? tr("Recording") : tr("Diagnostics waiting");
+    QString laneName = centeringHint(steering, steeringAge);
+    if (lane == drive_status::Lane::Off) laneName = tr("Centering inactive");
+    if (lane == drive_status::Lane::Unknown) laneName = tr("Centering unavailable");
+    if (lane == drive_status::Lane::Weak) laneName = tr("Centering paused · Weak lines");
+    if (lane == drive_status::Lane::Paused) laneName = tr("Centering paused");
+    toadStatus->setAccessibleName(QString("%1 · %2 · %3 · %4 · %5").arg(
+      laneName,
+      hint.isEmpty() ? drive_status::speedName(speed) : hint, s.scene.model_name, mode, record));
   }
-  toadStatus->move(40, std::max(0, nvg->height() - toadStatus->height() - 35));
-  toadStatus->setVisible(alerts->alert_height == 0 && !s.scene.full_map);
+  toadStatus->move(30, top);
+  toadStatus->setVisible(show);
 
   bool shouldUpdate = false;
 
