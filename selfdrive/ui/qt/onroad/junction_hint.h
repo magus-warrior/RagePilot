@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <QString>
 #include <QJsonObject>
 #include <QObject>
@@ -42,3 +43,63 @@ inline QString centeringHint(const QJsonObject &status, double age) {
   if (state == "gated") return QObject::tr("Centering paused · Outside limits");
   return QObject::tr("Centering · No correction");
 }
+
+// Display feedback only. A steering input cannot select or confirm a branch.
+class SplitTug {
+public:
+  void setCue(const QJsonObject &health, double age) {
+    const auto cue = health.value("junction").toObject();
+    const auto kind = cue.value("kind").toString();
+    const auto next = (kind == "fork" || kind == "exit") ? junctionHint(health, age) : QString();
+    if (next != hint) {
+      reset();
+      hint = next;
+    }
+  }
+
+  void reset() { *this = SplitTug{}; }
+
+  void sample(double stamp, bool valid, bool pressed, double torque) {
+    if (hint.isEmpty()) return;
+    if (!valid || !std::isfinite(stamp) || !std::isfinite(torque) || stamp <= 0. ||
+        stamp < previous || (previous > 0. && stamp - previous > .15)) {
+      reset();
+      return;
+    }
+    if (stamp == previous) return;
+    previous = stamp;
+    if (!pressed) {
+      if (direction && stamp - start >= .09 && stamp - start <= .45) {
+        seen = direction;
+        until = stamp + 1.5;
+      }
+      armed = true;
+      direction = 0;
+      return;
+    }
+    // Wait for release if the wheel was already held when the cue appeared.
+    if (!armed) return;
+    const int sign = (torque > 0.) - (torque < 0.);
+    if (!direction) {
+      direction = sign;
+      start = stamp;
+      seen = 0;
+    }
+    if (!sign || sign != direction || stamp - start > .45) {
+      direction = 0;
+      armed = false;
+    }
+  }
+
+  QString acknowledgement() const {
+    if (hint.isEmpty() || !seen || previous >= until) return {};
+    return seen > 0 ? QObject::tr("Left tug detected · Steer manually")
+                    : QObject::tr("Right tug detected · Steer manually");
+  }
+
+private:
+  QString hint;
+  double start = 0., previous = 0., until = 0.;
+  int direction = 0, seen = 0;
+  bool armed = false;
+};

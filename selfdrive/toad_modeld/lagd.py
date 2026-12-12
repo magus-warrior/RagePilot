@@ -43,6 +43,15 @@ def atomic_json(path, value):
     cloudlog.exception('Unable to save lateral delay status/cache')
 
 
+def vehicle_state(sm):
+  # card mirrors the exact carState packet, including its validity and
+  # timestamp. Leave the primary queue available to locationd and controls.
+  packet = sm['frogpilotCarState']
+  if not packet._has('vehicleState') or not packet.vehicleState.canValid:
+    return None
+  return packet.vehicleState
+
+
 def main():
   config_realtime_process([0, 1, 2, 3], 5)
   params = Params()
@@ -54,14 +63,15 @@ def main():
   restored = restore_cache(CACHE, key)
   if restored:
     estimator.reset(*restored)
-  inputs = ['carControl', 'carState', 'controlsState', 'liveCalibration', 'liveLocationKalman']
+  inputs = ['carControl', 'frogpilotCarState', 'controlsState', 'liveCalibration', 'liveLocationKalman']
   sm = messaging.SubMaster(inputs, poll='liveLocationKalman')
   pm = messaging.PubMaster(['liveDelay'])
   last_sample_t = None
   while True:
     sm.update()
     sample_t = sm.logMonoTime['liveLocationKalman'] * 1e-9
-    valid = sm.all_checks() and sm.updated['liveLocationKalman']
+    cs = vehicle_state(sm)
+    valid = sm.all_checks() and sm.updated['liveLocationKalman'] and cs is not None
     if valid and last_sample_t is not None and not 0.025 <= sample_t - last_sample_t <= 0.075:
       estimator.reset_sample_history(sample_t)
       valid = False
@@ -70,10 +80,14 @@ def main():
     if valid:
       for name in sorted(inputs, key=lambda name: sm.logMonoTime[name]):
         if sm.updated[name]:
-          estimator.handle_log(sm.logMonoTime[name] * 1e-9, name, sm[name])
+          stamp = sm.logMonoTime[name] * 1e-9
+          if name == 'frogpilotCarState':
+            estimator.handle_log(stamp, 'carState', cs)
+          else:
+            estimator.handle_log(stamp, name, sm[name])
       estimator.t = sample_t
       # Reject EPS faults and driver overrides, including the recovery window.
-      if sm['carState'].steerFaultTemporary or sm['carState'].steerFaultPermanent:
+      if cs.steerFaultTemporary or cs.steerFaultPermanent:
         estimator.pose_valid = False
       estimator.update_points()
     else:

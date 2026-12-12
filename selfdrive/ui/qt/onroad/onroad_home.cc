@@ -79,24 +79,34 @@ void OnroadWindow::updateState(const UIState &s) {
   const int size = drive_status::iconSize(nvg->width());
   const int top = drive_status::iconTop(nvg->height(), size);
   const bool show = drive_status::visible(nvg->size(), alerts->alert_height, s.scene.full_map);
+  const auto mono = nanos_since_boot();
+  const auto fresh = [&](const char *service) {
+    const auto stamp = sm[service].getLogMonoTime();
+    return sm.alive(service) && sm.valid(service) && mono >= stamp && mono - stamp <= 250000000ULL;
+  };
+  const bool valid = fresh("carControl");
+  const auto cc = sm["carControl"].getCarControl();
+  const bool locationOk = fresh("liveLocationKalman") && sm["liveLocationKalman"].getLiveLocationKalman().getInputsOK();
+  // Read steering at the UI frame rate. The status tile redraws at 4 Hz,
+  // which by itself can miss a brief press and release between draws.
+  const auto car = sm["carState"].getCarState();
+  if (show) {
+    splitTug.sample(sm["carState"].getLogMonoTime() * 1e-9,
+                    valid && locationOk && cc.getLatActive() && fresh("carState") && car.getCanValid() &&
+                    !car.getBrakePressed() && car.getVEgo() >= 5. && car.getVEgo() <= 45.,
+                    car.getSteeringPressed(), car.getSteeringTorque());
+  } else {
+    splitTug.reset();
+  }
   if (show && (sm.frame % (UI_FREQ / 4) == 0 || toadStatus->isHidden() || size != toadStatus->height())) {
     const auto health = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotHealth"))).object();
     const auto steering = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotSteeringStatus"))).object();
     const double now = QDateTime::currentMSecsSinceEpoch() / 1000.;
     const double age = now - health.value("published_at_unix").toDouble();
     const double steeringAge = now - steering.value("published_at_unix").toDouble();
-    const auto mono = nanos_since_boot();
-    const auto fresh = [&](const char *service) {
-      const auto stamp = sm[service].getLogMonoTime();
-      return sm.alive(service) && sm.valid(service) && mono >= stamp && mono - stamp <= 250000000ULL;
-    };
-    const bool valid = fresh("carControl");
-    const auto cc = sm["carControl"].getCarControl();
-    const bool locationOk = fresh("liveLocationKalman") && sm["liveLocationKalman"].getLiveLocationKalman().getInputsOK();
     auto lane = drive_status::laneState(steering, steeringAge, valid && locationOk, cc.getLatActive());
     // A one-second controller heartbeat can outlive the lane estimate or driver override.
     if (lane == drive_status::Lane::Correcting) {
-      const auto car = sm["carState"].getCarState();
       const auto probs = sm["modelV2"].getModelV2().getLaneLineProbs();
       if (!fresh("carState") || !car.getCanValid() || !fresh("modelV2")) {
         lane = drive_status::Lane::Unknown;
@@ -110,7 +120,9 @@ void OnroadWindow::updateState(const UIState &s) {
     const auto radar = sm["radarState"].getRadarState();
     const auto speed = drive_status::speedState(valid, cc.getLongActive(), radarFresh,
                                                radar.getLeadOne().getStatus() || radar.getLeadTwo().getStatus());
-    const auto hint = junctionHint(health, age);
+    splitTug.setCue(health, age);
+    const auto ack = splitTug.acknowledgement();
+    const auto hint = ack.isEmpty() ? junctionHint(health, age) : ack;
     const auto icons = drive_status::icons(lane, speed, size, hint);
     if (toadStatus->property("statusKey").toLongLong() != icons.cacheKey()) {
       toadStatus->setPixmap(icons);
@@ -218,6 +230,7 @@ void OnroadWindow::createMapWidget() {
 }
 
 void OnroadWindow::offroadTransition(bool offroad) {
+  splitTug.reset();
 #ifdef ENABLE_MAPS
   if (!offroad) {
     if (map == nullptr && (uiState()->hasPrime() || !configured_mapbox_token().isEmpty())) {

@@ -260,6 +260,36 @@ int main(int argc, char **argv) {
   QJsonObject health{{"onroad", true}, {"junction", nav}};
   check(junctionHint(health, .1).contains("right"), "Show the active route");
   check(junctionHint(health, 2.).isEmpty() && junctionHint(health, -.1).isEmpty(), "Discard stale guidance");
+  for (int side : {-1, 1}) {
+    SplitTug tug;
+    tug.setCue(health, .1);
+    tug.sample(10., true, false, 0.);
+    tug.sample(10.05, true, true, side * 90.);
+    tug.sample(10.10, true, true, side * 90.);
+    check(tug.acknowledgement().isEmpty(), "No choice while pressed");
+    tug.sample(10.20, true, false, 0.);
+    check(tug.acknowledgement().contains(side > 0 ? "Left tug" : "Right tug") &&
+          tug.acknowledgement().contains("manually"), "Acknowledge actual direction, never route acceptance");
+    for (int i = 1; i <= 16; ++i) tug.sample(10.20 + i*.1, true, false, 0.);
+    check(tug.acknowledgement().isEmpty(), "Expire input feedback");
+  }
+  for (int test = 0; test < 8; ++test) {
+    SplitTug tug;
+    auto cue = nav;
+    if (test == 0) cue["kind"] = "merge";
+    auto current = health;
+    current["junction"] = cue;
+    tug.setCue(current, .1);
+    tug.sample(10., true, test == 1, 90.);
+    tug.sample(10.05, true, true, 90.);
+    tug.sample(10.10, test != 2, true, test == 3 ? -90. : 90.);
+    if (test == 4) tug.setCue(current, 1.6);
+    if (test == 5) {
+      for (int i = 2; i <= 6; ++i) tug.sample(10.+i*.1, true, true, 90.);
+    }
+    tug.sample(test == 5 ? 10.65 : test == 6 ? 10.12 : test == 7 ? 10.35 : 10.20, true, false, 0.);
+    check(tug.acknowledgement().isEmpty(), "Reject stale, ambiguous, short or held inputs");
+  }
   nav["source"] = "offline";
   health["junction"] = nav;
   check(!junctionHint(health, .5).contains("right") && junctionHint(health, .5).contains("Choose"), "Offline map cannot choose");

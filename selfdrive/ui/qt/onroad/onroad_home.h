@@ -1,6 +1,7 @@
 #pragma once
 
 #include "selfdrive/ui/qt/onroad/alerts.h"
+#include "selfdrive/ui/qt/onroad/junction_hint.h"
 #include "selfdrive/ui/qt/onroad/annotated_camera.h"
 
 class OnroadWindow : public QWidget {
@@ -21,6 +22,7 @@ private:
   OnroadAlerts *alerts;
   AnnotatedCameraWidget *nvg;
   QLabel *toadStatus;
+  SplitTug splitTug;
   QColor bg = bg_colors[STATUS_DISENGAGED];
   QWidget *map = nullptr;
   QHBoxLayout* split;

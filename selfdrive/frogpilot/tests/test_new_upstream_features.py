@@ -456,7 +456,7 @@ def test_lagd_loop_masks_missing_samples_and_resets_history_after_gap(cached_blo
   from openpilot.selfdrive.toad_modeld import lagd
   CP = car.CarParams.new_message()
   CP.steerActuatorDelay = .12
-  inputs = ['carControl', 'carState', 'controlsState', 'liveCalibration', 'liveLocationKalman']
+  inputs = ['carControl', 'frogpilotCarState', 'controlsState', 'liveCalibration', 'liveLocationKalman']
   class State(dict):
     frame = -1
     updated = dict.fromkeys(inputs, True)
@@ -471,7 +471,7 @@ def test_lagd_loop_masks_missing_samples_and_resets_history_after_gap(cached_blo
       return self.frame != 30
   sm = State({name: getattr(messaging.new_message(name), name) for name in inputs})
   sm['carControl'].latActive = True
-  sm['carState'].vEgo = 25.
+  sm['frogpilotCarState'].vehicleState = car.CarState.new_message(canValid=True, vEgo=25.)
   sm['controlsState'].desiredCurvature = .0004
   sm['controlsState'].lateralControlState.init('torqueState')
   sm['liveCalibration'].calStatus = 'calibrated'
@@ -491,6 +491,7 @@ def test_lagd_loop_masks_missing_samples_and_resets_history_after_gap(cached_blo
        patch.object(lagd, 'LateralLagEstimator', return_value=learner):
     with pytest.raises(StopIteration):
       lagd.main()
+    assert lagd.messaging.SubMaster.call_args.args[0] == inputs
   messages = [call.args[1] for call in pm.send.call_args_list]
   assert len(messages) == 13
   assert not messages[6].valid  # missing input at frame 30
@@ -516,3 +517,15 @@ def test_delay_ui_status_rejects_stale_or_invalid_data():
       for override in (dict(updated=90), dict(updated=101), dict(valid=False), dict(delay='bad'), dict(progress=101)):
         atomic_json(path, valid | override)
         assert read_status(path) == {}
+
+
+def test_lagd_uses_valid_mirrored_vehicle_state_without_hiding_faults():
+  from openpilot.selfdrive.toad_modeld.lagd import vehicle_state
+  packet = messaging.new_message('frogpilotCarState').frogpilotCarState
+  sm = {'frogpilotCarState': packet}
+  assert vehicle_state(sm) is None
+  packet.vehicleState = car.CarState.new_message(canValid=False)
+  assert vehicle_state(sm) is None
+  packet.vehicleState = car.CarState.new_message(canValid=True, vEgo=13., steeringPressed=True, steerFaultTemporary=True)
+  cs = vehicle_state(sm)
+  assert cs.vEgo == 13. and cs.steeringPressed and cs.steerFaultTemporary

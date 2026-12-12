@@ -12,11 +12,15 @@ The driving display reports the latest centering state. The controller checks tw
 
 On the Camry, Traffic Mode blends back toward the selected driving headway between 2 and 6 m/s. If the traffic setting already gives more room, it is preserved. A lead pulling away no longer divides the selected following time.
 
-The driving display shows a direction for fresh route instructions at forks and exits, and a traffic reminder at merges. Without route guidance it can flag a possible split after two consistent matches to local one-way map geometry. Nearby parallel roads, missing tiles or stale location data can suppress hints. The map describes road connections without identifying the current lane. The driver chooses and steers through the branch. Neither navigation nor a steering gesture sets a steering target.
+The driving display shows a direction for fresh route instructions at forks and exits, and a traffic reminder at merges. Without route guidance it can flag a possible split after two consistent matches to local one-way map geometry. Nearby parallel roads, missing tiles or stale location data can suppress hints. The map describes road connections without identifying the current lane. The driver chooses and steers through the branch. While a fork or exit hint is visible, a brief steering press and release can show “Left tug detected” or “Right tug detected” for 1.5 seconds. The display uses the car's steering-pressed signal and the sign of the driver torque. A light input may never register. The acknowledgment confirms an input only. The driver still steers through the split.
 
 Trip diagnostics record junction source, distance, direction and camera evidence alongside steering input and the reason for withholding correction. The optional `RAGEPILOT_SHADOW=1` recorder is off by default and is independent of the active controller.
 
 The repository, storage keys and API retain the ToadPilot name for compatibility.
+
+## Live diagnostics
+
+From the checkout, run `PYTHONPATH=. python3 tools/ragepilot_watch.py --seconds 300 > /tmp/ragepilot-watch.jsonl`. Read that one file for additional analyses. The monitor checks reader capacity before connecting and uses the copy of vehicle state in `frogpilotCarState` with the original timestamp. The steering-delay learner uses that copy too. Opening too many direct `carState` readers can reset subscribers and interrupt calibration and localization. If the monitor reports a full queue, use the existing recordings under `/data/toadpilot/diagnostics/`.
 
 ## Driving icons
 
