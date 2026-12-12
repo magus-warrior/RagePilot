@@ -93,7 +93,8 @@ protected:
   std::recursive_mutex frame_lock;
   std::deque<std::pair<uint32_t, VisionBuf*>> frames;
   std::pair<decltype(frames)::const_reverse_iterator, bool> selectFrame(std::optional<uint32_t> model_frame_id) const;
-  uint32_t prev_frame_id = 0;
+  bool frame_update_pending = false;  // guarded by frame_lock
+  bool enqueueFrame(uint32_t id, VisionBuf *buf);
 
 protected slots:
   void vipcConnected(VisionIpcClient *vipc_client);

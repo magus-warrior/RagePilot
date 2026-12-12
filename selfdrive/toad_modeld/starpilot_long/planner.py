@@ -19,7 +19,7 @@ from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
 from openpilot.selfdrive.toad_modeld.starpilot_long.mpc import LongitudinalMpc, get_safe_obstacle_distance
 from openpilot.selfdrive.toad_modeld.starpilot_long.mpc import desired_follow_distance
 from openpilot.selfdrive.toad_modeld.starpilot_long.mpc import should_trigger_planner_fcw
-from openpilot.selfdrive.toad_modeld.starpilot_long.mpc import STOP_DISTANCE
+from openpilot.selfdrive.toad_modeld.starpilot_long.mpc import STOP_DISTANCE, TRAFFIC_GAP_SPEED_RANGE
 from openpilot.selfdrive.toad_modeld.starpilot_long.mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.toad_modeld.starpilot_long.lead_behavior import is_radarless_matched_follow_window
 from openpilot.selfdrive.toad_modeld.starpilot_long.lead_follow_policy import apply as apply_follow_policy
@@ -67,6 +67,7 @@ from openpilot.selfdrive.toad_modeld.starpilot_long.vehicle_tunes import (
 )
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.selfdrive.controls.lib.drive_helpers import V_CRUISE_UNSET
+from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
 from openpilot.common.swaglog import cloudlog
 from cereal import log
 
@@ -458,6 +459,11 @@ LEAD_DEPART_RELEASE_HOLD_MIN_MODEL_PROB = 0.95
 LEAD_DEPART_RELEASE_HOLD_MAX_LATERAL_OFFSET = 1.0
 LEAD_DEPART_RELEASE_HOLD_CONFLICT_SPEED = 0.25
 LEAD_DEPART_RELEASE_HOLD_CONFLICT_DISTANCE_MARGIN = 3.0
+TRAFFIC_CREEP_MIN_GAP = 4.0
+TRAFFIC_CREEP_MAX_GAP = 10.0
+TRAFFIC_CREEP_ACCEL = 0.50
+TRAFFIC_CREEP_MAX_DURATION = 3.0
+TRAFFIC_CREEP_HANDOFF_SPEED = 1.2
 VEHICLE_FAR_FOLLOW_SLEW_MIN_SPEED = 10.0
 VEHICLE_FAR_FOLLOW_SLEW_MIN_DISTANCE = 25.0
 VEHICLE_FAR_FOLLOW_SLEW_MIN_DISTANCE_TIME = 1.35
@@ -610,6 +616,7 @@ class LongitudinalPlanner:
     self.lead_depart_release_candidate_elapsed = 0.0
     self.lead_depart_release_pending = False
     self.lead_depart_release_hold_remaining = 0.0
+    self.traffic_creep_elapsed = 0.0
     self.radar_standstill_gap_settle_elapsed = 0.0
     self.radar_standstill_gap_settle_active = False
     self.tracked_lead_catchup_bias_gain = get_tracked_lead_catchup_bias_gain(CP)
@@ -1386,7 +1393,9 @@ class LongitudinalPlanner:
       lead_accel >= min_lead_accel
     )
 
-  def get_safe_depart_release_hold_lead(self, v_ego):
+  def get_safe_depart_release_hold_lead(self, v_ego, *, traffic_creep=False):
+    min_gap = TRAFFIC_CREEP_MIN_GAP if traffic_creep else LEAD_DEPART_RELEASE_HOLD_MIN_DISTANCE
+    min_speed = STANDSTILL_LEAD_CREEP_RELEASE_MIN_LEAD_SPEED if traffic_creep else LEAD_DEPART_RELEASE_HOLD_MIN_LEAD_SPEED
     credible_leads = [
       lead for lead in (self.lead_one, self.lead_two)
       if lead is not None and
@@ -1397,10 +1406,12 @@ class LongitudinalPlanner:
     ]
     moving_leads = [
       lead for lead in credible_leads
-      if float(getattr(lead, "dRel", 0.0)) >= LEAD_DEPART_RELEASE_HOLD_MIN_DISTANCE and
-      float(getattr(lead, "vLead", 0.0)) >= LEAD_DEPART_RELEASE_HOLD_MIN_LEAD_SPEED and
+      if float(getattr(lead, "dRel", 0.0)) >= min_gap and
+      float(getattr(lead, "vLead", 0.0)) >= min_speed and
       float(getattr(lead, "vLead", 0.0)) - float(v_ego) >= LEAD_DEPART_RELEASE_HOLD_MIN_LEAD_DELTA and
-      max(0.0, -float(getattr(lead, "aLeadK", 0.0))) <= LEAD_DEPART_RELEASE_HOLD_MAX_LEAD_BRAKE
+      float(getattr(lead, "aLeadK", 0.0)) >= -LEAD_DEPART_RELEASE_HOLD_MAX_LEAD_BRAKE and
+      (not traffic_creep or (lead.radar and lead.modelProb >= LEAD_DEPART_RELEASE_HOLD_MIN_MODEL_PROB and
+                             lead.dRel <= TRAFFIC_CREEP_MAX_GAP))
     ]
     if not moving_leads:
       return None
@@ -1409,7 +1420,8 @@ class LongitudinalPlanner:
     stopped_conflict = any(
       lead is not selected_lead and
       float(getattr(lead, "dRel", float("inf"))) <= float(selected_lead.dRel) + LEAD_DEPART_RELEASE_HOLD_CONFLICT_DISTANCE_MARGIN and
-      float(getattr(lead, "vLead", 0.0)) < LEAD_DEPART_RELEASE_HOLD_CONFLICT_SPEED
+      (float(getattr(lead, "vLead", 0.0)) < LEAD_DEPART_RELEASE_HOLD_CONFLICT_SPEED or
+       (traffic_creep and (lead.dRel < min_gap or lead.aLeadK < -LEAD_DEPART_RELEASE_HOLD_MAX_LEAD_BRAKE)))
       for lead in credible_leads
     )
     return None if stopped_conflict else selected_lead
@@ -2207,6 +2219,24 @@ class LongitudinalPlanner:
     tracking_lead = bool(sm['starpilotPlan'].trackingLead)
     self.lead_one = sm['radarState'].leadOne
     self.lead_two = sm['radarState'].leadTwo
+    car_state = sm['carState']
+    traffic_plan = sm['starpilotPlan']
+    traffic_mode_blend = float(np.clip(getattr(traffic_plan, 'trafficModeBlend', 0.0), 0.0, 1.0))
+    creep_launch_speed = (car_state.standstill and abs(scene_v_ego) < starpilot_toggles.vEgoStopping)
+    creep_handoff_speed = (self.traffic_creep_elapsed >= STANDSTILL_LEAD_CREEP_RELEASE_CONFIRM_TIME and
+                           0.0 <= scene_v_ego < TRAFFIC_CREEP_HANDOFF_SPEED)
+    traffic_creep_lead = None
+    if (self.CP.carFingerprint == TOADPILOT_FINGERPRINT and traffic_mode_blend >= .95 and
+        sm['starpilotCarState'].trafficModeEnabled and
+        getattr(starpilot_toggles, 'toadpilot_improved_stop_and_go', False) is True and
+        not reset_state and sm['carControl'].longActive and car_state.canValid and car_state.gearShifter == 'drive' and
+        (creep_launch_speed or creep_handoff_speed) and
+        not (car_state.brakePressed or car_state.gasPressed or car_state.brakeHoldActive or car_state.parkingBrake) and
+        v_cruise > .25 and self.allow_throttle and
+        not (traffic_plan.forcingStop or traffic_plan.redLight or traffic_plan.stopSignConfirmed or traffic_plan.mapStopActive) and
+        sm.all_checks(service_list=['carState', 'carControl', 'radarState', 'modelV2', 'starpilotPlan', 'starpilotCarState'])):
+      traffic_creep_lead = self.get_safe_depart_release_hold_lead(scene_v_ego, traffic_creep=True)
+
     raw_close_lead_control = any(self.raw_close_lead_needs_control(lead, scene_v_ego) for lead in (self.lead_one, self.lead_two))
     early_truck_follow = (
       not experimental_mode and
@@ -2236,13 +2266,12 @@ class LongitudinalPlanner:
     # StarPilot trackingLead is debounce/model-length based. Keep a raw close-lead
     # safety path so ACC/chill does not ignore a visible lead during that debounce.
     lead_control_active = (
-      tracking_lead or raw_close_lead_control or early_truck_follow or rav4_radar_follow or niro_follow or
+      tracking_lead or traffic_creep_lead is not None or raw_close_lead_control or early_truck_follow or rav4_radar_follow or niro_follow or
       lightning_stopped_radar_follow or
       any(is_toyota_corolla_early_radar_follow_lead(self.CP, lead, scene_v_ego)
           for lead in (self.lead_one, self.lead_two))
     )
     lead_one_active = bool(self.lead_one.status and lead_control_active)
-    traffic_mode_blend = float(np.clip(getattr(sm['starpilotPlan'], 'trafficModeBlend', 0.0), 0.0, 1.0))
     effective_t_follow = self.get_dynamic_t_follow(
       sm['starpilotPlan'].tFollow, self.lead_one if lead_one_active else None, v_ego, traffic_mode_blend)
 
@@ -2425,6 +2454,19 @@ class LongitudinalPlanner:
 
     personality = get_longitudinal_personality(sm)
 
+    profile_stop_active = bool(
+      force_slow_decel or (experimental_mode and sm['modelV2'].action.shouldStop) or
+      getattr(sm['starpilotPlan'], 'forcingStop', False) or
+      getattr(sm['starpilotPlan'], 'redLight', False)
+    )
+    traffic_gap_blend = 0.0
+    if (self.CP.carFingerprint == TOADPILOT_FINGERPRINT and traffic_mode_blend > 0.0 and
+        sm['carControl'].longActive and lead_control_active and 0.0 < scene_v_ego < TRAFFIC_GAP_SPEED_RANGE[1] and
+        not profile_stop_active and not panic_bypass and
+        not (getattr(sm['starpilotPlan'], 'stopSignConfirmed', False) or
+             getattr(sm['starpilotPlan'], 'mapStopActive', False))):
+      traffic_gap_blend = traffic_mode_blend
+
     self.mpc.set_weights(sm['starpilotPlan'].accelerationJerk,
                          sm['starpilotPlan'].dangerJerk,
                          sm['starpilotPlan'].speedJerk,
@@ -2435,11 +2477,6 @@ class LongitudinalPlanner:
                          uncertainty=uncertainty,
                          panic_bypass=panic_bypass,
                          filter_time_factor_floor=steady_follow_filter_floor)
-    profile_stop_active = bool(
-      force_slow_decel or (experimental_mode and sm['modelV2'].action.shouldStop) or
-      getattr(sm['starpilotPlan'], 'forcingStop', False) or
-      getattr(sm['starpilotPlan'], 'redLight', False)
-    )
     cruise_accel_min = get_vehicle_min_accel(self.CP, v_ego) if profile_stop_active else comfort_accel_limits[0]
     self.mpc.set_accel_limits(cruise_accel_min, accel_limits_turns[1])
     self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
@@ -2495,7 +2532,8 @@ class LongitudinalPlanner:
                     tracked_lead_catchup_bias_cap=self.tracked_lead_catchup_bias_cap,
                     tracked_lead_catchup_speed_range=self.tracked_lead_catchup_speed_range,
                     tracked_lead_catchup_fade_margins=self.tracked_lead_catchup_fade_margins,
-                    tracked_lead_catchup_cruise_error_full=self.tracked_lead_catchup_cruise_error_full)
+                    tracked_lead_catchup_cruise_error_full=self.tracked_lead_catchup_cruise_error_full,
+                    traffic_gap_blend=traffic_gap_blend)
 
     self.a_desired_trajectory_full = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
@@ -2861,6 +2899,18 @@ class LongitudinalPlanner:
       slow_creep_depart_detected and
       self.slow_creep_lead_depart_elapsed >= STANDSTILL_LEAD_CREEP_RELEASE_CONFIRM_TIME
     )
+    traffic_creep_candidate = (
+      traffic_creep_lead is not None and
+      not (depart_safety_veto or close_lead_caps or panic_bypass or self.fcw or force_slow_decel) and
+      (not experimental_mode or model_desired_accel >= -LEAD_DEPART_RELEASE_HOLD_MAX_LEAD_BRAKE)
+    )
+    if traffic_creep_candidate:
+      self.traffic_creep_elapsed = min(STANDSTILL_LEAD_CREEP_RELEASE_CONFIRM_TIME + TRAFFIC_CREEP_MAX_DURATION,
+                                       self.traffic_creep_elapsed + self.dt)
+    else:
+      self.traffic_creep_elapsed = 0.0
+    traffic_creep_active = (STANDSTILL_LEAD_CREEP_RELEASE_CONFIRM_TIME <= self.traffic_creep_elapsed <
+                            STANDSTILL_LEAD_CREEP_RELEASE_CONFIRM_TIME + TRAFFIC_CREEP_MAX_DURATION)
     radar_gap_settle_active = False
     if allow_radar_standstill_gap_settle(self.CP) or allow_honda_crv_5g_vision_gap_settle(self.CP):
       radar_gap_settle_active = self.update_radar_standstill_gap_settle(
@@ -2878,7 +2928,7 @@ class LongitudinalPlanner:
     if standstill_guard_lead_present and (bool(sm['carState'].standstill) or float(sm['carState'].vEgo) <= STANDSTILL_STOPPED_LEAD_GUARD_MAX_EGO_SPEED):
       release_ready = bool(
         lead_depart_ready or confident_depart_ready or slow_creep_depart_ready or
-        radar_gap_settle_active or depart_release_hold_active
+        radar_gap_settle_active or depart_release_hold_active or traffic_creep_active
       )
       standstill_stopped_lead_guard_caps = [
         cap for cap in (
@@ -2938,7 +2988,7 @@ class LongitudinalPlanner:
     elif bool(output_should_stop) and self.lead_depart_release_hold_remaining <= 0.0:
       self.lead_depart_release_pending = False
 
-    if depart_release_hold_active:
+    if depart_release_hold_active or traffic_creep_active:
       vision_low_speed_stop_active = False
       output_should_stop = False
       self.post_departure_follow_settle_until = now_t + POST_DEPARTURE_FOLLOW_SETTLE_LATCH_TIME
@@ -3231,6 +3281,11 @@ class LongitudinalPlanner:
 
     if depart_release_hold_active:
       output_a_target = max(output_a_target, STANDSTILL_LEAD_CREEP_RELEASE_MIN_ACCEL)
+    if traffic_creep_active and not output_should_stop and inside_gap_closing_cap is None:
+      # Fade the launch floor as the car moves, while the measured gap is still opening.
+      release_accel = np.interp(scene_v_ego, [.25, TRAFFIC_CREEP_HANDOFF_SPEED], [TRAFFIC_CREEP_ACCEL, 0.0])
+      creep_accel = min(release_accel, output_accel_max, max(0., v_cruise - scene_v_ego) / max(action_t, self.dt))
+      output_a_target = max(output_a_target, creep_accel)
 
     output_a_target = self.get_vehicle_far_follow_slew_target(
       scene_v_ego,

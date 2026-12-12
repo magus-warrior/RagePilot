@@ -1,6 +1,16 @@
-# ToadPilot 🌈
+# RagePilot
 
-**Built and tuned for the 2022 Toyota Camry Hybrid.** ToadPilot is a personal fork of [FrogPilot](https://github.com/FrogAi/FrogPilot) and [openpilot](https://github.com/commaai/openpilot), focused on smoother braking, better stop-and-go behavior, and more model choices.
+**Built and tuned for the 2022 Toyota Camry Hybrid.** RagePilot is a personal fork of [FrogPilot](https://github.com/FrogAi/FrogPilot) and [openpilot](https://github.com/commaai/openpilot), built for drivers who want responsive, predictable control and a choice of driving models.
+
+## Conditional lane centering
+
+RagePilot compares the model path with the lane midpoint on straight and gently curving roads. The experimental recorder is off by default. With `RAGEPILOT_SHADOW=1` it records proposed adjustments in trip diagnostics only. FrogPilot torque steering and the existing path recovery remain in control.
+
+The `centering_shadow` field summarizes the preceding recording window. `counts` gives the number of model frames in each state. `last.shift_right_m` is the proposed rightward change in metres at the preview distance. Negative values point left. A single reliable line can briefly sustain a preference after both lines establish the lane width. It cannot initiate one. These estimates share the model’s perception errors.
+
+Driver choice preview records possible left or right preferences during widening and take or stay responses to fresh navigation fork and exit cues. No gesture within three seconds defaults to center or stay. This is a diagnostic hypothesis. It cannot identify an unmarked branch from map tiles, change a route or steer.
+
+The repository URL, branch, storage keys and API retain the ToadPilot name for compatibility.
 
 ## Which Camrys?
 
@@ -29,7 +39,7 @@ This is a device-specific research branch, not a fully packaged clean-device ins
 2. Follow the [manual setup guide](docs/TOADPILOT_SETUP.md). Keep the car off while installing or changing models.
 3. Confirm that the device correctly recognizes your Camry. Do not force a fingerprint to bypass a mismatch.
 4. On the same Wi-Fi network, open **`http://<device-IP>:8082/tools`** on your phone or computer. Find the device IP in its network settings.
-5. Review the ToadPilot controls there. Keep unfamiliar research settings off until you understand them. Change one setting or model at a time.
+5. Review the RagePilot controls there. Keep unfamiliar research settings off until you understand them. Change one setting or model at a time.
 
 Existing installations keep their saved driving settings. A new user's defaults can differ from the development car's settings.
 
@@ -57,3 +67,7 @@ This software assists a responsible, attentive driver. It does not make the car 
 Report problems in [this repository's issues](https://github.com/magus-warrior/ToadPilot/issues), including your vehicle year/trim, device, selected model, settings, and relevant logs. Do not post account tokens or private routes.
 
 Thanks to the openpilot, FrogPilot, StarPilot, tinygrad, and contributing communities. The [original FrogPilot README](README.frogpilot.md) preserves upstream information and credits. See [LICENSE](LICENSE) and individual component licenses. This is research software supplied without warranty.
+
+## Offline steering experiments
+
+Run `PYTHONPATH=. python3 tools/ragepilot_sim.py` in the checkout. It compares a biased model path with conditional centering, then tests a temporary position preference in widening lanes. The choice timer controls selection. Widening ending, decreasing clearance or a missing boundary cancels the temporary target. The simulated car takes time to settle afterward. The experiment uses idealized geometry and a synthetic vehicle. It has no connection to steering, navigation or CAN.

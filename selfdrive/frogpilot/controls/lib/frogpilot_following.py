@@ -5,6 +5,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import COMFORT_BRAKE, STOP_DISTANCE, desired_follow_distance, get_jerk_factor, get_T_FOLLOW
 
 from openpilot.selfdrive.frogpilot.frogpilot_variables import CITY_SPEED_LIMIT
+from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
 
 TRAFFIC_MODE_BP = [0., CITY_SPEED_LIMIT]
 TRAFFIC_MODE_BLEND_TIME = 2.0
@@ -98,6 +99,9 @@ class FrogPilotFollowing:
       distance_factor = max(lead_distance - (v_lead * self.t_follow), 1)
       far_lead_offset = max(v_lead - CITY_SPEED_LIMIT, 1)
       braking_offset = float(np.clip(min(v_ego - v_lead, v_lead) * far_lead_offset - COMFORT_BRAKE, 1, distance_factor))
-      if frogpilot_toggles.human_following:
+      # The MPC already accounts for closing speed in its stopping distance.
+      # Shortening the Camry's chosen headway here defers braking until the
+      # gap is small, then restores the full headway just as speeds match.
+      if frogpilot_toggles.human_following and getattr(frogpilot_toggles, 'car_model', None) != TOADPILOT_FINGERPRINT:
         self.t_follow /= braking_offset
       self.slower_lead = braking_offset / far_lead_offset > 1

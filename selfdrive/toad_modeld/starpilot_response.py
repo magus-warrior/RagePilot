@@ -4,7 +4,9 @@ The generic TSS2 path is used; the older Camry's vehicle-specific tune is not.
 The lead MPC, stop requests and Toyota/Panda limits remain authoritative.
 """
 import math
+import os
 from collections import deque
+from pathlib import Path
 
 import numpy as np
 
@@ -12,6 +14,22 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.pid import PIDController
 from openpilot.selfdrive.toad_modeld.artifact import is_modern_model
+
+
+LONGITUDINAL_PLANNER_PREFERENCE = Path('/data/toadpilot/longitudinal-planner')
+LONGITUDINAL_PLANNER_ENV = 'TOADPILOT_LONGITUDINAL_PLANNER'
+
+
+def latch_longitudinal_planner_preference(path=LONGITUDINAL_PLANNER_PREFERENCE):
+  """Apply the local planner preference once per manager start."""
+  try:
+    use_frogpilot = path.read_bytes().strip() == b'frogpilot'
+  except OSError:
+    use_frogpilot = False
+  if use_frogpilot:
+    os.environ[LONGITUDINAL_PLANNER_ENV] = 'frogpilot'
+  else:
+    os.environ.pop(LONGITUDINAL_PLANNER_ENV, None)
 
 
 class ResponsePID(PIDController):
@@ -57,6 +75,10 @@ def response_enabled(toggles):
   return (getattr(toggles, 'toadpilot_enabled', False) is True and
           getattr(toggles, 'toadpilot_starpilot_response', False) is True and
           getattr(toggles, 'car_model', None) == 'TOYOTA_CAMRY_TSS2' and is_modern_model(toggles))
+
+
+def starpilot_longitudinal_planner_enabled(toggles):
+  return os.environ.get(LONGITUDINAL_PLANNER_ENV) != 'frogpilot' and response_enabled(toggles)
 
 
 class SteeringResponse:

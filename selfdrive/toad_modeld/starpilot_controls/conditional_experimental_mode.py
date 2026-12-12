@@ -25,7 +25,7 @@ def scale_threshold(v_ego):
   return interp(v_ego, [0.0, 17.9, 26.8, 35.8, 44.7], [0.58, 0.60, 0.62, 0.75, 0.90])
 
 
-def predicts_rolling_recovery(model):
+def predicts_continued_travel(model):
   if model.action.shouldStop or not model.action.longitudinalValid:
     return False
   velocities = model.velocity.x
@@ -37,7 +37,17 @@ def predicts_rolling_recovery(model):
   slowest = float(speeds.min())
   # A slowdown followed by sustained acceleration can shorten a ten-second
   # path substantially even while the car is predicted to keep moving.
-  return slowest >= 2. and speeds[0] >= slowest + 1.5 and min(speeds[-3:]) >= slowest + 1.5
+  if slowest >= 2. and speeds[0] >= slowest + 1.5 and min(speeds[-3:]) >= slowest + 1.5:
+    return True
+  # A modest slowdown may persist to the end of the plan on an open street.
+  # Confirm continued motion in both outputs so a leveling-off position plan
+  # still qualifies as an approaching stop.
+  positions = model.position.x
+  rolling_speed = max(2., 0.5 * speeds[0])
+  if slowest < rolling_speed or len(positions) != ModelConstants.IDX_N:
+    return False
+  tail_time = ModelConstants.T_IDXS[-1] - ModelConstants.T_IDXS[-3]
+  return (positions[-1] - positions[-3]) / tail_time >= rolling_speed
 
 
 class ConditionalExperimentalMode:
@@ -588,8 +598,8 @@ class ConditionalExperimentalMode:
       lead_prob = float(getattr(lead, "modelProb", 1.0 if lead_radar else 0.0))
       tracking_lead = bool(self.starpilot_planner.tracking_lead)
       lead_relevant = bool(getattr(lead, "status", False)) and lead_distance < stop_threshold + self.STOP_LIGHT_LEAD_BLOCK_MARGIN
-      if (model_stopping and not self.stop_light_detected and not lead_relevant and
-          not sm["carState"].standstill and predicts_rolling_recovery(sm["modelV2"])):
+      if (model_stopping and not lead_relevant and not sm["carState"].standstill and
+          predicts_continued_travel(sm["modelV2"])):
         model_stopping = False
       self.stop_light_model_detected = model_stopping
       try:
@@ -632,7 +642,7 @@ class ConditionalExperimentalMode:
         self.starpilot_planner.model_stopped or
         self.starpilot_planner.model_length < max(stop_threshold - self.STOP_LIGHT_MODEL_HOLD_STRONG_MARGIN, 0.0)
       )
-      if model_detector_active and model_hold_qualifies:
+      if model_detector_active and model_stopping and model_hold_qualifies:
         self.stop_light_detected_hold_until = now + self.STOP_LIGHT_DETECTED_HOLD_TIME
 
       hold_context_ok = bool((not lead_relevant) or trackable_stop_approach or model_target_before_lead)

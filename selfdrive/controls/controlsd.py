@@ -853,9 +853,23 @@ class Controls:
       "selected_max_torque": int(getattr(self.frogpilot_toggles, "toadpilot_experimental_max_torque", 1500)),
       "extra_delta_up_per_10ms": 5,
       **self.toadpilot_torque_command_trace.snapshot(),
+      **self.starpilot_path_recovery.status,
     }
     params_memory.put_nonblocking(
       TOADPILOT_STEERING_STATUS_KEY, json.dumps(payload, sort_keys=True, separators=(",", ":")),
+    )
+
+  def _camry_path_curvature(self, CS, model, lateral_active):
+    output_steer = self.sm['carOutput'].actuatorsOutput.steer
+    # Leave steering authority in reserve when correcting at traffic and road speeds.
+    limited = self.steer_limited or not math.isfinite(output_steer) or abs(output_steer) >= .8
+    return self.starpilot_path_recovery.update(
+      model, speed=CS.vEgo, curvature=model.action.desiredCurvature, now=time.monotonic(),
+      model_time=self.sm.logMonoTime['modelV2'] * 1e-9,
+      model_valid=recovery_inputs_valid(self.sm, CS) and self.sm.all_checks(['carOutput']),
+      enabled=recovery_enabled(self.CP, self.LaC, self.frogpilot_toggles),
+      active=lateral_active and CS.vEgo >= 5. and not CS.brakePressed,
+      override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited,
     )
 
   def state_control(self, CS):
@@ -945,7 +959,7 @@ class Controls:
         actuators.speed = long_plan.speeds[-1]
 
       if isinstance(self.LaC, FrogPilotCamryTorque):
-        requested_curvature = model_v2.action.desiredCurvature
+        requested_curvature = self._camry_path_curvature(CS, model_v2, CC.latActive)
         target = get_lateral_target_curvature(CC.latActive, self.curvature, requested_curvature)
         self.desired_curvature, self.curvature_limited = clip_curvature(
           CS.vEgo, self.desired_curvature, target, planner_curves=True, roll=lp.roll)

@@ -23,6 +23,7 @@ from openpilot.selfdrive.frogpilot.frogpilot_variables import frogpilot_default_
 from openpilot.selfdrive.frogpilot.toadpilot import (latch_toadpilot_steering_response_request,
                                                      persist_toadpilot_stop_go_last_route,
                                                      persist_toadpilot_torque_last_route)
+from openpilot.selfdrive.toad_modeld.starpilot_response import latch_longitudinal_planner_preference
 
 
 def initialize_defaults(params, params_cache, defaults, reset):
@@ -85,6 +86,7 @@ def manager_init() -> None:
   # update the persistent request, so neither a live toggle refresh nor an
   # ignition transition can change the controller/Panda envelope.
   latch_toadpilot_steering_response_request(params)
+  latch_longitudinal_planner_preference()
 
   # Create folders needed for msgq
   try:

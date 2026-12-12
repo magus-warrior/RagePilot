@@ -9,7 +9,35 @@ from cereal import car
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 from openpilot.selfdrive.frogpilot.toadpilot import ToadPilotConfig, decode_toadpilot_config
 from openpilot.selfdrive.toad_modeld.delay import DelaySelector
-from openpilot.selfdrive.toad_modeld.starpilot_response import SteeringResponse, ThrottlePermission
+from openpilot.selfdrive.toad_modeld.starpilot_response import (LONGITUDINAL_PLANNER_ENV, SteeringResponse, ThrottlePermission,
+                                                              latch_longitudinal_planner_preference)
+
+
+def test_frogpilot_planner_preference_preserves_camry_path_recovery(tmp_path, monkeypatch):
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+  from openpilot.selfdrive.controls.plannerd import new_longitudinal_planner
+  from openpilot.selfdrive.frogpilot.tests.test_starpilot_path_recovery import enabled_inputs
+  from openpilot.selfdrive.frogpilot.tests.test_starpilot_planner import planner_setup
+  from openpilot.selfdrive.toad_modeld.path_recovery import recovery_enabled
+  from openpilot.selfdrive.toad_modeld.starpilot_long.adapter import StarPilotPlanner
+
+  monkeypatch.setenv(LONGITUDINAL_PLANNER_ENV, 'test')
+  preference = tmp_path / 'longitudinal-planner'
+  planner, _, _ = planner_setup(tmp_path)
+  cp = planner.core.CP.original
+  _, controller, toggles = enabled_inputs()
+  latch_longitudinal_planner_preference(preference)
+  assert isinstance(new_longitudinal_planner(cp, toggles), StarPilotPlanner)
+
+  preference.write_text('frogpilot\n')
+  assert isinstance(new_longitudinal_planner(cp, toggles), StarPilotPlanner)
+  latch_longitudinal_planner_preference(preference)
+  assert isinstance(new_longitudinal_planner(cp, toggles), LongitudinalPlanner)
+  assert recovery_enabled(cp, controller, toggles)
+
+  preference.write_text('invalid\n')
+  latch_longitudinal_planner_preference(preference)
+  assert isinstance(new_longitudinal_planner(cp, toggles), StarPilotPlanner)
 
 
 def test_v11_settings_migrate_without_activating_or_losing_existing_takeoff():

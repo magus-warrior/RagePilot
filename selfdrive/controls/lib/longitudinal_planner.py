@@ -11,15 +11,18 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, STOP_DISTANCE, desired_follow_distance
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC, LEAD_ACCEL_TAU
 from openpilot.selfdrive.controls.lib.drive_helpers import V_CRUISE_MAX, V_CRUISE_UNSET, CONTROL_N, get_speed_error, toyota_sign_controls_max
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.frogpilot.controls.lib.auto_traffic_mode import blend_traffic_mode_value
+from openpilot.selfdrive.frogpilot.controls.lib.longitudinal_features import (TRAFFIC_GAP_SPEED_RANGE, TrafficLeadDeparture,
+                                                                          opening_lead_relief, traffic_lead_braking_target)
+from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
 from openpilot.selfdrive.toad_modeld.artifact import is_modern_model
 from openpilot.selfdrive.toad_modeld.action import combine_longitudinal
 from openpilot.selfdrive.toad_modeld.longitudinal import LongitudinalCoordinator, coordination_enabled
-from openpilot.selfdrive.toad_modeld.starpilot_response import ThrottlePermission, response_enabled
+from openpilot.selfdrive.toad_modeld.starpilot_response import ThrottlePermission, starpilot_longitudinal_planner_enabled
 
 LON_MPC_STEP = 0.2  # first step is 0.2s
 A_CRUISE_MIN = -1.2
@@ -189,6 +192,26 @@ class Lead:
       self.aLeadTau *= 0.9
 
 
+def radar_approach_headway(base, previous, lead, speed, blend, delay, dt):
+  """StarPilot get_dynamic_t_follow for a radar approach, in seconds."""
+  target = base
+  closing = max(0., speed - lead.vLead)
+  braking = max(0., -lead.aLeadK)
+  if closing >= .75 or braking >= .2:
+    room = lead.dRel - desired_follow_distance(speed, lead.vLead, base)
+    if room <= max(6., .35 * speed):
+      projected = closing + .5 * braking * max(delay, dt)
+      time_to_gap = max(0., room) / max(.1, projected)
+      urgency = .55 * clip((4.5 - time_to_gap) / 3., 0., 1.)
+      urgency += .25 * min(1., closing / 6.) + .20 * min(1., braking / 2.5)
+      target += .162 * urgency * (1. - blend)
+
+  # Approach at 1 s/s and release at 0.6 s/s, never undercut the profile.
+  if previous is None:
+    previous = base
+  return max(base, clip(target, previous - .60 * dt, previous + dt))
+
+
 class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL):
     self.CP = CP
@@ -197,6 +220,9 @@ class LongitudinalPlanner:
     self.dt = dt
     self.allow_throttle = True
     self.throttle_permission = ThrottlePermission()
+    self.traffic_lead_departure = TrafficLeadDeparture()
+    self.approach_headway = None
+    self.planned_cruise_speed = 0.0
 
     self.coordinator = LongitudinalCoordinator()
     self.coordinated_output = None
@@ -241,11 +267,12 @@ class LongitudinalPlanner:
     return x, v, a, j, throttle_prob
 
   def update(self, radarless_model, sm, frogpilot_toggles):
-    coordinated = coordination_enabled(frogpilot_toggles, sm['controlsState'].experimentalMode, sm['carState'].vEgo)
+    experimental_mode = sm['controlsState'].experimentalMode
+    coordinated = coordination_enabled(frogpilot_toggles, experimental_mode, sm['carState'].vEgo)
     was_coordinated = self.coordinated_output is not None
     self.coordinated_output = None
     self.coordinated_valid = True
-    self.mpc.mode = 'blended' if sm['controlsState'].experimentalMode and not coordinated else 'acc'
+    self.mpc.mode = 'blended' if experimental_mode and not coordinated else 'acc'
 
     if len(sm['carControl'].orientationNED) == 3:
       accel_coast = get_coast_accel(sm['carControl'].orientationNED[1])
@@ -267,7 +294,7 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
-    if not sm['controlsState'].experimentalMode:
+    if not experimental_mode:
       accel_limits = [sm['frogpilotPlan'].minAcceleration, sm['frogpilotPlan'].maxAcceleration]
       steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['liveParameters'].angleOffsetDeg
       accel_limits_turns = limit_accel_in_turns(v_ego, steer_angle_without_offset, accel_limits, self.CP)
@@ -285,12 +312,12 @@ class LongitudinalPlanner:
     # Compute model v_ego error
     self.v_model_error = get_speed_error(sm['modelV2'], v_ego)
     x, v, a, j, throttle_prob = self.parse_model(sm['modelV2'], self.v_model_error, v_ego, frogpilot_toggles.taco_tune)
-    # Don't clip at low speeds since throttle_prob doesn't account for creep
-    if response_enabled(frogpilot_toggles):
+    # Only Experimental Mode can use the model's throttle prediction to limit gas.
+    if experimental_mode and starpilot_longitudinal_planner_enabled(frogpilot_toggles):
       self.allow_throttle = self.throttle_permission.update(throttle_prob, v_ego, self.dt, reset=reset_state)
     else:
       self.throttle_permission = ThrottlePermission()
-      self.allow_throttle = should_allow_throttle(throttle_prob, v_ego)
+      self.allow_throttle = not experimental_mode or should_allow_throttle(throttle_prob, v_ego)
 
     if not self.allow_throttle:
       clipped_accel_coast = max(accel_coast, accel_limits_turns[0])
@@ -301,6 +328,7 @@ class LongitudinalPlanner:
 
     if force_slow_decel:
       v_cruise = 0.0
+    self.planned_cruise_speed = v_cruise
     # clip limits, cannot init MPC outside of bounds
     accel_limits_turns[0] = min(accel_limits_turns[0], self.a_desired + 0.05)
     accel_limits_turns[1] = max(accel_limits_turns[1], self.a_desired - 0.05)
@@ -327,8 +355,59 @@ class LongitudinalPlanner:
     self.mpc.set_weights(sm['frogpilotPlan'].accelerationJerk, sm['frogpilotPlan'].dangerJerk, sm['frogpilotPlan'].speedJerk, prev_accel_constraint, personality=sm['controlsState'].personality)
     self.mpc.set_accel_limits(accel_limits_turns[0], accel_limits_turns[1])
     self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
-    self.mpc.update(self.lead_one, self.lead_two, v_cruise, x, v, a, j, radarless_model, sm['frogpilotPlan'].tFollow,
-                    sm['frogpilotCarState'].trafficMode, personality=sm['controlsState'].personality)
+    fp, controls = sm['frogpilotPlan'], sm['controlsState']
+    radar_time = sm.logMonoTime.get('radarState', 0)
+    use_moving_profile_gap = (
+      getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and
+      not experimental_mode and not radarless_model and sm['carControl'].longActive and sm.all_checks(['radarState', 'frogpilotPlan']) and
+      radar_time > 0 and abs(sm.logMonoTime['modelV2'] - radar_time) <= 200_000_000 and
+      not (reset_state or force_slow_decel or fp.forcingStop or fp.redLight or fp.stopSignConfirmed or fp.mapStopActive)
+    )
+    traffic_blend = float(np.clip(fp.trafficModeBlend, 0.0, 1.0)) if use_moving_profile_gap and not self.fcw else 0.0
+    traffic_gap_blend = traffic_blend if 0.0 < v_ego < TRAFFIC_GAP_SPEED_RANGE[1] else 0.0
+    cs, model = sm['carState'], sm['modelV2']
+    rolling_follow = (
+      use_moving_profile_gap and not self.fcw and 4.0 <= v_ego < 22.0 and
+      sm.all_checks(['carState', 'carControl', 'controlsState', 'modelV2']) and
+      cs.canValid and cs.gearShifter == 'drive' and not cs.standstill and
+      not (cs.gasPressed or cs.brakePressed or cs.brakeHoldActive or cs.parkingBrake or cs.leftBlinker or cs.rightBlinker) and
+      model.meta.laneChangeState == 'off' and model.action.longitudinalValid and not model.action.shouldStop and
+      math.isfinite(model.action.desiredAcceleration)
+    )
+    # Replace the normal-mode forecast braking bias with StarPilot radar
+    # headway. Full Traffic Mode and overrides immediately use the profile.
+    lead = self.lead_one
+    if (rolling_follow and v_ego > 8.0 and traffic_blend < 1.0 and
+        lead.status and lead.radar and lead.radarTrackId >= 0 and lead.modelProb >= .95 and
+        abs(lead.yRel) <= 1.0 and lead.dRel > 0.0 and
+        all(math.isfinite(value) for value in (lead.dRel, lead.vLead, lead.aLeadK, lead.modelProb))):
+      self.approach_headway = radar_approach_headway(fp.tFollow, self.approach_headway, lead, v_ego, traffic_blend,
+                                                     self.CP.longitudinalActuatorDelay, self.dt)
+    else:
+      self.approach_headway = None
+    mpc_headway = fp.tFollow if self.approach_headway is None else self.approach_headway
+
+    traffic_braking_target = 0.0
+    immediate_target = 0.0
+    if traffic_blend > 0.0 and not (cs.gasPressed or cs.brakePressed):
+      profile_gap = STOP_DISTANCE + v_ego * fp.tFollow
+      for lead in (self.lead_one, self.lead_two):
+        target = traffic_lead_braking_target(lead, v_ego, fp.tFollow, STOP_DISTANCE, fp.minAcceleration, traffic_blend)
+        if target < 0.0:
+          # Use the full cue at the selected gap. With two metres to spare,
+          # the optimizer can bring it in over its near-term trajectory.
+          room_fraction = clip((lead.dRel - profile_gap) / 2.0, 0.0, 1.0)
+          immediate_target = min(immediate_target, target * (1.0 - room_fraction))
+          traffic_braking_target = min(traffic_braking_target, target)
+    release_weight = 0.0
+    if rolling_follow and traffic_blend > 0.0 and self.allow_throttle and self.a_desired < 0.0 and traffic_braking_target == 0.0:
+      model_release = interp(model.action.desiredAcceleration, [-.55, -.25], [0., 1.])
+      release_weight = traffic_blend * model_release * opening_lead_relief((self.lead_one, self.lead_two), v_ego, fp.tFollow, STOP_DISTANCE)
+    ramp_fraction = 1.0 - immediate_target / traffic_braking_target if traffic_braking_target < 0.0 else 0.0
+    self.mpc.update(self.lead_one, self.lead_two, v_cruise, x, v, a, j, radarless_model, mpc_headway,
+                    sm['frogpilotCarState'].trafficMode, personality=controls.personality,
+                    use_moving_profile_gap=use_moving_profile_gap, traffic_gap_blend=traffic_gap_blend,
+                    traffic_braking_target=traffic_braking_target, braking_ramp_fraction=ramp_fraction, rolling_release_weight=release_weight)
 
     self.a_desired_trajectory_full = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
@@ -391,23 +470,54 @@ class LongitudinalPlanner:
       action_t = self.CP.longitudinalActuatorDelay + DT_MDL
       a_target, should_stop = get_accel_from_plan(longitudinalPlan.speeds, longitudinalPlan.accels,
                                                   action_t=action_t, vEgoStopping=frogpilot_toggles.vEgoStopping)
-    longitudinalPlan.aTarget = a_target
-    longitudinalPlan.shouldStop = should_stop
+    longitudinalPlan.aTarget = float(a_target)
+    longitudinalPlan.shouldStop = bool(should_stop)
     if coordination_enabled(frogpilot_toggles, sm['controlsState'].experimentalMode, sm['carState'].vEgo):
       if self.coordinated_valid and self.coordinated_output is not None:
-        longitudinalPlan.aTarget, longitudinalPlan.shouldStop, longitudinalPlan.longitudinalPlanSource = self.coordinated_output
+        a_target, should_stop, longitudinalPlan.longitudinalPlanSource = self.coordinated_output
+        longitudinalPlan.aTarget = float(a_target)
+        longitudinalPlan.shouldStop = bool(should_stop)
       else:
         plan_send.valid = False
     elif is_modern_model(frogpilot_toggles) and sm['controlsState'].experimentalMode:
       try:
         a_target, should_stop = combine_longitudinal(
           a_target, should_stop, sm['modelV2'].action, *self.model_accel_limits)
-        longitudinalPlan.aTarget = a_target
-        longitudinalPlan.shouldStop = should_stop
+        longitudinalPlan.aTarget = float(a_target)
+        longitudinalPlan.shouldStop = bool(should_stop)
       except ValueError:
         # Reject a stale legacy publisher or non-finite action during a model
         # transition. Never treat a missing new field as a valid zero action.
         plan_send.valid = False
+
+    cs, fp, model = sm['carState'], sm['frogpilotPlan'], sm['modelV2']
+    radar_time = sm.logMonoTime.get('radarState', 0)
+    creep_allowed = (
+      getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and
+      getattr(frogpilot_toggles, 'toadpilot_improved_stop_and_go', False) is True and not radarless_model and
+      plan_send.valid and sm.all_checks(['radarState', 'controlsState']) and
+      0 <= plan_send.logMonoTime - radar_time <= TrafficLeadDeparture.MAX_SAMPLE_GAP_NS and
+      sm['frogpilotCarState'].trafficMode and fp.trafficModeBlend >= 0.95 and
+      cs.canValid and cs.gearShifter == 'drive' and sm['carControl'].longActive and math.isfinite(cs.vEgo) and cs.vEgo >= -.05 and
+      not (cs.brakePressed or cs.gasPressed or cs.brakeHoldActive or cs.parkingBrake or cs.leftBlinker or cs.rightBlinker) and
+      self.allow_throttle and not self.fcw and not sm['controlsState'].forceDecel and
+      not (fp.forcingStop or fp.redLight or fp.stopSignConfirmed or fp.mapStopActive) and
+      math.isfinite(self.planned_cruise_speed) and self.planned_cruise_speed > max(.25, cs.vEgo) and self.model_accel_limits[1] > .15 and
+      math.isfinite(longitudinalPlan.aTarget) and longitudinalPlan.aTarget >= -.15 and model.meta.laneChangeState == 'off' and
+      model.action.longitudinalValid and math.isfinite(model.action.desiredAcceleration) and model.action.desiredAcceleration >= -.15
+    )
+    creep_accel = self.traffic_lead_departure.update(
+      allowed=creep_allowed, standstill=cs.standstill and abs(cs.vEgo) < frogpilot_toggles.vEgoStopping,
+      speed=max(0.0, cs.vEgo), leads=(self.lead_one, self.lead_two), radar_time=radar_time)
+    if creep_accel is not None:
+      cruise_accel = (self.planned_cruise_speed - max(0.0, cs.vEgo)) / (self.CP.longitudinalActuatorDelay + DT_MDL)
+      creep_target = min(creep_accel, cruise_accel, self.model_accel_limits[1])
+      longitudinalPlan.aTarget = float(creep_target if longitudinalPlan.shouldStop else max(longitudinalPlan.aTarget, creep_target))
+      longitudinalPlan.shouldStop = False
+      longitudinalPlan.hasLead = True
+      longitudinalPlan.longitudinalPlanSource = ('lead0' if self.lead_one.status and
+                                                  self.lead_one.radarTrackId == self.traffic_lead_departure.track_id else 'lead1')
+
     longitudinalPlan.allowBrake = True
     longitudinalPlan.allowThrottle = self.allow_throttle
 

@@ -41,13 +41,58 @@ def lane_position(model):
               left_of_center_m=finite((ly + ry) / 2), lane_change=str(model.meta.laneChangeState))
 
 
+def path_evidence(sm, now, speed):
+  """Recompute geometry only. Never treat this 5 Hz snapshot as a control decision."""
+  from openpilot.selfdrive.toad_modeld.path_recovery import lane_geometry
+
+  stamp = sm.logMonoTime.get('modelV2', 0) * 1e-9
+  if not (stamp > 0 and 0 <= now - stamp <= .2 and sm.alive['modelV2'] and sm.valid['modelV2']):
+    return None
+  model = sm['modelV2']
+  if len(model.laneLineProbs) < 3:
+    return None
+  if not all(.9 <= model.laneLineProbs[i] <= 1. for i in (1, 2)):
+    return dict(geometry='weak_lines')
+  geometry = lane_geometry(model, speed)
+  if not geometry.valid:
+    return dict(geometry='rejected')
+  return dict(geometry='valid', left_of_center_m=finite(geometry.lane_offset),
+              path_left_of_center_m=finite(-geometry.path_bias), lookahead_m=finite(max(12., min(30., speed * .8))))
+
+
+def recovery_snapshot(params_memory, now):
+  # Steering status is a slower heartbeat. Preserve its age separately.
+  try:
+    status = json.loads(params_memory.get('ToadPilotSteeringStatus') or b'{}')
+    age = now - status['published_at_unix']
+    if 0 <= age <= 1.2:
+      return dict(age_s=round(age, 3), state=status['path_recovery_state'],
+                  confirmed=status['path_recovery_confirmed'], trim=status['path_recovery_curvature_delta'])
+  except (ValueError, KeyError, TypeError, OSError):
+    pass
+  return None
+
+
+def radar_leads(sm, now):
+  radar_time = sm.logMonoTime.get('radarState', 0) * 1e-9
+  if not (sm.alive.get('radarState') and sm.valid['radarState'] and radar_time > 0 and 0 <= now - radar_time <= .2):
+    return None
+  radar = sm['radarState']
+  return [dict(slot=slot, track=lead.radarTrackId, radar=lead.radar, gap=finite(lead.dRel),
+               lateral=finite(lead.yRel), speed=finite(lead.vLead), accel=finite(lead.aLeadK),
+               tau=finite(lead.aLeadTau), probability=finite(lead.modelProb))
+          for slot, lead in enumerate((radar.leadOne, radar.leadTwo)) if lead.status]
+
+
 def driving_sample(sm, now, cs=None):
   if cs is None:
     cs = sm['carState']
   cc, output = sm['carControl'], sm['carOutput'].actuatorsOutput
   controls, plan, model = sm['controlsState'], sm['longitudinalPlan'], sm['modelV2']
+  fp_plan = sm['frogpilotPlan'] if sm.alive['frogpilotPlan'] and sm.valid['frogpilotPlan'] else None
   return dict(t=round(time.time(), 3), mono=round(now, 3), speed=finite(cs.vEgo),
-    lane=lane_position(model), left_blinker=bool(cs.leftBlinker), right_blinker=bool(cs.rightBlinker),
+    lane=lane_position(model), path_evidence=path_evidence(sm, now, cs.vEgo),
+    left_blinker=bool(cs.leftBlinker), right_blinker=bool(cs.rightBlinker),
     accel=finite(cs.aEgo), steering_pressed=bool(cs.steeringPressed), brake_pressed=bool(cs.brakePressed),
     steering_angle_deg=finite(cs.steeringAngleDeg), requested_curvature=finite(controls.desiredCurvature),
     measured_curvature=finite(controls.curvature), long_control_state=str(controls.longControlState),
@@ -55,13 +100,24 @@ def driving_sample(sm, now, cs=None):
     requested_steer=finite(cc.actuators.steer), output_steer=finite(output.steer),
     requested_accel=finite(cc.actuators.accel), output_accel=finite(output.accel),
     planner_accel=finite(plan.accels[0]) if len(plan.accels) else None,
+    planner_source=str(plan.longitudinalPlanSource), gas_pressed=bool(cs.gasPressed),
+    radar_leads=radar_leads(sm, now),
+    traffic_blend=finite(fp_plan.trafficModeBlend) if fp_plan is not None else None,
+    follow_time=finite(fp_plan.tFollow) if fp_plan is not None else None,
     should_stop=bool(plan.shouldStop),
     planner_target=finite(plan.aTarget), experimental_mode=bool(controls.experimentalMode),
     model_accel=finite(model.action.desiredAcceleration), model_stop=bool(model.action.shouldStop),
+    model_curvature=finite(model.action.desiredCurvature),
     model_length=finite(model.position.x[-1]) if len(model.position.x) else None,
-    stop_detected=bool(sm['frogpilotPlan'].redLight) if sm.alive['frogpilotPlan'] and sm.valid['frogpilotPlan'] else None,
-    approach_stop_length=finite(sm['frogpilotPlan'].approachStopLength) if sm.alive['frogpilotPlan'] and sm.valid['frogpilotPlan'] else None,
-    forced_stop=bool(sm['frogpilotPlan'].forcingStop) if sm.alive['frogpilotPlan'] and sm.valid['frogpilotPlan'] else None,
+    stop_detected=bool(fp_plan.redLight) if fp_plan is not None else None,
+    approach_stop_length=finite(fp_plan.approachStopLength) if fp_plan is not None else None,
+    forced_stop=bool(fp_plan.forcingStop) if fp_plan is not None else None,
+    map_stop_active=bool(fp_plan.mapStopActive) if fp_plan is not None else None,
+    map_stop_state=str(fp_plan.mapStopState) if fp_plan is not None else None,
+    map_stop_distance_m=finite(fp_plan.mapStopDistance) if fp_plan is not None and fp_plan.mapStopActive else None,
+    map_turn_speed_mps=finite(fp_plan.mtscSpeed) if fp_plan is not None else None,
+    vision_turn_speed_mps=finite(fp_plan.vtscSpeed) if fp_plan is not None else None,
+    planned_cruise_speed_mps=finite(fp_plan.vCruise) if fp_plan is not None else None,
     traffic_mode=bool(sm['frogpilotCarState'].trafficMode) if sm.alive['frogpilotCarState'] and sm.valid['frogpilotCarState'] else None,
     model_ms=finite(model.modelExecutionTime * 1000), frame_drop_percent=finite(model.frameDropPerc))
 
@@ -106,7 +162,8 @@ class Recorder:
     self.prune()
 
   def prune(self, reserve=0):
-    traces = sorted(self.root.glob('*.jsonl'), key=lambda p: p.name)
+    # The device clock may be unset when the drive starts and correct itself before rotation.
+    traces = sorted(self.root.glob('*.jsonl'), key=lambda p: p.stat().st_mtime_ns)
     sizes = {p: p.stat().st_size + (p.with_suffix('.json').stat().st_size if p.with_suffix('.json').exists() else 0)
              for p in traces}
     total = sum(sizes.values())
@@ -220,7 +277,12 @@ def main():
   from openpilot.selfdrive.frogpilot.frogpilot_variables import params_memory
   from openpilot.selfdrive.frogpilot.toadpilot import read_toadpilot_config
   sm = messaging.SubMaster(['deviceState', 'carControl', 'carOutput', 'controlsState',
-                            'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates'], frequency=5)
+                            'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates', 'radarState'], frequency=5)
+  shadow = None
+  if os.getenv('RAGEPILOT_SHADOW') == '1':
+    from openpilot.selfdrive.frogpilot.centering_shadow import ShadowWindow
+    shadow = ShadowWindow(messaging.SubMaster(['modelV2', 'carControl', 'carOutput', 'frogpilotCarState', 'navInstruction'], poll='modelV2'))
+  window = None
   params = Params()
   recorder = Recorder()
   stopped = False
@@ -251,7 +313,11 @@ def main():
         elif not onroad or not recording_enabled:
           recorder.close('offroad' if not onroad else 'disabled')
         if onroad and recording_enabled and healthy:
-          recorder.sample(driving_sample(sm, start, cs))
+          sample = driving_sample(sm, time.monotonic(), cs)
+          sample['recovery'] = recovery_snapshot(params_memory, sample['t'])
+          if window is not None and 0 <= start - window['end_mono'] <= .15:
+            sample['centering_shadow'] = window
+          recorder.sample(sample)
         if recorder.file and sm.alive['controlsState']:
           # A CAN error also invalidates ordinary control telemetry. The alert
           # still arrives and can be recorded during that invalid interval.
@@ -281,13 +347,24 @@ def main():
           model_ms=finite(sm['modelV2'].modelExecutionTime * 1000) if sm.alive['modelV2'] else None,
           frame_drop_percent=finite(sm['modelV2'].frameDropPerc) if sm.alive['modelV2'] else None,
           disk_budget_bytes=MAX_TOTAL_BYTES)
+        health['shadow_enabled'] = shadow is not None
+        if window and healthy and recorder.file and 0 <= start - window['end_mono'] <= .15:
+          health['driver_choice_preview'] = window['choice']
         # Keep the health endpoint's carState key for existing clients.
         vehicle_health = health['services'].pop('frogpilotCarState')
         health['services']['carState'] = dict(alive=vehicle_health['alive'] and cs is not None,
                                                valid=vehicle_health['valid'] and cs is not None)
         params_memory.put(HEALTH_KEY, json.dumps(health, allow_nan=False))
       tick += 1
-      time.sleep(max((.2 if onroad else 1.) - (time.monotonic() - start), 0.01))
+      deadline = start + (.2 if onroad else 1.)
+      window = None
+      if shadow and onroad and recording_enabled and healthy and recorder.file:
+        window = shadow.collect(deadline)
+      elif shadow:
+        shadow.choice.reset()
+        shadow.shadow.reset()
+      if deadline > time.monotonic():
+        time.sleep(max(0., deadline - time.monotonic()))
   finally:
     recorder.close('shutdown')
 

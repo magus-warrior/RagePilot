@@ -15,6 +15,9 @@ from openpilot.common.conversions import Conversions as CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.frogpilot.controls.lib.longitudinal_features import (
+  TRAFFIC_GAP_SPEED_RANGE as TRAFFIC_GAP_SPEED_RANGE, traffic_gap_reduction,
+)
 from openpilot.selfdrive.toad_modeld.starpilot_long.lead_behavior import get_tracked_lead_catchup_bias, is_radarless_matched_follow_window
 # WARNING: imports outside of constants will not trigger a rebuild
 from openpilot.selfdrive.modeld.constants import index_function, ModelConstants
@@ -964,7 +967,7 @@ class LongitudinalMpc:
              lead_obstacle_bias=(0.0, 0.0), tracked_lead_catchup_headway_margins=None,
              tracked_lead_catchup_bias_gain=None, tracked_lead_catchup_bias_cap=None,
              tracked_lead_catchup_speed_range=None, tracked_lead_catchup_fade_margins=None,
-             tracked_lead_catchup_cruise_error_full=None):
+             tracked_lead_catchup_cruise_error_full=None, traffic_gap_blend=0.0):
     v_ego = self.x0[1]
     lead_one = radarstate.leadOne
     lead_two = radarstate.leadTwo
@@ -1108,6 +1111,14 @@ class LongitudinalMpc:
 
     else:
       raise NotImplementedError(f'Planner mode {self.mode} not recognized in planner update')
+
+    self.yref[:,0] = 0.0
+    if self.mode == 'acc' and self.status and traffic_gap_blend > 0.0:
+      limiting_obstacle = np.argmin(x_obstacles, axis=1)
+      for index, (lead, trajectory) in enumerate(((lead_one, lead_xv_0), (lead_two, lead_xv_1))):
+        offset = traffic_gap_blend * traffic_gap_reduction(lead, trajectory[:, 1], v_ego, STOP_DISTANCE)
+        self.yref[:,0] += np.where(limiting_obstacle == index,
+                                   -offset / (np.maximum(self.v_solution, 0.0) + 10.0), 0.0)
 
     self.yref[:,1] = x
     self.yref[:,2] = v

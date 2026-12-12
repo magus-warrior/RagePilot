@@ -6,11 +6,10 @@ from dataclasses import dataclass
 import math
 from bisect import bisect_right
 
-from openpilot.selfdrive.toad_modeld.starpilot_response import response_enabled
+from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
 
 
-# Disabled by request for model baseline testing; this is read at process start.
-PATH_RECOVERY_ENABLED = False
+PATH_RECOVERY_ENABLED = True
 
 
 @dataclass(frozen=True)
@@ -29,17 +28,25 @@ class Observation:
   override: bool = False
   lane_change: bool = False
   blinker: bool = False
+  lane_slope: float = 0.
+  lane_curvature: float = 0.
 
 
 class PathRecovery:
-  VERSION = 2
+  VERSION = 5
   DEAD_BAND_M = .10
+  CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
-  CONFIRM_SECONDS = 1.5
+  CONFIRM_SECONDS = 1.0
   MAX_CURVATURE = .0015
+  MAX_BASE_CURVATURE = .0015
+  # In a moderate bend only trim an inside bias, with both lane lines
+  # supporting the model turn. Retain the ordinary bound for tightening.
+  MAX_UNWIND_CURVATURE = .004
+  MAX_UNWIND_LAT_ACCEL = 1.5
   MAX_LAT_ACCEL = .12
   CURVATURE_RATE = .0003
-  LAT_ACCEL_RATE = .03
+  LAT_ACCEL_RATE = .045
 
   def __init__(self):
     self.previous_time = None
@@ -57,14 +64,17 @@ class PathRecovery:
 
   def update(self, obs):
     values = (obs.now, obs.model_time, obs.speed, obs.curvature, obs.lane_offset,
-              obs.path_bias, obs.lane_width, obs.confidence)
+              obs.path_bias, obs.lane_width, obs.confidence, obs.lane_slope, obs.lane_curvature)
     valid = (all(math.isfinite(v) for v in values)
              and obs.geometry_valid and obs.active and not obs.override
              and not obs.lane_change and not obs.blinker
              and .5 <= obs.speed <= 35.
              and 0 <= obs.now - obs.model_time <= .2
              and 2.6 <= obs.lane_width <= 4.2 and obs.confidence >= .9
-             and abs(obs.curvature) <= .005
+             and (abs(obs.curvature) <= self.MAX_BASE_CURVATURE or
+                  (obs.curvature * obs.lane_offset < 0. and abs(obs.curvature) <= self.MAX_UNWIND_CURVATURE
+                   and abs(obs.curvature) * obs.speed**2 <= self.MAX_UNWIND_LAT_ACCEL
+                   and .5 <= obs.lane_curvature / obs.curvature <= 2.))
              and abs(obs.lane_offset) <= .5 and abs(obs.path_bias) <= .5)
     dt = 0. if self.previous_time is None else obs.now - self.previous_time
     self.previous_time = obs.now
@@ -76,12 +86,11 @@ class PathRecovery:
     self.previous_frame = obs.frame
     # Only intervene when the car and the predicted path remain off-center on
     # the same side. A path already recovering toward center needs no trim.
-    # Once confirmed, a small path-estimate fluctuation must not discard all
-    # evidence and restart the 1.5 s timer. Keep the original entry threshold
-    # and correction target, but use a lower path threshold to release evidence.
-    # The existing slew limit fades trim toward zero during a brief weak bias.
+    # After confirmation, keep the correction until the car is nearer center.
+    # A brief weak path bias retains confirmation and lets the trim fade.
     path_threshold = self.PATH_RELEASE_BAND_M if self.confirmed else self.DEAD_BAND_M
-    persistent_bias = (abs(obs.lane_offset) > self.DEAD_BAND_M
+    lane_threshold = self.CENTER_TARGET_M if self.confirmed else self.DEAD_BAND_M
+    persistent_bias = (abs(obs.lane_offset) > lane_threshold
                        and abs(obs.path_bias) > path_threshold
                        and obs.lane_offset * obs.path_bias < 0)
     if not persistent_bias:
@@ -96,10 +105,16 @@ class PathRecovery:
       self.confirmed = True
     if not self.confirmed:
       return self.trim, 'confirming'
-    distance = max(12., min(45., obs.speed * 1.5))
-    bias = max(0., min(abs(obs.lane_offset), abs(obs.path_bias)) - self.DEAD_BAND_M)
+    # The fitted lane slope is relative to the vehicle heading. A slope opposite
+    # the correction direction means the car is already heading into the lane.
+    heading_distance = max(12., min(45., obs.speed * 1.5))
+    closing_distance = max(0., -direction * obs.lane_slope) * heading_distance
+    lane_error = max(0., abs(obs.lane_offset) - self.CENTER_TARGET_M - closing_distance)
+    path_support = min(1., max(0., (abs(obs.path_bias) - self.DEAD_BAND_M) / self.DEAD_BAND_M))
+    bias = lane_error * path_support
     bound = min(self.MAX_CURVATURE, self.MAX_LAT_ACCEL / obs.speed**2)
-    target = direction * min(bound, 2 * bias / distance**2)
+    response_distance = max(12., min(45., obs.speed * 1.25))
+    target = direction * min(bound, 2 * bias / response_distance**2)
     step = min(self.CURVATURE_RATE, self.LAT_ACCEL_RATE / obs.speed**2) * dt
     self.trim += max(-step, min(step, target-self.trim))
     self.trim = max(-bound, min(bound, self.trim))
@@ -108,9 +123,12 @@ class PathRecovery:
 
 
 def recovery_enabled(car_params, controller, toggles):
-  """Explicit baseline switch, then supported-controller compatibility checks."""
-  return (PATH_RECOVERY_ENABLED and car_params.carName == 'toyota' and car_params.carFingerprint == 'TOYOTA_CAMRY_TSS2'
-          and car_params.lateralTuning.which() == 'torque' and response_enabled(toggles)
+  """Select the Camry correction independently of the driving model."""
+  return (PATH_RECOVERY_ENABLED and car_params.carName == 'toyota' and car_params.carFingerprint == TOADPILOT_FINGERPRINT
+          and car_params.lateralTuning.which() == 'torque'
+          and getattr(toggles, 'car_model', None) == TOADPILOT_FINGERPRINT
+          and getattr(toggles, 'toadpilot_enabled', False) is True
+          and getattr(toggles, 'toadpilot_starpilot_response', False) is True
           and not getattr(controller, 'use_nnff', False) and not getattr(controller, 'use_nnff_lite', False))
 
 
@@ -127,6 +145,8 @@ class LaneGeometry:
   path_bias: float = 0.
   lane_width: float = 0.
   confidence: float = 0.
+  lane_slope: float = 0.
+  lane_curvature: float = 0.
 
 
 def lane_geometry(model, speed, camera_offset=.04):
@@ -159,20 +179,37 @@ def lane_geometry(model, speed, camera_offset=.04):
     left, right, path = xy(model.laneLines[1]), xy(model.laneLines[2]), xy(model.position)
     near = (0., 2.5, 5., 7.5, 10.)
     lookahead = max(12., min(30., speed*.8))
-    centers, widths = [], []
-    for distance in (*near, lookahead):
-      l, r = sample(left, distance), sample(right, distance)
-      centers.append((l+r)*.5)
-      widths.append(r-l)
-    if any(not 2.6 <= width <= 4.2 for width in widths):
+    distances = (*near, lookahead)
+    boundaries = [(sample(left, distance), sample(right, distance)) for distance in distances]
+    widths = [r - l for l, r in boundaries]
+    # A widening or narrowing lane can indicate a merge or a fork even when
+    # each individual width and the model's paint probabilities look plausible.
+    if any(not 2.6 <= width <= 4.2 for width in widths) or max(widths) - min(widths) > .35:
       return LaneGeometry()
+    for index, (edge, std) in enumerate(zip(getattr(model, 'roadEdges', ()), getattr(model, 'roadEdgeStds', ()))):
+      if index >= 2 or not math.isfinite(std) or not 0. <= std <= .35:
+        continue
+      edge_points = xy(edge)
+      side = -1 if index == 0 else 1
+      if any(side * (sample(edge_points, distance) - lane[index]) < -.25
+             for distance, lane in zip(distances, boundaries)):
+        return LaneGeometry()
+    centers = [(l + r) * .5 for l, r in boundaries]
     mean_y = sum(centers[:5])/5
     slope = sum((x-5.)*(y-mean_y) for x, y in zip(near, centers[:5]))/62.5
-    offset = mean_y - 5.*slope + camera_offset
+    # Fit a quadratic at the five evenly spaced near-field samples. The
+    # linear fit alone gives the tangent five metres ahead on a bend.
+    # Centered x² basis, orthogonal to the constant and linear terms.
+    quadratic_basis = (12.5, -6.25, -12.5, -6.25, 12.5)
+    quadratic = sum(w*y for w, y in zip(quadratic_basis, centers)) / 546.875
+    offset = mean_y - 5.*slope + 12.5*quadratic + camera_offset
+    slope -= 10.*quadratic
     bias = sample(path, lookahead)-centers[-1]
-    if not all(math.isfinite(v) for v in (offset, bias)):
+    if not all(math.isfinite(v) for v in (offset, bias, slope)):
       return LaneGeometry()
-    return LaneGeometry(True, offset, bias, widths[0], confidence)
+    # Lane-heading slopes here are small. Use the exact signed curvature.
+    curvature = 2.*quadratic / math.hypot(1., slope)**3
+    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -208,7 +245,8 @@ class ModelPathRecovery:
       lane_width=geometry.lane_width, confidence=geometry.confidence,
       geometry_valid=geometry.valid and fresh and enabled,
       active=active and not limited, override=override,
-      lane_change=lane_change or turning, blinker=blinker))
+      lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
+      lane_curvature=geometry.lane_curvature))
     self.status = {'path_recovery_version': PathRecovery.VERSION,
                    'path_recovery_confirmed': self.recovery.confirmed,
                    'path_recovery_enabled': bool(enabled), 'path_recovery_state': state,

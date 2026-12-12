@@ -6,6 +6,7 @@ import pytest
 from openpilot.selfdrive.toad_modeld.path_recovery import Observation, PathRecovery
 
 from types import SimpleNamespace as NS
+from openpilot.selfdrive.toad_modeld.artifact import MODELS
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, lane_geometry, recovery_enabled
 
 
@@ -26,10 +27,11 @@ def test_persistent_left_bias_requests_right_and_right_bias_is_mirrored():
   _, right = run(lane_offset=-.33, path_bias=.29)
   assert left[-1] > 0
   assert right == pytest.approx([-v for v in left])
-  assert all(v == 0 for v in left[:30])
+  assert left[:20] == [0.] * 20
+  assert left[20] > 0.  # The first correction requires one full second of valid model frames.
 
 
-@pytest.mark.parametrize('lane_offset,path_bias', [(-.05,.10),(.05,-.1),(.33,.2),(-.33,-.2)])
+@pytest.mark.parametrize('lane_offset,path_bias', [(-.05,.10),(.05,-.1),(.075,-.25),(.33,.2),(-.33,-.2)])
 def test_good_centering_and_already_recovering_paths_receive_no_trim(lane_offset, path_bias):
   _, outputs = run(lane_offset=lane_offset, path_bias=path_bias)
   assert outputs == [0.] * len(outputs)
@@ -127,9 +129,21 @@ def test_model_geometry_fit_removes_lane_heading_and_preserves_offset_sign():
     assert geometry.valid
     assert geometry.lane_offset==pytest.approx(offset)
     assert geometry.path_bias==pytest.approx(-offset)
+    assert geometry.lane_slope == pytest.approx(.02)
 
 
-@pytest.mark.parametrize('kind',['low_probability','high_uncertainty','nan','short_path','nonmonotonic','missing'])
+@pytest.mark.parametrize('direction', [-1., 1.])
+def test_trim_eases_as_vehicle_heading_converges_toward_center(direction):
+  args = dict(speed=15., lane_offset=direction * .25, path_bias=-direction * .24)
+  _, parallel = run(**args)
+  _, converging = run(**args, lane_slope=-direction * .005)
+  _, already_aimed_at_center = run(**args, lane_slope=-direction * .01)
+  assert 0. < direction * converging[-1] < direction * parallel[-1]
+  assert already_aimed_at_center[-1] == 0.
+
+
+@pytest.mark.parametrize('kind', ['low_probability', 'high_uncertainty', 'nan', 'short_path', 'nonmonotonic',
+                                  'missing', 'lane_widening', 'lane_outside_road'])
 def test_geometry_rejects_unreliable_lane_data(kind):
   m=model()
   if kind=='low_probability':m.laneLineProbs[1]=.89
@@ -138,6 +152,12 @@ def test_geometry_rejects_unreliable_lane_data(kind):
   elif kind=='short_path':m.position=NS(x=[0.,1.],y=[0.,0.])
   elif kind=='nonmonotonic':m.laneLines[1].x=[0.]*9
   elif kind=='missing':m=NS()
+  elif kind == 'lane_widening':
+    line = m.laneLines[2]
+    line.y = [y + min(.5, .04 * x) for x, y in zip(line.x, line.y)]
+  elif kind == 'lane_outside_road':
+    m.roadEdges = [m.laneLines[0], NS(x=m.laneLines[2].x, y=[y - .4 for y in m.laneLines[2].y])]
+    m.roadEdgeStds = [.1, .1]
   assert not lane_geometry(m,4.).valid
 
 
@@ -145,30 +165,33 @@ def enabled_inputs():
   cp=NS(carName='toyota',carFingerprint='TOYOTA_CAMRY_TSS2',lateralTuning=NS(which=lambda:'torque'))
   controller=NS(use_nnff=False,use_nnff_lite=False)
   toggles=NS(toadpilot_enabled=True,toadpilot_starpilot_response=True,
-             car_model='TOYOTA_CAMRY_TSS2',model='toad-south-carolina',model_version='v11',
+             car_model='TOYOTA_CAMRY_TSS2',model='toad-pop-v2',model_version='v11',
              toadpilot_profile='observe',toadpilot_lane_centering_assist=False)
   return cp,controller,toggles
 
 
-def test_recovery_is_disabled_for_clean_model_baseline():
+def test_baseline_switch_disables_recovery(monkeypatch):
+  import openpilot.selfdrive.toad_modeld.path_recovery as recovery_module
+  monkeypatch.setattr(recovery_module, 'PATH_RECOVERY_ENABLED', False)
   assert not recovery_enabled(*enabled_inputs())
 
 
-def test_explicit_enable_preserves_supported_loop_without_deprecated_options(monkeypatch):
-  import openpilot.selfdrive.toad_modeld.path_recovery as recovery_module
-  monkeypatch.setattr(recovery_module, 'PATH_RECOVERY_ENABLED', True)
-  assert recovery_enabled(*enabled_inputs())
+@pytest.mark.parametrize('model_id', [*MODELS, 'dark-souls', 'north-dakota', 'national-public-radio', 'wd-40'])
+def test_camry_recovery_uses_the_same_enable_rules_for_every_model(model_id):
+  cp, controller, toggles = enabled_inputs()
+  toggles.model = model_id
+  toggles.model_version = MODELS[model_id]['version'] if model_id in MODELS else ''
+  assert recovery_enabled(cp, controller, toggles)
 
 
-@pytest.mark.parametrize('kind',['other_car','pid','nnff','old_model','response_off'])
-def test_new_recovery_is_isolated_to_the_active_supported_controller(kind, monkeypatch):
-  import openpilot.selfdrive.toad_modeld.path_recovery as recovery_module
-  monkeypatch.setattr(recovery_module, 'PATH_RECOVERY_ENABLED', True)
+@pytest.mark.parametrize('kind', ['other_car', 'pid', 'nnff', 'nnff_lite', 'disabled', 'response_off'])
+def test_recovery_requires_the_supported_steering_configuration(kind):
   cp,controller,toggles=enabled_inputs()
   if kind=='other_car':cp.carFingerprint='TOYOTA_CAMRY'
   elif kind=='pid':cp.lateralTuning.which=lambda:'pid'
   elif kind=='nnff':controller.use_nnff=True
-  elif kind=='old_model':toggles.model='classic'
+  elif kind=='nnff_lite':controller.use_nnff_lite=True
+  elif kind=='disabled':toggles.toadpilot_enabled=False
   elif kind=='response_off':toggles.toadpilot_starpilot_response=False
   assert not recovery_enabled(cp,controller,toggles)
 
@@ -191,6 +214,43 @@ def test_wrapper_uses_real_model_geometry_and_yields_to_the_driver():
   assert result>0 and recovery.status['path_recovery_active']
   result=recovery.update(m,now=14.01,model_time=14.,**{**args,'override':True})
   assert result==0 and not recovery.status['path_recovery_active']
+
+
+@pytest.mark.parametrize('blocker', [None, 'slow', 'brake', 'steer_limited', 'steer_at_limit', 'invalid_output'])
+@pytest.mark.parametrize('model_id', ['toad-pop-v2', 'toad-rdf4', 'dark-souls', 'north-dakota', 'national-public-radio'])
+def test_camry_control_requests_center_correction_only_with_steering_authority(monkeypatch, blocker, model_id):
+  from openpilot.selfdrive.controls import controlsd
+
+  ctrl = controlsd.Controls.__new__(controlsd.Controls)
+  ctrl.CP, ctrl.LaC, ctrl.frogpilot_toggles = enabled_inputs()
+  ctrl.frogpilot_toggles.model = model_id
+  ctrl.frogpilot_toggles.model_version = MODELS[model_id]['version'] if model_id in MODELS else ''
+  ctrl.starpilot_path_recovery = ModelPathRecovery()
+  ctrl.steer_limited = blocker == 'steer_limited'
+
+  class State(dict):
+    logMonoTime = {}
+
+    def all_checks(self, service_list):
+      return 'carOutput' not in service_list or blocker != 'invalid_output'
+
+  output_steer = .9 if blocker == 'steer_at_limit' else 0.
+  ctrl.sm = State(carOutput=NS(actuatorsOutput=NS(steer=output_steer)))
+  cs = NS(vEgo=4.9 if blocker == 'slow' else 6., canValid=True, steeringPressed=False,
+          leftBlinker=False, rightBlinker=False, brakePressed=blocker == 'brake')
+  scene = model()
+  scene.action = NS(desiredCurvature=0.)
+  monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: now))
+  for i in range(61):
+    now = 30. + i * .05
+    ctrl.sm.logMonoTime['modelV2'] = round((now - .01) * 1e9)
+    scene.frameId = i
+    curvature = ctrl._camry_path_curvature(cs, scene, lateral_active=True)
+  if blocker is None:
+    assert curvature > 0.  # A path left of center receives a rightward correction.
+    assert curvature * cs.vEgo**2 <= PathRecovery.MAX_LAT_ACCEL
+  else:
+    assert curvature == 0.
 
 
 @pytest.mark.parametrize('kind',['stale','invalid','turn','lane_change','blinker','limited','disabled'])
@@ -284,11 +344,19 @@ def test_confirmed_recovery_survives_path_threshold_jitter_and_fades_within_limi
 
 
 @pytest.mark.parametrize('changes', [dict(path_bias=-.03), dict(path_bias=.08),
-                                    dict(lane_offset=.10), dict(lane_offset=-.20, path_bias=.20)])
+                                      dict(lane_offset=.05), dict(lane_offset=-.20, path_bias=.20)])
 def test_hysteresis_never_keeps_old_trim_after_path_recovery_centering_or_reversal(changes):
   recovery, _ = run()
   trim, _ = recovery.update(observation(8., **changes))
   assert trim == 0 and not recovery.confirmed
+
+
+def test_confirmed_correction_tapers_inside_entry_band():
+  recovery, original = run(speed=15.)
+  for i in range(40):
+    trim, _ = recovery.update(observation(8. + i * .05, speed=15., lane_offset=.075))
+  assert 0. < trim < original[-1]
+  assert recovery.confirmed
 
 
 def test_weak_path_bias_cannot_start_a_new_recovery():
@@ -299,5 +367,31 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == 2
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 5
   assert recovery.status['path_recovery_confirmed'] is True
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_near_field_tangent_and_offset_on_a_bend(side):
+  curve = side * .003
+  scene = model(offset=-side*.30, path_bias=side*.30, slope=.012)
+  for line in [*scene.laneLines, scene.position]:
+    line.y = [y + .5*curve*x*x for x, y in zip(line.x, line.y)]
+  geom = lane_geometry(scene, 18.)
+  assert geom.valid
+  assert geom.lane_slope == pytest.approx(.012)
+  assert geom.lane_curvature == pytest.approx(curve / (1. + .012**2)**1.5)
+  assert geom.lane_offset == pytest.approx(-side*.30)
+  assert geom.path_bias == pytest.approx(side*.30)
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_inside_bend_can_only_unwind_a_moderate_model_turn(side):
+  args = dict(speed=18., curvature=side*.0032, lane_curvature=side*.0032, lane_offset=-side*.35, path_bias=side*.29)
+  _, trims = run(**args)
+  assert trims[:20] == [0.]*20
+  assert 0. < -side*trims[-1] <= PathRecovery.MAX_LAT_ACCEL / 18.**2
+  assert 0. < side*(args['curvature']+trims[-1]) < abs(args['curvature'])
+  for changes in (dict(curvature=-args['curvature']), dict(speed=25.), dict(curvature=side*.006),
+                  dict(override=True), dict(lane_change=True), dict(lane_curvature=0.), dict(lane_curvature=-side*.0032)):
+    assert all(v == 0. for v in run(**(args | changes))[1])

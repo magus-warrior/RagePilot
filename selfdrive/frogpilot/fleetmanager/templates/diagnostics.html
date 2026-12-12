@@ -15,7 +15,7 @@
   .diagnostics a { color:#57e4ff; }
 </style>
 <div class="diagnostics">
-  <p style="color:#c1a8e2;letter-spacing:.15em">TOADPILOT / DIAGNOSTICS</p>
+  <p style="color:#c1a8e2;letter-spacing:.15em">RAGEPILOT / DIAGNOSTICS</p>
   <h1>See how your drive went.</h1>
   <p id="health-state" role="status">Connecting to your device…</p>
   <div class="health-grid">
@@ -25,6 +25,10 @@
     <div class="health-card"><span>CPU temperature</span><strong id="health-temp">—</strong></div>
     <div class="health-card"><span>Memory used</span><strong id="health-memory">—</strong></div>
     <div class="health-card"><span>CPU average</span><strong id="health-cpu">—</strong></div>
+  </div>
+  <div id="choice-card" class="health-card" hidden><span>Driver choice · preview only</span>
+    <strong id="choice-preview">No current decision</strong>
+    <p>Recorded for review. This preview cannot steer or change routes.</p>
   </div>
   <h2>Recent trips</h2>
   <p>Compact local recordings retain speed, steering requests and outputs, acceleration, model timing, and driver input. Older segments are removed automatically. Recordings use a 32 MiB budget.</p>
@@ -74,6 +78,10 @@
       $('health-drops').textContent = health.fresh ? number(health.frame_drop_percent, '%', 1) : '—';
       $('health-temp').textContent = health.fresh ? number(health.max_cpu_temp_c, '°C') : '—';
       $('health-memory').textContent = health.fresh ? number(health.memory_percent, '%') : '—';
+      $('choice-card').hidden = !health.shadow_enabled;
+      const cue = health.fresh && health.recording && health.driver_choice_preview;
+      $('choice-preview').textContent = cue ? (cue.kind === 'width' ? 'Lane widening' :
+        cue.kind + ' ' + cue.side) + ' · ' + cue.preference : 'No current decision';
       const cpu = health.cpu_percent || [];
       $('health-cpu').textContent = health.fresh && cpu.length ? number(cpu.reduce((a,b)=>a+b,0)/cpu.length, '%') : '—';
       const list = $('trips'); list.replaceChildren();

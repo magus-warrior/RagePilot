@@ -928,11 +928,12 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
 
   drawHud(painter);
 
+  paintFrogPilotWidgets(painter, draw_world_objects);
   double cur_draw_t = millis_since_boot();
   double dt = cur_draw_t - prev_draw_t;
   double fps = fps_filter.update(1. / dt * 1000);
   s->scene.fps = fps;
-  if (fps < 15) {
+  if (fps < 15 && sm.frame % UI_FREQ == 0) {
     LOGW("slow frame rate: %.2f fps", fps);
   }
   prev_draw_t = cur_draw_t;
@@ -942,9 +943,6 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
   auto m = msg.initEvent().initUiDebug();
   m.setDrawTimeMillis(cur_draw_t - start_draw_t);
   pm->send("uiDebug", msg);
-
-  // Paint FrogPilot widgets
-  paintFrogPilotWidgets(painter, draw_world_objects);
 }
 
 void AnnotatedCameraWidget::showEvent(QShowEvent *event) {

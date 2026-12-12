@@ -54,19 +54,33 @@ def test_reboot_requires_every_disengagement_check(blocker):
   assert not disengagement_snapshot(state, 10., params)[0]
 
 
-@pytest.mark.parametrize('blocker', ['legacy_packet', 'invalid_can', 'drive', 'rolling', 'wheel', 'speed', 'nonfinite'])
-def test_reboot_requires_a_fresh_stationary_vehicle_sample(blocker):
+@pytest.mark.parametrize('blocker', ['legacy_packet', 'invalid_can'])
+def test_reboot_requires_a_valid_vehicle_sample(blocker):
   state = State()
   car = state['frogpilotCarState'].vehicleState
   if blocker == 'legacy_packet':
     state['frogpilotCarState'] = messaging.new_message('frogpilotCarState').frogpilotCarState
   if blocker == 'invalid_can': car.canValid = False
-  if blocker == 'drive': car.gearShifter = 'drive'
-  if blocker == 'rolling': car.standstill = False
-  if blocker == 'wheel': car.wheelSpeeds.rr = 0.2
-  if blocker == 'speed': car.vEgo = 1.
-  if blocker == 'nonfinite': car.wheelSpeeds.fl = float('nan')
   assert not disengagement_snapshot(state, 10., Params())[0]
+
+
+def test_cruise_cancel_in_drive_waits_for_always_on_lateral_then_reboots():
+  state, params = State(), Params()
+  car = state['frogpilotCarState'].vehicleState
+  car.gearShifter, car.standstill, car.vEgo = 'drive', False, 15.
+  car.wheelSpeeds.fl = car.wheelSpeeds.fr = car.wheelSpeeds.rl = car.wheelSpeeds.rr = 15.
+  control = ModelReboot(params, lambda model: model == 'new', clock=lambda: 10.)
+  control.submit('new', start_thread=False)
+  for i in range(11):
+    now = 10. + i * .25
+    state.recv_time = dict.fromkeys(state, now)
+    state.logMonoTime = dict.fromkeys(state, int(now * 1e9))
+    car.cruiseState.enabled = i < 2
+    state['carControl'].latActive = i < 6
+    ready, message = disengagement_snapshot(state, now, params)
+    assert ready == (i >= 6)
+    control.step(control.generation, ready, message, now)
+    assert params.get_bool('DoReboot') == (i == 10)
 
 
 def test_offroad_requires_fresh_device_and_matching_flags():

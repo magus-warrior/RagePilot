@@ -25,7 +25,7 @@ FrogPilotModelPanel::FrogPilotModelPanel(FrogPilotSettingsWindow *parent) : Frog
     {"ModelRandomizer", tr("Model Randomizer"), tr("Driving models are chosen at random each drive and feedback prompts are used to find the model that best suits your needs."), ""},
     {"ManageBlacklistedModels", tr("Manage Model Blacklist"), tr("Add or remove models from the <b>Model Randomizer</b>'s blacklist list."), ""},
     {"ManageScores", tr("Manage Model Ratings"), tr("Reset or view the saved ratings for the driving models."), ""},
-    {"SelectModel", tr("Select Driving Model"), tr("Select an installed model. Offroad changes apply next drive. With the ignition on, you can queue a reboot. It waits until the car is parked, the wheels have stopped, and cruise and driving controls are off."), ""}
+    {"SelectModel", tr("Select Driving Model"), tr("Select an installed model. Offroad changes apply next drive. With the ignition on, the device can restart automatically once cruise, steering assist, and acceleration control are off."), ""}
   };
 
   for (const auto &[param, title, desc, icon] : modelToggles) {
@@ -409,7 +409,7 @@ void FrogPilotModelPanel::hideEvent(QHideEvent *event) {
 }
 
 void FrogPilotModelPanel::queueModelReboot(const QString &id, const QString &name) {
-  ConfirmationDialog dialog(tr("Reboot with %1?\n\nTap Reboot to queue the switch. Switching cruise and driving controls off also confirms. The device restarts once the car is parked, all wheels have stopped, and the controls are off.").arg(name),
+  ConfirmationDialog dialog(tr("Reboot with %1?\n\nTap Reboot to queue the switch, or switch cruise and driving controls off to confirm. The device restarts automatically after cruise, steering assist, and acceleration control are off.").arg(name),
                             tr("Reboot"), tr("Cancel"), false, this, true);
   QTimer watcher(&dialog);
   watcher.setInterval(100);

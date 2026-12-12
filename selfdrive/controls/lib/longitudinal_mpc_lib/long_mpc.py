@@ -3,9 +3,10 @@ import os
 import time
 import numpy as np
 from cereal import log
-from openpilot.common.numpy_fast import clip
+from openpilot.common.numpy_fast import clip, interp
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.frogpilot.controls.lib.longitudinal_features import TRAFFIC_LEAD_MAX_DECEL, traffic_gap_reduction
 # WARNING: imports outside of constants will not trigger a rebuild
 from openpilot.selfdrive.modeld.constants import index_function
 from openpilot.selfdrive.car.interfaces import ACCEL_MIN
@@ -53,10 +54,28 @@ MAX_T = 10.0
 T_IDXS_LST = [index_function(idx, max_val=MAX_T, max_idx=N) for idx in range(N+1)]
 
 T_IDXS = np.array(T_IDXS_LST)
+TRAFFIC_BRAKE_RAMP = np.interp(T_IDXS, [0.0, 0.6], [0.0, 1.0])
 FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
 STOP_DISTANCE = 6.0
+MAX_MOVING_COMFORT_REDUCTION = 2.0
+
+
+def moving_lead_comfort_reduction(lead, v_ego, t_follow):
+  """Fade the standstill buffer out of the profile's moving gap at road speed."""
+  if (not lead.status or not lead.radar or lead.radarTrackId < 0 or
+      not all(np.isfinite((lead.dRel, lead.yRel, lead.vLead, lead.aLeadK, lead.modelProb, v_ego, t_follow))) or
+      t_follow <= 0.0 or abs(lead.yRel) > 1.0 or lead.modelProb < .95):
+    return 0.0
+
+  moving = interp(min(v_ego, lead.vLead), [12., 20.], [0., 1.])
+  lead_braking = interp(lead.aLeadK, [-.45, -.15], [0., 1.])
+  speed_match = interp(abs(v_ego - lead.vLead), [.4, 1.5], [1., 0.])
+  profile_gap = t_follow * v_ego
+  room = interp(lead.dRel, [max(0., profile_gap - 3.), profile_gap], [0., 1.])
+  return float(MAX_MOVING_COMFORT_REDUCTION * moving * lead_braking * speed_match * room)
+
 
 def get_jerk_factor(aggressive_jerk_acceleration=0.5, aggressive_jerk_danger=0.5, aggressive_jerk_speed=0.5,
                     standard_jerk_acceleration=1.0, standard_jerk_danger=1.0, standard_jerk_speed=1.0,
@@ -355,7 +374,9 @@ class LongitudinalMpc:
     self.cruise_min_a = min_a
     self.max_a = max_a
 
-  def update(self, lead_one, lead_two, v_cruise, x, v, a, j, radarless_model, t_follow, trafficMode, personality=log.LongitudinalPersonality.standard):
+  def update(self, lead_one, lead_two, v_cruise, x, v, a, j, radarless_model, t_follow, trafficMode,
+             personality=log.LongitudinalPersonality.standard, *, use_moving_profile_gap=False, traffic_gap_blend=0.0, traffic_braking_target=0.0,
+             braking_ramp_fraction=0.0, rolling_release_weight=0.0):
     v_ego = self.x0[1]
     self.status = lead_one.status or lead_two.status
 
@@ -372,6 +393,7 @@ class LongitudinalMpc:
     # negative accel constraint causes problems because negative speed is not allowed
     self.params[:,1] = max(0.0, self.max_a)
 
+    self.yref[:,0] = 0.0
     # Update in ACC mode or ACC/e2e blend
     if self.mode == 'acc':
       self.params[:,5] = LEAD_DANGER_FACTOR
@@ -387,6 +409,20 @@ class LongitudinalMpc:
       cruise_obstacle = np.cumsum(T_DIFFS * v_cruise_clipped) + get_safe_obstacle_distance(v_cruise_clipped, t_follow)
       x_obstacles = np.column_stack([lead_0_obstacle, lead_1_obstacle, cruise_obstacle])
       self.source = SOURCES[np.argmin(x_obstacles[0])]
+
+      if use_moving_profile_gap:
+        # This reference changes the comfort cost only. The measured lead and
+        # stopping-distance constraint still reach the solver in self.params.
+        lead_offsets = [moving_lead_comfort_reduction(lead, v_ego, t_follow) for lead in (lead_one, lead_two)]
+        limiting_obstacle = np.argmin(x_obstacles, axis=1)
+        self.yref[:,0] = -np.choose(limiting_obstacle, [*lead_offsets, 0.0]) / (v_ego + 10.0)
+
+      if traffic_gap_blend > 0.0:
+        limiting_obstacle = np.argmin(x_obstacles, axis=1)
+        for index, (lead, trajectory) in enumerate(((lead_one, lead_xv_0), (lead_two, lead_xv_1))):
+          offset = traffic_gap_blend * traffic_gap_reduction(lead, trajectory[:, 1], v_ego, STOP_DISTANCE)
+          self.yref[:,0] += np.where(limiting_obstacle == index,
+                                     -offset / (np.maximum(self.v_solution, 0.0) + 10.0), 0.0)
 
       # These are not used in ACC mode
       x[:], v[:], a[:], j[:] = 0.0, 0.0, 0.0, 0.0
@@ -417,7 +453,18 @@ class LongitudinalMpc:
     self.solver.set(N, "yref", self.yref[N][:COST_E_DIM])
 
     self.params[:,2] = np.min(x_obstacles, axis=1)
-    self.params[:,3] = np.copy(self.prev_a)
+    self.params[:,3] = self.prev_a
+    if self.mode == 'acc' and traffic_braking_target < 0.0:
+      # Ease off positive acceleration as the lead brakes. The profile's jerk
+      # cost shapes the transition, including when the MPC source changes.
+      remaining_gas = max(0.0, 1.0 + traffic_braking_target / TRAFFIC_LEAD_MAX_DECEL)
+      reference = np.maximum(self.prev_a, 0.0) * remaining_gas + traffic_braking_target
+      ramp = 1.0 - braking_ramp_fraction * (1.0 - TRAFFIC_BRAKE_RAMP)
+      self.params[:,3] += ramp * np.minimum(reference - self.prev_a, 0.0)
+    elif self.mode == 'acc' and rolling_release_weight > 0.0:
+      # Unwind the cost of departing from the old braking trajectory toward coast.
+      # Keep the current node intact and leave all obstacle constraints in the solve.
+      self.params[:,3] -= rolling_release_weight * TRAFFIC_BRAKE_RAMP * np.clip(self.prev_a, -.9, 0.0)
     self.params[:,4] = t_follow
 
     self.run()

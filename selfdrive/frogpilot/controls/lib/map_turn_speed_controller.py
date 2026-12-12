@@ -41,40 +41,28 @@ class MapTurnSpeedController:
     current_latitude = gps_position["latitude"]
     current_longitude = gps_position["longitude"]
 
-    distances = []
-    minimum_idx = 0
-    minimum_distance = 1000.0
+    points = [(point["latitude"], point["longitude"]) for point in
+              json.loads(params_memory.get("MapTargetVelocities") or "[]")]
+    closest_idx = None
+    closest_distance = 1000.0
+    for i, (latitude, longitude) in enumerate(points):
+      distance = calculate_distance_to_point(current_latitude * TO_RADIANS, current_longitude * TO_RADIANS,
+                                             latitude * TO_RADIANS, longitude * TO_RADIANS)
+      if distance < closest_distance:
+        closest_distance = distance
+        closest_idx = i
 
-    target_velocities = json.loads(params_memory.get("MapTargetVelocities") or "[]")
-    for i, target_velocity in enumerate(target_velocities):
-      target_latitude = target_velocity["latitude"]
-      target_longitude = target_velocity["longitude"]
-
-      distance = calculate_distance_to_point(current_latitude * TO_RADIANS, current_longitude * TO_RADIANS, target_latitude * TO_RADIANS, target_longitude * TO_RADIANS)
-      distances.append(distance)
-
-      if distance < minimum_distance:
-        minimum_distance = distance
-        minimum_idx = i
-
-    forward_distances = distances[minimum_idx:]
-
-    cumulative_distance = 0.0
-    target_idx = None
-
-    for i, distance in enumerate(forward_distances):
-      cumulative_distance += distance
-      if cumulative_distance >= PLANNER_TIME * v_ego:
-        target_idx = i
-        break
-
-    forward_points = target_velocities[minimum_idx:]
-
-    if target_idx is None or target_idx == 0 or target_idx >= len(forward_points) - 1:
+    if closest_idx is None:
       return 1e-6
 
-    p1 = (forward_points[target_idx - 1]["latitude"], forward_points[target_idx - 1]["longitude"])
-    p2 = (forward_points[target_idx]["latitude"], forward_points[target_idx]["longitude"])
-    p3 = (forward_points[target_idx + 1]["latitude"], forward_points[target_idx + 1]["longitude"])
+    lookahead = PLANNER_TIME * v_ego
+    distance_ahead = 0.0
+    for i in range(closest_idx + 1, len(points) - 1):
+      lat1, lon1 = points[i - 1]
+      lat2, lon2 = points[i]
+      distance_ahead += calculate_distance_to_point(lat1 * TO_RADIANS, lon1 * TO_RADIANS,
+                                                    lat2 * TO_RADIANS, lon2 * TO_RADIANS)
+      if distance_ahead >= lookahead:
+        return max(calculate_curvature(points[i - 1], points[i], points[i + 1]), 1e-6)
 
-    return max(calculate_curvature(p1, p2, p3), 1e-6)
+    return 1e-6

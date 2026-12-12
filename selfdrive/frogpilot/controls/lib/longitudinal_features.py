@@ -1,7 +1,64 @@
 """Small, bounded Camry longitudinal helpers; no IO or additional processes."""
 import math
 
+import numpy as np
+
 from openpilot.common.realtime import DT_CTRL
+
+TRAFFIC_GAP_SPEED_RANGE = (2.0, 4.0)
+TRAFFIC_MOVING_BUFFER = 4.0
+TRAFFIC_LEAD_MAX_DECEL = 0.95
+
+
+def traffic_gap_reduction(lead, predicted_lead_speed, ego_speed, standstill_buffer):
+  """The StarPilot rolling Traffic Mode reduction for a confirmed, moving lead."""
+  if (not lead.status or not lead.radar or not all(finite(value) for value in
+      (lead.modelProb, lead.yRel, lead.dRel, lead.vLead, lead.aLeadK)) or
+      lead.modelProb < .95 or abs(lead.yRel) > 1.25 or lead.dRel <= 0.0):
+    return 0.0
+
+  speed = np.maximum(ego_speed, predicted_lead_speed)
+  crawl = np.interp(speed, TRAFFIC_GAP_SPEED_RANGE, [1.0, 0.0])
+  moving = np.interp(lead.vLead, [.10, .35], [0.0, 1.0])
+  # Restore distance progressively as the lead starts braking.
+  not_braking = np.interp(lead.aLeadK, [-.30, -.05], [0.0, 1.0])
+  return max(0.0, standstill_buffer - TRAFFIC_MOVING_BUFFER) * crawl * moving * not_braking
+
+
+def traffic_lead_braking_target(lead, ego_speed, follow_time, standstill_buffer, profile_min_accel, blend):
+  """Begin easing off behind a braking radar lead before the gap closes further."""
+  if (not lead.status or not lead.radar or lead.radarTrackId < 0 or
+      not all(finite(value) for value in (lead.modelProb, lead.yRel, lead.dRel, lead.vLead, lead.aLeadK,
+                                          ego_speed, follow_time, profile_min_accel, blend)) or
+      lead.modelProb < .95 or abs(lead.yRel) > 1.0 or lead.dRel <= 0.0):
+    return 0.0
+
+  moving = np.interp(min(ego_speed, lead.vLead), [1.2, 2.5], [0.0, 1.0])
+  closing = np.interp(ego_speed - lead.vLead, [-.10, .55], [0.0, 1.0])
+  margin = lead.dRel - (standstill_buffer + ego_speed * follow_time)
+  near = np.interp(margin, [2.0, 5.0], [1.0, 0.0])
+  braking = min(TRAFFIC_LEAD_MAX_DECEL, 1.2 * max(0.0, -lead.aLeadK - .15))
+  return max(profile_min_accel, -float(blend * moving * closing * near * braking))
+
+
+def opening_lead_relief(leads, speed, follow_time, standstill_buffer):
+  """Blend out braking history only if all reported leads are opening a sufficient gap."""
+  if not all(finite(v) for v in (speed, follow_time)) or speed < 4.0 or follow_time <= 0.0:
+    return 0.0
+  weights = []
+  for lead in leads:
+    if not lead.status:
+      continue
+    if (not lead.radar or lead.radarTrackId < 0 or
+        not all(finite(v) for v in (lead.dRel, lead.yRel, lead.vLead, lead.aLeadK, lead.modelProb)) or
+        lead.modelProb < .95 or abs(lead.yRel) > 1.0):
+      return 0.0
+    spare_distance = lead.dRel - (standstill_buffer + follow_time * speed)
+    room = np.interp(spare_distance, [0., 1.5], [0., 1.])
+    opening = np.interp(lead.vLead - speed, [.5, 2.], [0., 1.])
+    recovering = np.interp(lead.aLeadK, [-.3, .1], [0., 1.])
+    weights.append(room * opening * recovering)
+  return float(min(weights, default=0.0))
 
 
 def finite(value):
@@ -69,3 +126,75 @@ def smooth_brake_release(request, previous, planner_request, speed, *, allowed):
       speed < 2.0 or not -2.0 < previous < request < 0.0 or not -2.0 < planner_request < 0.0):
     return request
   return max(request - 0.15, min(request, previous + 0.8 * DT_CTRL))
+
+
+class TrafficLeadDeparture:
+  """Release a traffic stop after a consistent radar lead has begun pulling away."""
+  CONFIRM_NS = 300_000_000
+  MAX_SAMPLE_GAP_NS = 200_000_000
+  MAX_RELEASE_NS = 3_000_000_000
+  MAX_CREEP_SPEED = 1.2
+  MAX_CREEP_ACCEL = 0.5
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.track_id = -1
+    self.track_ids = set()
+    self.first_sample = self.last_sample = 0
+    self.confirmed = False
+
+  @staticmethod
+  def departing_lead(leads, speed):
+    lane_leads = []
+    for lead in leads:
+      if not lead.status:
+        continue
+      if not all(finite(v) for v in (lead.dRel, lead.yRel, lead.vLead, lead.aLeadK, lead.modelProb)):
+        return None, set()
+      if lead.dRel > 0.0 and abs(lead.yRel) <= 1.5:
+        lane_leads.append(lead)
+
+    candidates = [lead for lead in lane_leads if lead.radar and lead.radarTrackId >= 0 and lead.modelProb >= 0.95 and
+                  abs(lead.yRel) <= 1.0 and 4.0 <= lead.dRel <= 10.0 and
+                  lead.vLead - speed >= 0.25 and lead.aLeadK >= -0.15]
+    candidate = min(candidates, key=lambda lead: lead.dRel, default=None)
+    if candidate is None or any(
+      lead.dRel < candidate.dRel - 0.75 or
+      (lead.dRel <= candidate.dRel + 3.0 and (lead.dRel < 4.0 or lead.vLead - speed < 0.25 or lead.aLeadK < -0.15))
+      for lead in lane_leads if lead is not candidate
+    ):
+      return None, set()
+    # Toyota can report the same vehicle in two radar slots. The low-speed
+    # radar override gives one slot zero vision confidence. It can establish
+    # a duplicate ID with a confirmed lead, but cannot authorize a release.
+    track_ids = {lead.radarTrackId for lead in lane_leads
+                 if lead.radar and lead.radarTrackId >= 0 and lead.vLead - speed >= .25 and lead.aLeadK >= -.15 and
+                 abs(lead.dRel - candidate.dRel) <= .35 and abs(lead.yRel - candidate.yRel) <= .25 and
+                 abs(lead.vLead - candidate.vLead) <= .4 and abs(lead.aLeadK - candidate.aLeadK) <= .4}
+    return candidate, track_ids
+
+  def update(self, *, allowed, standstill, speed, leads, radar_time):
+    lead, track_ids = None, set()
+    if allowed and radar_time > 0 and finite(speed) and 0.0 <= speed < self.MAX_CREEP_SPEED and (standstill or self.confirmed):
+      lead, track_ids = self.departing_lead(leads, speed)
+    if lead is None:
+      self.reset()
+      return None
+
+    if (self.track_ids.isdisjoint(track_ids) or radar_time < self.last_sample or
+        radar_time - self.last_sample > self.MAX_SAMPLE_GAP_NS):
+      self.reset()
+      if not standstill:
+        return None
+      self.first_sample = radar_time
+    self.track_id = lead.radarTrackId
+    self.track_ids.update(track_ids)
+    self.last_sample = radar_time
+    elapsed = radar_time - self.first_sample
+    self.confirmed = self.CONFIRM_NS <= elapsed < self.CONFIRM_NS + self.MAX_RELEASE_NS
+    if not self.confirmed:
+      return None
+    taper = min(1.0, (self.MAX_CREEP_SPEED - speed) / (self.MAX_CREEP_SPEED - 0.25))
+    return self.MAX_CREEP_ACCEL * taper

@@ -333,6 +333,40 @@ def test_real_planner_solver_update_publish_and_switch_off():
   assert planner.mpc.mode == 'acc' and planner.coordinated_output is None
 
 
+def test_frogpilot_gives_model_throttle_authority_only_in_experimental_mode():
+  normal_targets = []
+  for probability, model_accel in ((1., .5), (.1, -.8)):
+    planner, sm, toggles = planner_fixture()
+    sm['carControl'].orientationNED = [0., 0., 0.]
+    sm['controlsState'].experimentalMode = False
+    model = sm['modelV2']
+    model.meta.disengagePredictions.gasPressProbs = [probability] * 6
+    model.action.desiredAcceleration = model_accel
+    model.action.shouldStop = model_accel < 0.
+    publisher = Mock()
+    for _ in range(6):
+      planner.update(False, sm, toggles)
+      planner.publish(False, False, sm, publisher, toggles)
+      message = publisher.send.call_args.args[1]
+      assert message.valid and planner.mpc.solution_status == 0
+      assert message.longitudinalPlan.allowThrottle
+      assert not message.longitudinalPlan.shouldStop
+    normal_targets.append(message.longitudinalPlan.aTarget)
+
+  assert normal_targets[0] > 0.
+  assert normal_targets[1] == pytest.approx(normal_targets[0])
+  sm['controlsState'].experimentalMode = True
+  for _ in range(6):
+    planner.update(False, sm, toggles)
+  planner.publish(False, False, sm, publisher, toggles)
+  assert not publisher.send.call_args.args[1].longitudinalPlan.allowThrottle
+
+  sm['controlsState'].experimentalMode = False
+  planner.update(False, sm, toggles)
+  planner.publish(False, False, sm, publisher, toggles)
+  assert publisher.send.call_args.args[1].longitudinalPlan.allowThrottle
+
+
 @pytest.mark.parametrize('speed', [0., .1, 1., 1.99, 4.4])
 def test_real_planner_learning_keeps_existing_low_speed_path(speed):
   from openpilot.selfdrive.modeld.constants import ModelConstants
@@ -417,7 +451,8 @@ def test_real_toyota_controller_applies_hill_only_when_eligible():
     fixture.tearDown()
 
 
-def test_lagd_loop_masks_missing_samples_and_resets_history_after_gap():
+@pytest.mark.parametrize('cached_blocks', [0, 4])
+def test_lagd_loop_masks_missing_samples_and_resets_history_after_gap(cached_blocks):
   from openpilot.selfdrive.toad_modeld import lagd
   CP = car.CarParams.new_message()
   CP.steerActuatorDelay = .12
@@ -449,9 +484,10 @@ def test_lagd_loop_masks_missing_samples_and_resets_history_after_gap():
   pm = Mock()
   params = Mock()
   params.get.side_effect = lambda key, **kwargs: CP.to_bytes() if key == 'CarParams' else 'toad-pop-v2'
+  restored = (.18, cached_blocks) if cached_blocks else None
   with patch.object(lagd, 'Params', return_value=params), patch.object(lagd, 'config_realtime_process'), \
        patch.object(lagd.messaging, 'SubMaster', return_value=sm), patch.object(lagd.messaging, 'PubMaster', return_value=pm), \
-       patch.object(lagd, 'restore_cache', return_value=None), patch.object(lagd, 'atomic_json'), \
+       patch.object(lagd, 'restore_cache', return_value=restored), patch.object(lagd, 'atomic_json'), \
        patch.object(lagd, 'LateralLagEstimator', return_value=learner):
     with pytest.raises(StopIteration):
       lagd.main()
@@ -460,7 +496,10 @@ def test_lagd_loop_masks_missing_samples_and_resets_history_after_gap():
   assert not messages[6].valid  # missing input at frame 30
   assert not messages[8].valid  # sample gap at frame 40
   assert messages[-1].valid
-  assert learner.block_avg.valid_blocks == 0
+  assert learner.block_avg.valid_blocks == cached_blocks
+  assert str(messages[-1].liveDelay.status) == 'unestimated'
+  if cached_blocks:
+    assert messages[-1].liveDelay.lateralDelayEstimate == pytest.approx(.18)
   times, _, _, okay = learner.points.get()
   assert np.count_nonzero(times) == 25  # history reset at frame 40; all later samples retained
   assert not okay[-1]  # two-second recovery has not elapsed since the gap

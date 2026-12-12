@@ -213,6 +213,14 @@ class LateralLagEstimator:
     self.points = Points(window_len)
     self.block_avg = BlockAverage(self.block_count, self.block_size, valid_blocks, initial_lag)
 
+  def reset_sample_history(self, sample_time: float):
+    # Correlation and the partial block need contiguous data. Completed blocks
+    # have already passed the estimator's confidence checks.
+    self.points = Points(self.points.num_points)
+    self.block_avg.idx = 0
+    self.last_estimate_t = 0.0
+    self.last_pose_invalid_t = sample_time
+
   def get_msg(self, valid: bool, debug: bool = False) -> capnp._DynamicStructBuilder:
     msg = messaging.new_message('liveDelay')
 

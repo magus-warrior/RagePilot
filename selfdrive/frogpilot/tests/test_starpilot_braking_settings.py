@@ -209,3 +209,17 @@ def test_eco_and_human_following_preserve_necessary_braking(tmp_path, monkeypatc
   assert min(targets) < -.65
   if scenario in ('braking_lead', 'forced_stop'):
     assert ego < 1.
+
+
+@pytest.mark.parametrize('headway', [.6, 1., 1.75])
+def test_camry_retains_selected_headway_through_closing_and_speed_match(headway):
+  following = FrogPilotFollowing(NS())
+  toggles = NS(human_following=True, conditional_slower_lead=True, car_model='TOYOTA_CAMRY_TSS2')
+  for lead_speed in [8., 15., 20., 21.]:
+    following.t_follow = headway
+    following.update_follow_values(80., 21., lead_speed, toggles)
+    assert following.t_follow == headway
+  following.t_follow = headway
+  toggles.car_model = 'other'
+  following.update_follow_values(80., 21., 8., toggles)
+  assert following.t_follow < headway

@@ -63,10 +63,7 @@ def main():
     sample_t = sm.logMonoTime['liveLocationKalman'] * 1e-9
     valid = sm.all_checks() and sm.updated['liveLocationKalman']
     if valid and last_sample_t is not None and not 0.025 <= sample_t - last_sample_t <= 0.075:
-      # Cross-correlation assumes uniformly sampled time. Clear history on gaps.
-      estimator.reset(estimator.initial_lag, 0)
-      estimator.last_estimate_t = 0.0
-      estimator.last_pose_invalid_t = sample_t
+      estimator.reset_sample_history(sample_t)
       valid = False
     if sm.updated['liveLocationKalman']:
       last_sample_t = sample_t

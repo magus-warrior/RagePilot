@@ -122,6 +122,14 @@ public:
   void checkFrameSelection() {
     const auto [empty, empty_overlay] = selectFrame(0);
     check(empty == frames.crend() && !empty_overlay, "An empty stream has no video or overlay");
+    check(enqueueFrame(0, nullptr), "First frame wakes the GUI");
+    for (unsigned id = 1; id <= 12; ++id) {
+      check(!enqueueFrame(id, nullptr), "A stalled GUI needs just one pending wakeup");
+    }
+    check(frames.size() == FRAME_BUFFER_SIZE && selectFrame(12).first->first == 12, "Burst keeps latest frame");
+    vipcFrameReceived();
+    check(enqueueFrame(13, nullptr), "Next frame wakes GUI after delivery");
+    vipcFrameReceived();
     frames = {{0, nullptr}};
     check(selectFrame(0).second, "Frame zero must match");
     frames.emplace_back(1, nullptr);

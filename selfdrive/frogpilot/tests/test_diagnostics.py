@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -17,19 +18,60 @@ class DiagnosticsTests(unittest.TestCase):
   def test_driving_sample_uses_current_cereal_schema_and_stale_optional_inputs(self):
     from cereal import messaging
     services = ['carState', 'carControl', 'carOutput', 'controlsState', 'modelV2',
-                'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState']
+                'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'radarState']
     snapshot = Snapshot({s: getattr(messaging.new_message(s), s) for s in services})
     snapshot.alive = {s: True for s in services}
     snapshot.valid = {s: True for s in services}
+    snapshot.logMonoTime = {'radarState': 9_950_000_000}
+    lead = snapshot['radarState'].leadTwo
+    lead.status = lead.radar = True
+    lead.radarTrackId, lead.dRel, lead.aLeadK = 12, 15., -.75
     snapshot['carState'].vEgo = 10.
     snapshot['modelV2'].modelExecutionTime = .04
+    snapshot['frogpilotPlan'].mapStopActive = True
+    snapshot['frogpilotPlan'].mapStopState = 'armed'
+    snapshot['frogpilotPlan'].mapStopDistance = 13.
+    snapshot['frogpilotPlan'].vCruise = 6.
     snapshot['frogpilotCarState'].trafficMode = True
     sample = driving_sample(snapshot, 10.)
     self.assertEqual(sample['speed'], 10.)
+    self.assertEqual(sample['radar_leads'][0]['slot'], 1)
+    self.assertEqual(sample['radar_leads'][0]['gap'], 15.)
+    self.assertEqual(sample['radar_leads'][0]['accel'], -.75)
+    self.assertIsNone(driving_sample(snapshot, 10.3)['radar_leads'])
     self.assertAlmostEqual(sample['model_ms'], 40., places=4)
     self.assertTrue(sample['traffic_mode'])
+    self.assertTrue(sample['map_stop_active'])
+    self.assertEqual(sample['map_stop_state'], 'armed')
+    self.assertEqual(sample['map_stop_distance_m'], 13.)
+    self.assertEqual(sample['planned_cruise_speed_mps'], 6.)
     snapshot.alive['frogpilotCarState'] = False
+    snapshot.alive['frogpilotPlan'] = False
     self.assertIsNone(driving_sample(snapshot, 11.)['traffic_mode'])
+    self.assertIsNone(driving_sample(snapshot, 11.)['map_stop_active'])
+
+  def test_path_evidence_and_heartbeat_age(self):
+    from types import SimpleNamespace as NS
+    from openpilot.selfdrive.frogpilot.diagnostics import path_evidence, recovery_snapshot
+    def line(y):
+      return NS(x=[0., 30.], y=[y, y])
+    model = NS(laneLineProbs=[0., .98, .96, 0.], laneLineStds=[0., .1, .1, 0.],
+               laneLines=[None, line(-1.5), line(2.), None], position=line(.05))
+    sm = Snapshot(modelV2=model)
+    sm.logMonoTime = {'modelV2': 10_000_000_000}
+    sm.valid = sm.alive = {'modelV2': True}
+    self.assertEqual(path_evidence(sm, 10.05, 20.), dict(geometry='valid', left_of_center_m=.29,
+                     path_left_of_center_m=.2, lookahead_m=16.))
+    model.laneLineProbs[2] = .11
+    self.assertEqual(path_evidence(sm, 10.05, 20.), dict(geometry='weak_lines'))
+    self.assertIsNone(path_evidence(sm, 10.3, 20.))
+    status = dict(published_at_unix=100., path_recovery_state='gated', path_recovery_confirmed=False,
+                  path_recovery_curvature_delta=0.)
+    params = {'ToadPilotSteeringStatus': json.dumps(status)}
+    self.assertEqual(recovery_snapshot(params, 100.5)['age_s'], .5)
+    self.assertIsNone(recovery_snapshot(params, 102.))
+    self.assertIsNone(recovery_snapshot(params, 99.))
+    self.assertIsNone(recovery_snapshot({'ToadPilotSteeringStatus': b'{'}, 101.))
 
   def test_lane_position_preserves_signed_distances_and_model_confidence(self):
     from cereal import messaging
@@ -103,6 +145,21 @@ class DiagnosticsTests(unittest.TestCase):
       self.assertNotEqual(recorder.session, first)
       recorder.close()
       self.assertEqual(len(list(Path(directory).glob('*.jsonl'))), 2)
+
+  def test_prune_uses_file_age_when_the_newest_drive_started_before_clock_sync(self):
+    with tempfile.TemporaryDirectory() as directory:
+      root = Path(directory)
+      older = root / '20261205T110000Z-12345678-001.jsonl'
+      recent = root / '20231121T211045Z-abcdef01-004.jsonl'
+      older.write_text('{}\n')
+      recent.write_text('{}\n')
+      os.utime(older, (1000, 1000))
+      os.utime(recent, (2000, 2000))
+
+      Recorder(root, max_segments=1)
+
+      self.assertFalse(older.exists())
+      self.assertTrue(recent.exists())
 
   def test_trace_reader_rejects_traversal_and_symlinks(self):
     with tempfile.TemporaryDirectory() as directory:

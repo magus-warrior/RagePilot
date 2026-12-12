@@ -2,12 +2,11 @@ import math
 from types import SimpleNamespace
 import unittest
 
-from cereal import log
+from cereal import car, log, messaging
 from openpilot.selfdrive.toad_modeld.action import combine_longitudinal, convert_action, convert_plan_action
 from openpilot.selfdrive.toad_modeld.artifact import MODEL_ID, MODEL_VERSION, MODELS
 from openpilot.system.manager.process_config import run_classic_modeld, run_new_modeld, run_tinygrad_modeld, run_toad_modeld
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
-from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 import numpy as np
 
 
@@ -107,15 +106,8 @@ class TestModernModel(unittest.TestCase):
       def send(self, service, message):
         self.message = message
 
-    planner = LongitudinalPlanner.__new__(LongitudinalPlanner)
-    planner.CP = SimpleNamespace(longitudinalActuatorDelay=0.2)
-    planner.mpc = SimpleNamespace(solve_time=0.001, source='cruise')
-    planner.v_desired_trajectory = np.full(CONTROL_N, 20.0)
-    planner.a_desired_trajectory = np.zeros(CONTROL_N)
-    planner.j_desired_trajectory = np.zeros(CONTROL_N)
-    planner.lead_one = SimpleNamespace(status=False)
-    planner.fcw = False
-    planner.allow_throttle = True
+    planner = LongitudinalPlanner(SimpleNamespace(longitudinalActuatorDelay=0.2))
+    planner.v_desired_trajectory.fill(20.)
     planner.model_accel_limits = (-3.5, 2.0)
     model = log.ModelDataV2.new_message()
     model.action = log.ModelDataV2.Action(desiredAcceleration=-1.2, shouldStop=True, longitudinalValid=True)
@@ -125,7 +117,7 @@ class TestModernModel(unittest.TestCase):
         toggles = SimpleNamespace(model=MODEL_ID if modern else 'national-public-radio',
                                   model_version=MODEL_VERSION if modern else 'v6', vEgoStopping=0.05)
         sm = State(controlsState=SimpleNamespace(experimentalMode=experimental), modelV2=model,
-                   carState=SimpleNamespace(vEgo=0.0))
+                   carState=car.CarState.new_message(), frogpilotPlan=messaging.new_message('frogpilotPlan').frogpilotPlan)
         planner.publish(False, False, sm, pm, toggles)
         self.assertTrue(pm.message.valid)
         self.assertAlmostEqual(pm.message.longitudinalPlan.aTarget, -1.2 if modern and experimental else 0.0)

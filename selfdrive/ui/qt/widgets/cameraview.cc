@@ -309,15 +309,7 @@ bool CameraWidget::drawFrame(std::optional<uint32_t> model_frame_id) {
   std::lock_guard lk(frame_lock);
   auto [selected, draw_overlay] = selectFrame(model_frame_id);
   if (selected == frames.crend()) return false;
-  auto [selected_id, frame] = *selected;
-
-  // Log duplicate/dropped frames
-  if (selected_id == prev_frame_id) {
-    qDebug() << "Drawing same frame twice" << selected_id;
-  } else if (selected_id != prev_frame_id + 1) {
-    qDebug() << "Skipped frame" << selected_id;
-  }
-  prev_frame_id = selected_id;
+  VisionBuf *frame = selected->second;
   assert(frame != nullptr);
 
   updateFrameMat();
@@ -418,7 +410,21 @@ void CameraWidget::vipcConnected(VisionIpcClient *vipc_client) {
 #endif
 }
 
+bool CameraWidget::enqueueFrame(uint32_t id, VisionBuf *buf) {
+  std::lock_guard lk(frame_lock);
+  frames.emplace_back(id, buf);
+  while (frames.size() > FRAME_BUFFER_SIZE) frames.pop_front();
+  // The outstanding GUI callback will paint the newest frame in the ring.
+  if (frame_update_pending) return false;
+  frame_update_pending = true;
+  return true;
+}
+
 void CameraWidget::vipcFrameReceived() {
+  {
+    std::lock_guard lk(frame_lock);
+    frame_update_pending = false;
+  }
   update();
 }
 
@@ -432,7 +438,9 @@ void CameraWidget::vipcThread() {
       clearFrames();
       qDebug().nospace() << "connecting to stream " << requested_stream_type << ", was connected to " << cur_stream;
       cur_stream = requested_stream_type;
-      vipc_client.reset(new VisionIpcClient(stream_name, cur_stream, false));
+      // Discard queued preview packets after a stall. Keep the model reader independent.
+      const bool live_preview = cur_stream == VISION_STREAM_ROAD || cur_stream == VISION_STREAM_WIDE_ROAD;
+      vipc_client.reset(new VisionIpcClient(stream_name, cur_stream, live_preview));
     }
     active_stream_type = cur_stream;
 
@@ -453,14 +461,7 @@ void CameraWidget::vipcThread() {
     }
 
     if (VisionBuf *buf = vipc_client->recv(&meta_main, 1000)) {
-      {
-        std::lock_guard lk(frame_lock);
-        frames.push_back(std::make_pair(meta_main.frame_id, buf));
-        while (frames.size() > FRAME_BUFFER_SIZE) {
-          frames.pop_front();
-        }
-      }
-      emit vipcThreadFrameReceived();
+      if (enqueueFrame(meta_main.frame_id, buf)) emit vipcThreadFrameReceived();
     } else {
       if (!isVisible()) {
         vipc_client->connected = false;

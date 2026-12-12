@@ -34,11 +34,6 @@ def disengagement_snapshot(sm, now, params):
     return False, 'Switch cruise off to continue'
   if sm['controlsState'].enabled or command.enabled or command.latActive or command.longActive:
     return False, 'Waiting for steering and acceleration control to disengage'
-  wheels = car.wheelSpeeds
-  parked = car.gearShifter == 'park' or (car.gearShifter == 'neutral' and car.parkingBrake)
-  if (not parked or not car.standstill or
-      not all(abs(speed) < 0.01 for speed in (car.vEgo, wheels.fl, wheels.fr, wheels.rl, wheels.rr))):
-    return False, 'Park and stop to reboot'
   return True, 'Disengagement confirmed'
 
 

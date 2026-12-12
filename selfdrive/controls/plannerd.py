@@ -7,13 +7,15 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPl
 import cereal.messaging as messaging
 
 from openpilot.selfdrive.frogpilot.frogpilot_variables import get_frogpilot_toggles
-from openpilot.selfdrive.toad_modeld.starpilot_response import response_enabled
+from openpilot.selfdrive.toad_modeld.starpilot_response import starpilot_longitudinal_planner_enabled
 
 
 def new_longitudinal_planner(CP, toggles):
-  if response_enabled(toggles) and CP.openpilotLongitudinalControl:
+  if starpilot_longitudinal_planner_enabled(toggles) and CP.openpilotLongitudinalControl:
     from openpilot.selfdrive.toad_modeld.starpilot_long.adapter import StarPilotPlanner
+    cloudlog.info("Selected StarPilot longitudinal planner")
     return StarPilotPlanner(CP)
+  cloudlog.info("Selected FrogPilot longitudinal planner")
   return LongitudinalPlanner(CP)
 
 def publish_ui_plan(sm, pm, longitudinal_planner, radarless_model):
@@ -60,7 +62,7 @@ def plannerd_thread():
     # Update FrogPilot parameters
     if sm['frogpilotPlan'].togglesUpdated:
       refreshed_toggles = get_frogpilot_toggles()
-      if response_enabled(refreshed_toggles) != response_enabled(frogpilot_toggles):
+      if starpilot_longitudinal_planner_enabled(refreshed_toggles) != starpilot_longitudinal_planner_enabled(frogpilot_toggles):
         # Settings writes are parked-only; initialize the selected planner from
         # measured motion if a refreshed snapshot selects another implementation.
         longitudinal_planner = new_longitudinal_planner(CP, refreshed_toggles)
