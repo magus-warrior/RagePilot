@@ -8,7 +8,7 @@ from bisect import bisect_right
 
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE
 from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
-from openpilot.selfdrive.toad_modeld.single_line_clearance import HALF_BODY_M, LaneWidth, LineClearance, measure_boundary
+from openpilot.selfdrive.toad_modeld.single_line_clearance import HALF_BODY_M, LaneWidth, LineClearance, apparent_widening, check_boundary
 
 
 PATH_RECOVERY_ENABLED = True
@@ -37,7 +37,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 7
+  VERSION = 8
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -312,7 +312,8 @@ class ModelPathRecovery:
     self.feedback = CamryCenteringFeedback()
     self.clearance = LineClearance()
     self.lane_width = LaneWidth()
-    self.boundary = None
+    self.boundary = self.line_check = None
+    self.single_ticks = self.paired_ticks = 0
     self.frame = None
     self.geometry = LaneGeometry()
     self.status = {}
@@ -334,7 +335,7 @@ class ModelPathRecovery:
     if not enabled or not fresh:
       self.frame = None
       self.geometry = LaneGeometry()
-      self.boundary = None
+      self.boundary = self.line_check = None
       self.previous_stamp = self.previous_width = None
       self.corridor_condition = 'unavailable'
     elif frame != self.frame:
@@ -343,9 +344,17 @@ class ModelPathRecovery:
         self.lane_width.update(model_time, self.geometry.lane_width if self.geometry.condition == 'consistent' else None)
       else:
         self.lane_width = LaneWidth()
-      self.boundary = (measure_boundary(model, speed, .04, self.lane_width.width)
-                       if conditional and clearance_allowed and self.geometry.condition == 'weak_lines' else None)
+      self.boundary = self.line_check = None
       self.corridor_condition = self.geometry.condition
+      if conditional and self.geometry.condition == 'weak_lines':
+        verified = self.lane_width.verified_at
+        reference = self.lane_width.width if verified is not None and 0. <= model_time - verified <= 10. else None
+        if apparent_widening(model, reference):
+          self.line_check = 'changing_width'
+        elif clearance_allowed:
+          self.boundary, self.line_check = check_boundary(model, speed, .04, self.lane_width.width)
+        if self.line_check == 'changing_width':
+          self.corridor_condition = 'changing_width'
       if self.previous_stamp is not None and not 0. < model_time-self.previous_stamp <= .15:
         self.corridor_condition = 'frame_gap'
       elif self.previous_width is not None and self.geometry.valid and abs(self.geometry.lane_width-self.previous_width) > .25:
@@ -395,7 +404,16 @@ class ModelPathRecovery:
     if single:
       trim, state = gap_trim, gap_state
       condition = 'left_line' if self.boundary.direction > 0 else 'right_line'
+    # The status heartbeat is slower than the control loop. Keep cumulative
+    # request counts so a short intervention isn't lost between snapshots.
+    if trim:
+      if single:
+        self.single_ticks += 1
+      else:
+        self.paired_ticks += 1
     self.status = {'path_recovery_version': PathRecovery.VERSION,
+                   'visible_line_check': self.line_check,
+                   'one_line_request_ticks': self.single_ticks, 'two_line_request_ticks': self.paired_ticks,
                    'visible_line_target_m': self.lane_width.width * .5 if single else None,
                    'visible_line_gap_m': self.boundary.distance - HALF_BODY_M if single else None,
                    'conditional_centering': bool(conditional), 'centering_condition': condition,

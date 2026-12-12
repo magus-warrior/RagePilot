@@ -283,6 +283,20 @@ int main(int argc, char **argv) {
     for (int i = 1; i <= 16; ++i) tug.sample(10.20 + i*.1, true, false, 0.);
     check(tug.acknowledgement().isEmpty(), "Expire input feedback");
   }
+  for (int side : {-1, 1}) {
+    SplitTug light;
+    light.setCue(health, .1);
+    light.sample(20., true, false, 5.);
+    light.sample(20.05, true, false, side * 66.);
+    light.sample(20.10, true, false, side * 71.);
+    light.sample(20.15, true, false, side * 10.);
+    const auto ack = light.acknowledgement();
+    check(ack.contains(side > 0 ? "Left tug" : "Right tug"), "Show light nudge after release");
+    const auto tile = drive_status::icons(drive_status::Lane::Paused, drive_status::Speed::Lead, 160, ack, true);
+    check(tile.toImage().pixelColor(172 + 43, 98).green() > 200, "Draw green acknowledgement check");
+    light.setCue(health, 1.6);
+    check(light.acknowledgement().isEmpty(), "Clear acknowledgement with stale cue");
+  }
   for (int test = 0; test < 8; ++test) {
     SplitTug tug;
     auto cue = nav;
@@ -290,7 +304,7 @@ int main(int argc, char **argv) {
     auto current = health;
     current["junction"] = cue;
     tug.setCue(current, .1);
-    tug.sample(10., true, test == 1, 90.);
+    tug.sample(10., true, test == 1, test == 1 ? 90. : 0.);
     tug.sample(10.05, true, true, 90.);
     tug.sample(10.10, test != 2, true, test == 3 ? -90. : 90.);
     if (test == 4) tug.setCue(current, 1.6);

@@ -69,7 +69,9 @@ def recovery_snapshot(params_memory, now):
       return dict(age_s=round(age, 3), state=status['path_recovery_state'],
                   confirmed=status['path_recovery_confirmed'], trim=status['path_recovery_curvature_delta'],
                   condition=status.get('centering_condition'), gap_m=status.get('visible_line_gap_m'),
-                  center_to_line_target_m=status.get('visible_line_target_m'))
+                  center_to_line_target_m=status.get('visible_line_target_m'),
+                  line_check=status.get('visible_line_check'), one_line_ticks=status.get('one_line_request_ticks'),
+                  two_line_ticks=status.get('two_line_request_ticks'))
   except (ValueError, KeyError, TypeError, OSError):
     pass
   return None

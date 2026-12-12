@@ -69,6 +69,10 @@ class DiagnosticsTests(unittest.TestCase):
                   path_recovery_curvature_delta=0.)
     params = {'ToadPilotSteeringStatus': json.dumps(status)}
     self.assertEqual(recovery_snapshot(params, 100.5)['age_s'], .5)
+    status.update(visible_line_check='edge_margin', one_line_request_ticks=9, two_line_request_ticks=21)
+    params['ToadPilotSteeringStatus'] = json.dumps(status)
+    snapshot = recovery_snapshot(params, 100.5)
+    self.assertEqual((snapshot['line_check'], snapshot['one_line_ticks'], snapshot['two_line_ticks']), ('edge_margin', 9, 21))
     self.assertIsNone(recovery_snapshot(params, 102.))
     self.assertIsNone(recovery_snapshot(params, 99.))
     self.assertIsNone(recovery_snapshot({'ToadPilotSteeringStatus': b'{'}, 101.))

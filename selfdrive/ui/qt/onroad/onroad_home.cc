@@ -128,7 +128,7 @@ void OnroadWindow::updateState(const UIState &s) {
     splitTug.setCue(health, age);
     const auto ack = splitTug.acknowledgement();
     const auto hint = ack.isEmpty() ? junctionHint(health, age) : ack;
-    const auto icons = drive_status::icons(lane, speed, size, hint);
+    const auto icons = drive_status::icons(lane, speed, size, hint, !ack.isEmpty());
     if (toadStatus->property("statusKey").toLongLong() != icons.cacheKey()) {
       toadStatus->setPixmap(icons);
       toadStatus->setFixedSize(icons.size());

@@ -11,6 +11,9 @@ HALF_BODY_M = 72.4 * .0254 / 2.
 # Median of 156 verified two-line samples on this Camry. Use a recent
 # stable measured width instead when the current lane is observable.
 TYPICAL_WIDTH_M = 3.09
+MAX_LANE_WIDTH_M = 4.2
+EDGE_RESERVE_M = .25
+EDGE_STD_MULTIPLIER = 3.
 
 
 class LaneWidth:
@@ -78,50 +81,75 @@ class Boundary:
   error: float
 
 
-def measure_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M):
-  """Require one reliable marking and room on the opposite side of the model path."""
+def apparent_widening(model, reference_width):
+  """Weak markings may veto a correction, never establish the lane width."""
+  try:
+    left, right = model.laneLines[1], model.laneLines[2]
+    if not (abs(left.x[0]) <= .01 and abs(right.x[0]) <= .01):
+      return False
+    span = right.y[0] - left.y[0]
+    limit = MAX_LANE_WIDTH_M if reference_width is None else min(MAX_LANE_WIDTH_M, max(3.6, reference_width + .5))
+    return math.isfinite(span) and span > limit
+  except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
+    return False
+
+
+def check_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M):
+  """Return the usable marking and the result of the one-line geometry checks."""
   try:
     if not 2.7 <= lane_width <= 3.6:
-      return None
+      return None, 'width'
     target_distance = lane_width / 2.
     lp, rp = (model.laneLineProbs[i] for i in (1, 2))
     if not (0 <= lp <= 1. and 0 <= rp <= 1. and min(lp, rp) <= .5 and max(lp, rp) >= .9):
-      return None
+      return None, 'confidence'
     side = 1 if lp > rp else 2
     sign = 1 if side == 1 else -1
     if not (0 <= model.laneLineStds[side] <= .25 and 5. <= speed <= 35. and math.isfinite(camera_offset)):
-      return None
+      return None, 'marking'
     ds = (0., 5., 10., max(12., min(30., speed * .8)))
     line = samples(model.laneLines[side], ds)
     path = [0.] + samples(model.position, ds[1:])
-    # The same lateral camera correction applies to both sides.
     gaps = [sign*(y - paint - camera_offset) for y, paint in zip(path, line)]
     if min(gaps) < 1.08 or max(gaps) > 2.1 or max(gaps)-min(gaps) > .20:
-      return None
+      return None, 'gap_range'
     if abs(line[2] - 2*line[1] + line[0]) > .04 or abs(line[1]-line[0]) > .15:
-      return None
-    # The missing marking cannot establish free space. Require a reliable
-    # opposite road edge and veto conflicts with the near edge or other paint.
+      return None, 'bend'
+
+    # A weak line may contradict a proposed move. It cannot prove free space.
+    weak = samples(model.laneLines[3-side], ds)
+    widths = [sign*(b-a) for a, b in zip(line, weak)]
+    if min(widths) < 2.7 or max(widths) > MAX_LANE_WIDTH_M or max(widths)-min(widths) > .35:
+      return None, 'changing_width'
+    # Reserve room for the full possible displacement at every sample, even
+    # though the controller only requests a small fraction on any given tick.
+    required = [target_distance + max(0., target_distance-gap) for gap in gaps]
+    if any(sign*(paint + camera_offset - y) + 1e-6 < room for paint, y, room in zip(weak, path, required)):
+      return None, 'opposite_marking'
+
     other = 2-side
-    if not (0 <= model.roadEdgeStds[other] <= .35 and 0 <= model.roadEdgeStds[side-1] < math.inf):
-      return None
+    far_std, near_std = model.roadEdgeStds[other], model.roadEdgeStds[side-1]
+    if not (0. <= far_std < target_distance and 0. <= near_std < math.inf):
+      return None, 'edge_uncertainty'
     far = samples(model.roadEdges[other], ds)
-    if any(sign*(edge + camera_offset - y) < target_distance + .25 for edge, y in zip(far, path)):
-      return None
-    if 0 <= model.roadEdgeStds[side-1] <= .35:
+    # roadEdgeStds is the model's near-field lateral spread, not a
+    # calibrated confidence interval. Deduct the margin along the full path.
+    reserve = EDGE_RESERVE_M + EDGE_STD_MULTIPLIER * far_std
+    if any(sign*(edge + camera_offset - y) < room + reserve for edge, y, room in zip(far, path, required)):
+      return None, 'edge_margin'
+    if near_std <= .35:
       near = samples(model.roadEdges[side-1], ds)
       if any(sign*(edge - paint) > .15 for edge, paint in zip(near, line)):
-        return None
-    weak = samples(model.laneLines[3-side], ds)
-    if any(sign*(paint + camera_offset - y) < target_distance for paint, y in zip(weak, path)):
-      return None
-    # Only intervene if the current position AND the projected path stay
-    # inside the gap. A path already moving clear gets no correction.
+        return None, 'near_edge'
     opening = max(0., -sign*(line[1]-line[0]) / 5.)
     error = target_distance - max(max(gaps), gaps[0] + opening * max(12., 1.5*speed))
-    return Boundary(sign, gaps[0], max(0., error))
+    return Boundary(sign, gaps[0], max(0., error)), 'accepted'
   except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
-    return None
+    return None, 'invalid_geometry'
+
+
+def measure_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M):
+  return check_boundary(model, speed, camera_offset, lane_width)[0]
 
 
 class LineClearance:

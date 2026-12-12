@@ -75,26 +75,33 @@ public:
     }
     if (stamp == previous) return;
     previous = stamp;
-    if (!pressed) {
-      if (direction && stamp - start >= .09 && stamp - start <= .45) {
+    // Display-only Camry input. Require neutral, a short same-direction
+    // pulse on at least two UI samples, then a return to neutral.
+    const double magnitude = std::abs(torque);
+    if (!pressed && magnitude <= 25.) {
+      if (direction && sustained && stamp - start >= .09 && stamp - start <= .45) {
         seen = direction;
         until = stamp + 1.5;
       }
       armed = true;
       direction = 0;
+      sustained = false;
       return;
     }
-    // Wait for release if the wheel was already held when the cue appeared.
     if (!armed) return;
     const int sign = (torque > 0.) - (torque < 0.);
+    const bool pulse = pressed || magnitude >= 60.;
+    if (!direction && !pulse) return;
     if (!direction) {
       direction = sign;
       start = stamp;
       seen = 0;
+    } else if (pulse && stamp - start >= .03) {
+      sustained = true;
     }
     if (!sign || sign != direction || stamp - start > .45) {
       direction = 0;
-      armed = false;
+      armed = sustained = false;
     }
   }
 
@@ -108,5 +115,5 @@ private:
   QString hint;
   double start = 0., previous = 0., until = 0.;
   int direction = 0, seen = 0;
-  bool armed = false;
+  bool armed = false, sustained = false;
 };

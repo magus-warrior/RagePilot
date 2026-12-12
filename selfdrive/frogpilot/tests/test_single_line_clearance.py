@@ -96,3 +96,72 @@ def test_clearance_junction_veto_expires():
     assert clear_junction_until(other,20.5,45.) == 0.
   assert clear_junction_until(raw,22.,45.) == 0.
   assert clear_junction_until(raw,19.,45.) == 0.
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_uncertain_distant_edge_and_tick_counts(sign):
+  r, m = ModelPathRecovery(), scene(sign, distance=1.25, width=3.35)
+  other = int(sign > 0)
+  m.roadEdges[other].y = [sign * 5.25 - .04] * 6
+  m.roadEdgeStds[other] = .82
+  values = [step(r, m, i) for i in range(170)]
+  assert values[:100] == [0.] * 100
+  assert 0. < values[-1]*sign*14**2 <= .06
+  assert r.status['one_line_request_ticks'] == sum(t != 0. for t in values)
+  assert r.status['two_line_request_ticks'] == 0
+  prior = r.status['one_line_request_ticks']
+  m.roadEdges[other].y[2] = sign * 3.5 - .04
+  assert step(r, m, 170) == 0.
+  assert r.status['visible_line_check'] == 'edge_margin'
+  assert r.status['one_line_request_ticks'] == prior
+  m.roadEdges[other].y[2] = sign * 5.25 - .04
+  assert not any(step(r, m, i) for i in range(171, 270))
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+@pytest.mark.parametrize('std', [float('nan'), float('inf'), -.01, 1.6])
+def test_unusable_edge_cannot_be_rescued_by_distance(sign, std):
+  m = scene(sign)
+  other = int(sign > 0)
+  m.roadEdges[other].y = [sign * 20.] * 6
+  m.roadEdgeStds[other] = std
+  assert measure_boundary(m, 14., .04) is None
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_margin_reserves_displacement_and_rejects_branch(sign):
+  m = scene(sign, distance=1.25, width=3.35)
+  other = int(sign > 0)
+  m.roadEdgeStds[other] = .50
+  m.roadEdges[other].y = [sign*3.50 - .04]*6
+  assert measure_boundary(m, 14., .04) is None
+  m.roadEdges[other].y = [sign*4.50 - .04]*6
+  assert measure_boundary(m, 14., .04) is not None
+  m.laneLines[1+other].y[2] += sign*.5
+  assert measure_boundary(m, 14., .04) is None
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_widening_episode_is_a_veto_and_never_trains_width(sign):
+  r = ModelPathRecovery()
+  m = scene(sign, distance=1.30, width=3.30)
+  m.laneLineProbs[1:3] = [.97, .97]
+  for i in range(120):
+    step(r, m, i)
+  assert r.lane_width.width == pytest.approx(3.30)
+  m = scene(sign, distance=1.30, width=3.30)
+  for i in range(120, 250):
+    last = step(r, m, i)
+  assert sign*last > 0.
+  # Rounded spans from the low-confidence widening, mirrored on both sides.
+  for k, span in enumerate([3.98, 4.18, 4.44, 5.22, 5.96, 5.25, 4.57, 4.01]):
+    m = scene(sign, distance=1.30, width=span)
+    if span > 4.2:
+      m.laneLineProbs[1:3] = [.50, .84]
+    for i in range(250 + k*10, 260 + k*10):
+      assert step(r, m, i) == 0.
+      assert r.status['centering_condition'] == 'changing_width'
+      assert r.lane_width.width == pytest.approx(3.30)
+  m = scene(sign, distance=1.30, width=3.30)
+  assert not any(step(r, m, i) for i in range(330, 430))
+  assert any(sign*step(r, m, i) > 0. for i in range(430, 436))

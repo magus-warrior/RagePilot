@@ -179,8 +179,8 @@ inline QString speedName(Speed speed) {
   return QObject::tr("Speed control unavailable");
 }
 
-inline QPixmap icons(Lane lane, Speed speed, int size, const QString &hint = {}) {
-  const QString key = QString("ragepilot-status-%1-%2-%3").arg(int(lane)).arg(int(speed)).arg(size) + hint;
+inline QPixmap icons(Lane lane, Speed speed, int size, const QString &hint = {}, bool acknowledged = false) {
+  const QString key = QString("ragepilot-status-%1-%2-%3").arg(int(lane)).arg(int(speed)).arg(size) + (acknowledged ? "-ack-" : "-cue-") + hint;
   QPixmap pair;
   if (QPixmapCache::find(key, &pair)) return pair;
   const int rightWidth = hint.isEmpty() ? size : 480;
@@ -200,17 +200,24 @@ inline QPixmap icons(Lane lane, Speed speed, int size, const QString &hint = {})
     // Navigation temporarily replaces only the speed icon. Keep the manual
     // steering instruction visible, even on a split map.
     p.setBrush(QColor(7, 21, 36, 246));
-    p.setPen(QPen(QColor("#70caff"), 5));
+    const QColor accent(acknowledged ? "#51f1a5" : "#70caff");
+    p.setPen(QPen(accent, 5));
     p.drawRoundedRect(QRect(5, 5, rightWidth - 10, size - 10), 32, 32);
+    const int inset = acknowledged ? 88 : 16;
+    if (acknowledged) {
+      const int mid = size / 2;
+      p.setPen(QPen(accent, 10, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      p.drawPolyline(QPolygon({QPoint(25, mid), QPoint(43, mid + 18), QPoint(77, mid - 22)}));
+    }
     p.setPen(Qt::white);
     QFont font = p.font();
     font.setPixelSize(39);
     font.setBold(true);
     const QString lines = QString(hint).replace(" · ", "\n");
-    while (font.pixelSize() > 30 && QFontMetrics(font).size(0, lines).width() > rightWidth - 40)
+    while (font.pixelSize() > 30 && QFontMetrics(font).size(0, lines).width() > rightWidth - inset - 24)
       font.setPixelSize(font.pixelSize() - 1);
     p.setFont(font);
-    p.drawText(QRect(16, 10, rightWidth - 32, size - 20), Qt::AlignCenter | Qt::TextWordWrap, lines);
+    p.drawText(QRect(inset, 10, rightWidth - inset - 16, size - 20), Qt::AlignCenter | Qt::TextWordWrap, lines);
   }
   p.end();
   QPixmapCache::insert(key, pair);
