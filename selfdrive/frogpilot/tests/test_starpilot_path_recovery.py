@@ -235,7 +235,7 @@ def test_camry_control_requests_center_correction_only_with_steering_authority(m
       return 'carOutput' not in service_list or blocker != 'invalid_output'
 
   output_steer = .9 if blocker == 'steer_at_limit' else 0.
-  ctrl.sm = State(carOutput=NS(actuatorsOutput=NS(steer=output_steer)))
+  ctrl.sm = State(carOutput=NS(actuatorsOutput=camry_packet(round(output_steer * 1500))))
   cs = NS(vEgo=4.9 if blocker == 'slow' else 6., canValid=True, steeringPressed=False,
           leftBlinker=False, rightBlinker=False, brakePressed=blocker == 'brake')
   scene = model()
@@ -244,6 +244,7 @@ def test_camry_control_requests_center_correction_only_with_steering_authority(m
   for i in range(61):
     now = 30. + i * .05
     ctrl.sm.logMonoTime['modelV2'] = round((now - .01) * 1e9)
+    ctrl.sm.logMonoTime['carOutput'] = round((now - .005) * 1e9)
     scene.frameId = i
     curvature = ctrl._camry_path_curvature(cs, scene, lateral_active=True)
   if blocker is None:
@@ -367,7 +368,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 5
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 6
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -495,3 +496,94 @@ def test_same_packet_match_requires_fresh_finite_unclipped_toyota_output():
               dict(toadPilotHighTorqueTargetCan=float('nan')), dict(steer=float('nan'))]:
     assert not matched_camry_output(NS(**{**vars(out), **bad}), .01)
   assert not matched_camry_output(NS(), .01)
+
+
+@pytest.mark.parametrize("side", [-1., 1.])
+def test_consistent_lane_offset_survives_prediction_jitter_but_releases_at_center(side):
+  recovery = ModelPathRecovery()
+  for i in range(85):
+    bias = .08 if i % 2 else .14
+    m = model(offset=.31*side, path_bias=-bias*side)
+    m.frameId = i
+    args = dict(speed=14., curvature=0., model_valid=True, enabled=True, active=True, override=False,
+                blinker=False, conditional=True)
+    trim = recovery.update(m, now=10.+i*.05, model_time=10.+i*.05, **args)
+    assert 0. <= trim*side <= PathRecovery.MAX_LAT_ACCEL / 14.**2
+    if i < 20:
+      assert trim == 0.
+    else:
+      assert trim*side > 0.
+  m = model(offset=.31*side, path_bias=-.02*side)
+  m.frameId = 85
+  assert recovery.update(m, now=14.25, model_time=14.25, **args) == 0.
+  assert not recovery.recovery.confirmed
+
+
+@pytest.mark.parametrize("side", [-1., 1.])
+def test_conditional_residual_is_bounded_and_does_not_fight_a_converging_heading(side):
+  def response(path, slope=0.):
+    r = PathRecovery()
+    for i in range(90):
+      trim, _ = r.update(observation(i*.05, speed=15., lane_offset=.32*side, path_bias=path*side,
+                                      lane_slope=slope*side, track_lane=True))
+    return trim*side
+  assert 0. < response(-.08) < response(-.25)
+  assert response(-.08, -.02) == response(.08) == 0.
+
+
+def camry_packet(can):
+  return NS(steer=can/1500., toadPilotHighTorqueTargetCan=can, steerOutputCan=can, toadPilotSteerRequest=True)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+@pytest.mark.parametrize("case", ["aligned", "wrong_request", "clipped", "invalid", "stale", "fault",
+                                  "bad_scale", "late_command", "missing_request", "lost_authority", "prior_clip"])
+def test_feedback_alignment_needs_two_exact_timed_returns_and_a_resolved_request(sign, case):
+  feedback = ModelPathRecovery().feedback
+  feedback.check(camry_packet(sign*135), 10.005, 10.009, True, False)
+  feedback.record(10., sign*.1, True)
+  feedback.record(10.01, sign*.11, True)
+  prior = camry_packet(sign*150)
+  if case == "prior_clip":
+    prior.toadPilotHighTorqueTargetCan += 1
+  feedback.check(prior, 10.015, 10.019, True, False)
+  feedback.record(10.029 if case == "late_command" else 10.02, sign*(.14 if case == "wrong_request" else .116),
+                  case != "lost_authority")
+  out = camry_packet(sign*165)
+  if case == "clipped":
+    out.toadPilotHighTorqueTargetCan += 1
+  if case == "bad_scale":
+    out.steer += .002
+  if case == "missing_request":
+    out.toadPilotSteerRequest = False
+  if case == "fault":
+    out.steer = math.nan
+  blocked, _, aligned = feedback.check(out, 10.025, 10.06 if case == "stale" else 10.029, case != "invalid", True)
+  assert aligned == (case == "aligned")
+  assert blocked != aligned
+
+
+def test_repeated_output_holds_only_evidence_and_expired_output_clears_it():
+  feedback = ModelPathRecovery().feedback
+  out = camry_packet(120)
+  assert feedback.check(out, 10., 10.005, True, False) == (False, False, False)
+  assert feedback.check(out, 10., 10.015, True, False) == (True, True, False)
+  assert feedback.check(out, 10., 10.031, True, False) == (True, False, False)
+  out.toadPilotHighTorqueTargetCan += 20
+  assert feedback.check(out, 10.04, 10.045, True, False) == (True, False, False)
+
+
+def test_invalid_scaled_return_and_sustained_mismatch_cannot_enable_alignment():
+  feedback = ModelPathRecovery().feedback
+  out = camry_packet(120)
+  out.steer = .01
+  assert feedback.check(out, 10., 10.005, True, False) == (True, False, False)
+  for i in range(30):
+    t = 20. + i*.01
+    cmd = 100 + 9*i
+    blocked, _, aligned = feedback.check(camry_packet(cmd-18), t-.005, t-.001, True, i >= 3)
+    feedback.record(t, cmd/1500., True)
+    if i == 4:
+      assert aligned and not blocked
+    if i >= 14:
+      assert blocked and not aligned

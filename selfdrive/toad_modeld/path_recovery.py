@@ -32,10 +32,11 @@ class Observation:
   lane_slope: float = 0.
   lane_curvature: float = 0.
   evidence_only: bool = False
+  track_lane: bool = False
 
 
 class PathRecovery:
-  VERSION = 5
+  VERSION = 6
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -90,7 +91,10 @@ class PathRecovery:
     # the same side. A path already recovering toward center needs no trim.
     # After confirmation, keep the correction until the car is nearer center.
     # A brief weak path bias retains confirmation and lets the trim fade.
-    path_threshold = self.PATH_RELEASE_BAND_M if self.confirmed else self.DEAD_BAND_M
+    # In a consistent corridor, confirm the vehicle offset continuously.
+    # The model can move closer to center without losing the lane evidence.
+    # It must still agree on the side at all three lookaheads.
+    path_threshold = self.PATH_RELEASE_BAND_M if self.confirmed or obs.track_lane else self.DEAD_BAND_M
     lane_threshold = self.CENTER_TARGET_M if self.confirmed else self.DEAD_BAND_M
     persistent_bias = (abs(obs.lane_offset) > lane_threshold
                        and abs(obs.path_bias) > path_threshold
@@ -120,6 +124,17 @@ class PathRecovery:
     lane_error = max(0., abs(obs.lane_offset) - self.CENTER_TARGET_M - closing_distance)
     path_support = min(1., max(0., (abs(obs.path_bias) - self.DEAD_BAND_M) / self.DEAD_BAND_M))
     bias = lane_error * path_support
+    if obs.track_lane:
+      # Taper toward zero as the predicted path approaches the center.
+      # Cap the error by the remaining predicted offset to avoid adding
+      # a large correction when the model is already bringing us back.
+      residual = max(0., abs(obs.path_bias) - self.PATH_RELEASE_BAND_M)
+      # Join the original response at half support (15 cm). Leave
+      # stronger, sustained biases on the existing response curve.
+      half_support = 1.5 * self.DEAD_BAND_M
+      if abs(obs.path_bias) < half_support:
+        support = .5 * residual / (half_support - self.PATH_RELEASE_BAND_M)
+        bias = max(bias, min(lane_error, residual) * support)
     bound = min(self.MAX_CURVATURE, self.MAX_LAT_ACCEL / obs.speed**2)
     response_distance = max(12., min(45., obs.speed * 1.25))
     target = direction * min(bound, 2 * bias / response_distance**2)
@@ -242,10 +257,58 @@ def matched_camry_output(output, age):
     return False
 
 
+class CamryCenteringFeedback:
+  """Match the Camry's returned command to the request that produced it.
+
+  card publishes its previous output before processing the next request.
+  A newly computed request and that output are normally two ticks apart.
+  Keep controlsd's general limit flag untouched for the torque controller.
+  """
+  def __init__(self):
+    self.older = self.latest = None
+    self.output_time = None
+    self.previous_exact = self.previous_matched = False
+    self.lag_start = None
+
+  def record(self, stamp, steer, active):
+    if not active or not math.isfinite(steer) or abs(steer) >= .8:
+      self.older = self.latest = None
+    else:
+      self.older, self.latest = self.latest, (stamp, steer)
+
+  def check(self, output, stamp, now, valid, limited):
+    advancing = self.output_time is None or stamp > self.output_time
+    matched = (valid and (advancing or stamp == self.output_time) and matched_camry_output(output, now - stamp)
+               and abs(output.steer * TOYOTA_STEER_COMMAND_SCALE - output.steerOutputCan) < .001)
+    paired = matched and self.previous_matched
+    exact = False
+    if matched and self.older is not None and self.output_time is not None:
+      # Require uninterrupted 100 Hz command and feedback streams. Never
+      # infer a match from a repeated output or from similar torque alone.
+      sent = output.steerOutputCan
+      exact = (0. < now - stamp <= .015 and .005 <= stamp - self.output_time <= .015 and
+               .005 <= self.latest[0] - self.older[0] <= .015 and
+               .014 <= now - self.older[0] <= .026 and self.latest[0] < stamp and
+               round(self.older[1] * TOYOTA_STEER_COMMAND_SCALE) == output.toadPilotHighTorqueTargetCan == sent)
+    # Only classify a mismatch as resolved once both returns were exact
+    # and the latest request is within the usual 1% of the new return.
+    if limited and paired:
+      if self.lag_start is None:
+        self.lag_start = now
+    else:
+      self.lag_start = None
+    aligned = (limited and exact and self.previous_exact and self.lag_start is not None and
+               0. <= now - self.lag_start < .10 and abs(self.latest[1] - output.steer) <= .01)
+    self.previous_matched, self.previous_exact = matched, exact
+    self.output_time = stamp
+    return not (advancing and matched) or (limited and not aligned), paired, aligned
+
+
 class ModelPathRecovery:
   """20 Hz geometry and persistent evidence, with a 100 Hz correction ramp."""
   def __init__(self):
     self.recovery = PathRecovery()
+    self.feedback = CamryCenteringFeedback()
     self.frame = None
     self.geometry = LaneGeometry()
     self.status = {}
@@ -310,6 +373,7 @@ class ModelPathRecovery:
       lane_width=geometry.lane_width, confidence=geometry.confidence,
       geometry_valid=geometry.valid and fresh and enabled and (not conditional or self.corridor_condition == 'consistent'),
       active=active and (not limited or paused), override=override, evidence_only=paused,
+      track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
     self.status = {'path_recovery_version': PathRecovery.VERSION,

@@ -31,7 +31,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, should_stop_for_long_control
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
-from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, matched_camry_output, recovery_enabled, recovery_inputs_valid
+from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, recovery_enabled, recovery_inputs_valid
 
 from openpilot.system.hardware import HARDWARE
 
@@ -863,22 +863,19 @@ class Controls:
     now = time.monotonic()
     output = self.sm['carOutput'].actuatorsOutput
     valid = recovery_inputs_valid(self.sm, CS) and self.sm.all_checks(['carOutput'])
-    matched = valid and matched_camry_output(output, now - self.sm.logMonoTime.get('carOutput', 0) * 1e-9)
-    # steer_limited was computed at the end of the previous control tick.
-    # Never carry visual evidence across real clipping or stale feedback.
-    paired = matched and getattr(self, '_previous_camry_match', False)
-    self._previous_camry_match = matched
     fault = getattr(CS, 'steerFaultTemporary', False) or getattr(CS, 'steerFaultPermanent', False)
-    limited = self.steer_limited or not math.isfinite(output.steer) or abs(output.steer) >= .8 or fault
+    limited, paired, aligned = self.starpilot_path_recovery.feedback.check(
+      output, self.sm.logMonoTime.get('carOutput', 0) * 1e-9, now, valid and not fault, self.steer_limited)
     result = self.starpilot_path_recovery.update(
       model, speed=CS.vEgo, curvature=model.action.desiredCurvature, now=now,
       model_time=self.sm.logMonoTime['modelV2'] * 1e-9, model_valid=valid,
       enabled=recovery_enabled(self.CP, self.LaC, self.frogpilot_toggles),
       active=lateral_active and CS.vEgo >= 5. and not CS.brakePressed,
       override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited, conditional=True,
-      matched_output=paired and not fault,
+      matched_output=paired,
     )
     status = self.starpilot_path_recovery.status
+    status['centering_feedback_aligned'] = aligned
     if status['centering_condition'] == 'inactive' and lateral_active:
       status['centering_condition'] = 'brake' if CS.brakePressed else 'slow'
     return result
@@ -1317,6 +1314,9 @@ class Controls:
     cc_send.valid = CS.canValid
     cc_send.carControl = CC
     self.pm.send('carControl', cc_send)
+    if isinstance(self.LaC, FrogPilotCamryTorque):
+      self.starpilot_path_recovery.feedback.record(
+        cc_send.logMonoTime * 1e-9, CC.actuators.steer, CC.latActive and CS.canValid)
 
   def step(self):
     start_time = time.monotonic()

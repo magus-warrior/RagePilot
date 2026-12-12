@@ -6,7 +6,9 @@
 
 The Camry uses FrogPilot torque steering. The controller compares the model path with the lane midpoint before applying its existing bounded correction. It checks both lane lines, path agreement at 5 m, 10 m and the speed-dependent lookahead, lane width changes and model frame timing. Conflicting evidence cancels the correction and requires fresh confirmation. Steering input, braking and signaling also cancel the correction. The same checks apply across model selections.
 
-The driving display reports whether the controller is checking an offset, requesting a correction or paused. It reports the latest controller sample. Steering limits always drop the correction. During a short delay between a changing request and its return, the controller can retain lane observations for less than 100 ms if both consecutive Toyota output packets show a matching target and command. A fresh unrestricted model frame is required before the correction can ramp up again.
+In a steady lane at 5 m/s or faster, the Camry checks for a vehicle offset over 10 cm lasting at least one second. On straight roads and gentle bends, a prediction that stays on the same side can move closer to center without restarting that timer. The correction tapers with the predicted offset and the vehicle's heading. A prediction within 3 cm of center or a vehicle offset within 5 cm ends the correction. The controller uses the same limits in both directions.
+
+The driving display reports the latest centering state. The controller checks two consecutive Toyota steering returns against the corresponding requests. A brief timing mismatch counts as resolved only when both returns match exactly and the latest request is within 1% of the returned command. A repeated fresh return can preserve lane observations briefly while correction pauses. Stale feedback, an unresolved steering limit, or loss of steering authority blocks correction.
 
 On the Camry, Traffic Mode blends back toward the selected driving headway between 2 and 6 m/s. If the traffic setting already gives more room, it is preserved. A lead pulling away no longer divides the selected following time.
 
