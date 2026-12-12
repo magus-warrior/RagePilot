@@ -68,7 +68,8 @@ def recovery_snapshot(params_memory, now):
     if 0 <= age <= 1.2:
       return dict(age_s=round(age, 3), state=status['path_recovery_state'],
                   confirmed=status['path_recovery_confirmed'], trim=status['path_recovery_curvature_delta'],
-                  condition=status.get('centering_condition'))
+                  condition=status.get('centering_condition'), gap_m=status.get('visible_line_gap_m'),
+                  center_to_line_target_m=status.get('visible_line_target_m'))
   except (ValueError, KeyError, TypeError, OSError):
     pass
   return None
@@ -276,7 +277,7 @@ def read_trip(trace_id, root=ROOT):
 def main():
   from cereal import messaging
   from openpilot.common.params import Params
-  from openpilot.selfdrive.frogpilot.navigation.junctions import Junctions
+  from openpilot.selfdrive.frogpilot.navigation.junctions import Junctions, position
   from openpilot.selfdrive.frogpilot.frogpilot_variables import params_memory
   from openpilot.selfdrive.frogpilot.toadpilot import read_toadpilot_config
   sm = messaging.SubMaster(['deviceState', 'carControl', 'carOutput', 'controlsState',
@@ -313,10 +314,13 @@ def main():
       if tick % 5 == 0 or not onroad:
         recording_enabled = read_toadpilot_config(params).telemetry
       error = None
-      if not (onroad and healthy and 0 <= time.monotonic()-sm.logMonoTime['frogpilotCarState']*1e-9 <= .25):
+      now = time.monotonic()
+      junction_inputs_valid = (onroad and healthy and 0 <= now-sm.logMonoTime['frogpilotCarState']*1e-9 <= .25 and
+                               cs.canValid and not cs.standstill and 5. <= cs.vEgo <= 45. and position(sm, now) is not None)
+      if not junction_inputs_valid:
         junction = None
       elif tick % 5 == 0:
-        junction = junctions.update(sm, cs, time.monotonic())
+        junction = junctions.update(sm, cs, now)
       try:
         if onroad and recording_enabled and not recorder.file:
           recorder.start(params.get('Model', encoding='utf-8') or 'unknown')
@@ -358,6 +362,7 @@ def main():
           model_ms=finite(sm['modelV2'].modelExecutionTime * 1000) if sm.alive['modelV2'] else None,
           frame_drop_percent=finite(sm['modelV2'].frameDropPerc) if sm.alive['modelV2'] else None,
           disk_budget_bytes=MAX_TOTAL_BYTES)
+        health['junction_inputs_valid'] = bool(junction_inputs_valid)
         health['junction'] = junction
         recovery = recovery_snapshot(params_memory, time.time()) if onroad and healthy else None
         health['centering_active'] = bool(recovery and recovery['trim'])

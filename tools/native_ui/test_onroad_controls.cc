@@ -32,6 +32,16 @@ static void checkDriveIcons() {
   check(laneState(status, .1, true, false) == Lane::Off, "No correction icon with lateral assist off");
   check(laneState(status, .1, false, true) == Lane::Unknown, "Missing controls cannot show correction");
   for (double age : {-1., 1.26}) check(laneState(status, age, true, true) == Lane::Unknown, "Stale steering state");
+  for (int side : {-1, 1}) {
+    auto gap = status;
+    gap["centering_condition"] = side > 0 ? "left_line" : "right_line";
+    gap["path_recovery_curvature_delta"] = side * .00004;
+    const auto icon = laneState(gap, .1, true, true);
+    check(icon == (side > 0 ? Lane::LeftGap : Lane::RightGap), "One line correction direction");
+    check(!icons(icon, Speed::Off, 160).isNull(), "One line arrow renders");
+    gap["path_recovery_curvature_delta"] = -side * .00004;
+    check(laneState(gap, .1, true, true) == Lane::Unknown, "Contradictory direction is not a correction");
+  }
   status["path_recovery_curvature_delta"] = 0.;
   check(laneState(status, .1, true, true) != Lane::Correcting, "Zero correction must not show green");
   status["path_recovery_active"] = false;

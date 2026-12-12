@@ -106,14 +106,19 @@ void OnroadWindow::updateState(const UIState &s) {
     const double steeringAge = now - steering.value("published_at_unix").toDouble();
     auto lane = drive_status::laneState(steering, steeringAge, valid && locationOk, cc.getLatActive());
     // A one-second controller heartbeat can outlive the lane estimate or driver override.
-    if (lane == drive_status::Lane::Correcting) {
+    const bool leftGap = lane == drive_status::Lane::LeftGap;
+    const bool rightGap = lane == drive_status::Lane::RightGap;
+    if (lane == drive_status::Lane::Correcting || leftGap || rightGap) {
       const auto probs = sm["modelV2"].getModelV2().getLaneLineProbs();
       if (!fresh("carState") || !car.getCanValid() || !fresh("modelV2")) {
         lane = drive_status::Lane::Unknown;
       } else if (car.getSteeringPressed() || car.getBrakePressed() || car.getLeftBlinker() || car.getRightBlinker() || car.getVEgo() < 5.) {
         lane = drive_status::Lane::Paused;
-      } else if (probs.size() < 3 || !(probs[1] >= .9f && probs[2] >= .9f)) {
+      } else if (probs.size() < 3 || !(probs[1] >= (rightGap ? 0.f : .9f) && probs[2] >= (leftGap ? 0.f : .9f))) {
         lane = drive_status::Lane::Weak;
+      } else if ((leftGap && (probs[2] > .5f || car.getRightBlindspot())) ||
+                 (rightGap && (probs[1] > .5f || car.getLeftBlindspot()))) {
+        lane = drive_status::Lane::Paused;
       }
     }
     const bool radarFresh = fresh("radarState");

@@ -33,6 +33,13 @@ inline QString centeringHint(const QJsonObject &status, double age) {
   if (condition == "slow") return QObject::tr("Centering paused · Low speed");
   if (condition == "brake") return QObject::tr("Centering paused · Braking");
   if (condition == "limited") return QObject::tr("Centering paused · Steering limit");
+  if (condition == "left_line" || condition == "right_line") {
+    if (state == "confirming") return QObject::tr("Checking line clearance");
+    if (state == "clearance_ok") return QObject::tr("No extra line correction");
+    if (state == "recovering" && status.value("path_recovery_active").toBool())
+      return condition == "left_line" ? QObject::tr("Correcting away from left line") : QObject::tr("Correcting away from right line");
+    return QObject::tr("Line correction paused");
+  }
   if (condition == "weak_lines") return QObject::tr("Centering paused · Weak lines");
   if (condition == "changing_width" || condition == "width_jump") return QObject::tr("Centering paused · Lane width");
   if (condition == "path_crossing") return QObject::tr("Centering paused · Path crossing");

@@ -8,6 +8,7 @@ from bisect import bisect_right
 
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE
 from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.toad_modeld.single_line_clearance import HALF_BODY_M, LaneWidth, LineClearance, measure_boundary
 
 
 PATH_RECOVERY_ENABLED = True
@@ -36,7 +37,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 6
+  VERSION = 7
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -309,6 +310,9 @@ class ModelPathRecovery:
   def __init__(self):
     self.recovery = PathRecovery()
     self.feedback = CamryCenteringFeedback()
+    self.clearance = LineClearance()
+    self.lane_width = LaneWidth()
+    self.boundary = None
     self.frame = None
     self.geometry = LaneGeometry()
     self.status = {}
@@ -318,7 +322,7 @@ class ModelPathRecovery:
     self.corridor_condition = 'unavailable'
 
   def update(self, model, *, speed, curvature, now, model_time, model_valid,
-             enabled, active, override, blinker, limited=False, conditional=False, matched_output=False):
+             enabled, active, override, blinker, limited=False, conditional=False, matched_output=False, clearance_allowed=False):
     try:
       frame = int(model.frameId)
       lane_change = str(model.meta.laneChangeState) != 'off'
@@ -330,10 +334,17 @@ class ModelPathRecovery:
     if not enabled or not fresh:
       self.frame = None
       self.geometry = LaneGeometry()
+      self.boundary = None
       self.previous_stamp = self.previous_width = None
       self.corridor_condition = 'unavailable'
     elif frame != self.frame:
       self.geometry = lane_geometry(model, speed)
+      if clearance_allowed and active and not (override or blinker or turning or lane_change):
+        self.lane_width.update(model_time, self.geometry.lane_width if self.geometry.condition == 'consistent' else None)
+      else:
+        self.lane_width = LaneWidth()
+      self.boundary = (measure_boundary(model, speed, .04, self.lane_width.width)
+                       if conditional and clearance_allowed and self.geometry.condition == 'weak_lines' else None)
       self.corridor_condition = self.geometry.condition
       if self.previous_stamp is not None and not 0. < model_time-self.previous_stamp <= .15:
         self.corridor_condition = 'frame_gap'
@@ -376,9 +387,19 @@ class ModelPathRecovery:
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
+    # Mutually exclusive. A single marking never supplies a lane midpoint
+    # or inherits confirmation or command history from two-line centering.
+    single = (conditional and clearance_allowed and condition == 'weak_lines' and self.boundary is not None
+              and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE)
+    gap_trim, gap_state = self.clearance.update(self.boundary, now, model_time, frame, speed, single)
+    if single:
+      trim, state = gap_trim, gap_state
+      condition = 'left_line' if self.boundary.direction > 0 else 'right_line'
     self.status = {'path_recovery_version': PathRecovery.VERSION,
+                   'visible_line_target_m': self.lane_width.width * .5 if single else None,
+                   'visible_line_gap_m': self.boundary.distance - HALF_BODY_M if single else None,
                    'conditional_centering': bool(conditional), 'centering_condition': condition,
-                   'path_recovery_confirmed': self.recovery.confirmed,
+                   'path_recovery_confirmed': bool(gap_trim) if single else self.recovery.confirmed,
                    'path_recovery_enabled': bool(enabled), 'path_recovery_state': state,
                    'path_recovery_active': bool(trim), 'path_recovery_curvature_delta': trim,
                    'path_recovery_lane_offset_m': geometry.lane_offset if geometry.valid else None,

@@ -9,7 +9,7 @@
 #include "selfdrive/ui/qt/onroad/junction_hint.h"
 
 namespace drive_status {
-enum class Lane { Unknown, Off, Standby, Checking, Correcting, Paused, Weak, Limited };
+enum class Lane { Unknown, Off, Standby, Checking, Correcting, Paused, Weak, Limited, LeftGap, RightGap };
 enum class Speed { Unknown, Off, Cruise, Lead };
 
 inline Lane laneState(const QJsonObject &s, double age, bool valid, bool lateral) {
@@ -20,6 +20,15 @@ inline Lane laneState(const QJsonObject &s, double age, bool valid, bool lateral
   if (condition.isEmpty() || condition == "stale") return Lane::Unknown;
   if (condition == "inactive" || condition == "disabled") return Lane::Off;
   if (condition == "limited") return Lane::Limited;
+  if (condition == "left_line" || condition == "right_line") {
+    if (state == "confirming") return Lane::Checking;
+    if (state == "clearance_ok") return Lane::Standby;
+    if (state != "recovering" || !s.value("path_recovery_active").toBool()) return Lane::Paused;
+    const double trim = s.value("path_recovery_curvature_delta").toDouble();
+    if (condition == "left_line" && trim > 0.) return Lane::LeftGap;
+    if (condition == "right_line" && trim < 0.) return Lane::RightGap;
+    return Lane::Unknown;
+  }
   if (condition == "weak_lines") return Lane::Weak;
   if (condition != "consistent" || state == "gated" || state == "paused") return Lane::Paused;
   if (state == "confirming") return Lane::Checking;
@@ -91,6 +100,15 @@ inline void car(QPainter &p, int y) {
 }
 
 inline void drawLane(QPainter &p, Lane lane) {
+  if (lane == Lane::LeftGap || lane == Lane::RightGap) {
+    // The solid rail is the observed boundary. The arrow points away from it.
+    const int side = lane == Lane::LeftGap ? -1 : 1;
+    tile(p, QColor("#51f1a5"));
+    p.drawLine(50 + side*21, 20, 50 + side*35, 80);
+    p.drawLine(50 + side*8, 50, 50 - side*21, 50);
+    p.drawPolyline(QPolygon({QPoint(50-side*8, 36), QPoint(50-side*22, 50), QPoint(50-side*8, 64)}));
+    return;
+  }
   const bool paused = lane == Lane::Paused || lane == Lane::Weak || lane == Lane::Limited;
   const QColor ink(lane == Lane::Correcting ? "#51f1a5" : paused ? "#ffc35e" :
                    lane == Lane::Checking ? "#63d6ff" : lane == Lane::Standby ? "#e6f1ff" : "#9aacc3");

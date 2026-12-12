@@ -368,7 +368,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 6
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 7
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -587,3 +587,56 @@ def test_invalid_scaled_return_and_sustained_mismatch_cannot_enable_alignment():
       assert aligned and not blocked
     if i >= 14:
       assert blocked and not aligned
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+@pytest.mark.parametrize('veto', ['junction', 'gear', 'left_bsm', 'right_bsm', 'calibration', 'location', 'fault', 'lat_inactive'])
+def test_camry_single_line_control_and_immediate_veto(monkeypatch, sign, veto):
+  from openpilot.selfdrive.controls import controlsd
+
+  class State(dict):
+    def all_checks(self, service_list):
+      return True
+
+  ctrl = controlsd.Controls.__new__(controlsd.Controls)
+  ctrl.CP, ctrl.LaC, ctrl.frogpilot_toggles = enabled_inputs()
+  ctrl.starpilot_path_recovery = ModelPathRecovery()
+  ctrl.no_junction_until = 100.
+  ctrl.steer_limited = False
+  ctrl.sm = State(carOutput=NS(actuatorsOutput=camry_packet(0)), liveCalibration=NS(calStatus='calibrated'),
+                  liveLocationKalman=NS(inputsOK=True, sensorsOK=True, posenetOK=True, deviceStable=True))
+  cs = NS(vEgo=14., canValid=True, steeringPressed=False, gearShifter='drive', leftBlindspot=False, rightBlindspot=False,
+          leftBlinker=False, rightBlinker=False, brakePressed=False)
+  m = model()
+  xs = [0., 5., 10., 15., 20., 30.]
+
+  def line(y):
+    return NS(x=xs, y=[y] * len(xs))
+
+  m.action = NS(desiredCurvature=0.)
+  m.laneLines = [None, line(-1.585 + sign*.21), line(1.505 + sign*.21)]
+  m.laneLineProbs = [0., .96, .1] if sign > 0 else [0., .1, .96]
+  m.laneLineStds = [.15]*3
+  m.position = line(0.)
+  m.roadEdges = [line(-3.), line(3.)]
+  m.roadEdgeStds = [.2, .2]
+  monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: now))
+  for i in range(171):
+    now = 30. + i * .01
+    m.frameId = i // 5
+    ctrl.sm.logMonoTime = dict(modelV2=round((29.995 + m.frameId*.05)*1e9), carOutput=round((now-.005)*1e9),
+                               liveCalibration=round((now-.2)*1e9), liveLocationKalman=round((now-.02)*1e9))
+    if i == 170:
+      if veto == 'junction': ctrl.no_junction_until = now
+      if veto == 'gear': cs.gearShifter = 'reverse'
+      if veto == 'left_bsm': cs.leftBlindspot = True
+      if veto == 'right_bsm': cs.rightBlindspot = True
+      if veto == 'calibration': ctrl.sm['liveCalibration'].calStatus = 'uncalibrated'
+      if veto == 'location': ctrl.sm.logMonoTime['liveLocationKalman'] = 0
+      if veto == 'fault': cs.steerFaultTemporary = True
+    request = ctrl._camry_path_curvature(cs, m, lateral_active=i != 170 or veto != 'lat_inactive')
+    if i == 169:
+      assert sign*request > 0.
+      assert ctrl.starpilot_path_recovery.status['path_recovery_active']
+  assert request == 0.
+  assert not ctrl.starpilot_path_recovery.status['path_recovery_active']

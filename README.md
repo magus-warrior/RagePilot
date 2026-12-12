@@ -4,9 +4,13 @@
 
 ## Conditional lane centering
 
-The Camry uses FrogPilot torque steering. The controller compares the model path with the lane midpoint before applying its existing bounded correction. It checks both lane lines, path agreement at 5 m, 10 m and the speed-dependent lookahead, lane width changes and model frame timing. Conflicting evidence cancels the correction and requires fresh confirmation. Steering input, braking and signaling also cancel the correction. The same checks apply across model selections.
+The Camry uses FrogPilot torque steering. With two reliable markings, the controller compares the model path with the lane midpoint before applying a bounded correction. It checks both lane lines, path agreement at 5 m, 10 m and the speed-dependent lookahead, lane width changes and model frame timing. Conflicting evidence cancels the correction and requires fresh confirmation. Steering input, braking and signaling also cancel the correction. The same checks apply across model selections.
 
-In a steady lane at 5 m/s or faster, the Camry checks for a vehicle offset over 10 cm lasting at least one second. On straight roads and gentle bends, a prediction that stays on the same side can move closer to center without restarting that timer. The correction tapers with the predicted offset and the vehicle's heading. A prediction within 3 cm of center or a vehicle offset within 5 cm ends the correction. The controller uses the same limits in both directions.
+With two steady markings at 5 m/s or faster, the Camry checks for a vehicle offset over 10 cm lasting at least one second. On straight roads and gentle bends, a prediction that stays on the same side can move closer to center without restarting that timer. The correction tapers with the predicted offset and the vehicle's heading. A prediction within 3 cm of center or a vehicle offset within 5 cm ends the correction. The controller uses the same limits in both directions.
+
+With one reliable marking, the Camry can request a small correction away from that marking on either side. The reference distance from the **center of the car** to the marking is half the lane width. The controller learns width from 20 stable two-line frames between 2.7 and 3.6 m. The fallback width is 3.09 m, the median of 156 qualifying two-line samples on this Camry. That gives a reference of 1.545 m. After ten seconds without a fresh measurement, wider references fall back to 3.09 m and narrower ones stay narrow until new evidence or a reset.
+
+The one-line check runs from 5 to 35 m/s. The car and its predicted path must both be too close for a full second before correction begins. The controller checks the opposite road edge, other paint, steering feedback, blind spots, calibration, location and junction reports. A reported fork, exit or merge blocks this correction. Missing map coverage can leave a split undetected. The extra lateral acceleration is capped at 0.06 m/s². This correction can reduce an offset without reaching the reference distance. Diagnostics report the reference from the car center and the estimated body-to-line gap separately.
 
 The driving display reports the latest centering state. The controller checks two consecutive Toyota steering returns against the corresponding requests. A brief timing mismatch counts as resolved only when both returns match exactly and the latest request is within 1% of the returned command. A repeated fresh return can preserve lane observations briefly while correction pauses. Stale feedback, an unresolved steering limit, or loss of steering authority blocks correction.
 
@@ -26,11 +30,12 @@ From the checkout, run `PYTHONPATH=. python3 tools/ragepilot_watch.py --seconds 
 
 The [driving display](docs/assets/ragepilot/drive-display.jpg) shows a pair of icons below the speed sign. The left icon describes the extra lane correction. The right icon shows automatic speed control. A navigation cue temporarily replaces the right icon. Large alerts take priority.
 
-[View all eight icon pairs](docs/assets/ragepilot/drive-icons.png)
+[View icon examples](docs/assets/ragepilot/drive-icons.png)
 
 | Left icon | Meaning |
 | --- | --- |
 | Green inward arrows | The latest controller sample requested a centering correction. |
+| Green line and arrow | The line marks the reliable side. The arrow shows the requested correction away from it. |
 | White car between lane lines | No extra correction was requested. This does not establish the actual lane position. |
 | Blue dots | Checking whether the offset persists. |
 | Amber pause with dashed lines | Lane confidence is too low. |
