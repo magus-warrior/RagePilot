@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import math
+import time
 import numpy as np
 from openpilot.common.numpy_fast import clip, interp
 
@@ -221,6 +222,7 @@ class LongitudinalPlanner:
     self.allow_throttle = True
     self.throttle_permission = ThrottlePermission()
     self.traffic_lead_departure = TrafficLeadDeparture()
+    self.departure_reference = None
     self.approach_headway = None
     self.planned_cruise_speed = 0.0
 
@@ -238,6 +240,45 @@ class LongitudinalPlanner:
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
     self.solverExecutionTime = 0.0
+
+  def _departure_initial_accel(self, sm, radar_time, now, max_accel):
+    """Reconcile an already moving Camry with the previous creep command once.
+
+    Creep is applied after solving, so the previous trajectory can still start
+    at zero when ACC takes over. Only correct that stale initial condition.
+    The solver still computes the new target and all stopping constraints.
+    """
+    previous = self.departure_reference
+    self.departure_reference = None
+    departure = self.traffic_lead_departure
+    if (previous is None or not departure.confirmed or
+        not 0 < radar_time - departure.last_sample <= departure.MAX_SAMPLE_GAP_NS or
+        radar_time - departure.first_sample >= departure.CONFIRM_NS + departure.MAX_RELEASE_NS):
+      return self.a_desired
+
+    cs, cc, controls = sm['carState'], sm['carControl'], sm['controlsState']
+    fp, model = sm['frogpilotPlan'], sm['modelV2']
+    services = ('radarState', 'modelV2', 'carState', 'carControl', 'controlsState', 'frogpilotCarState', 'frogpilotPlan')
+    if (not sm.all_checks(list(services)) or
+        not all(0 < sm.logMonoTime.get(k, 0) <= now and now - sm.logMonoTime[k] <= departure.MAX_SAMPLE_GAP_NS for k in services) or
+        not cs.canValid or cs.gearShifter != 'drive' or cs.standstill or not 0. < cs.vEgo < departure.MAX_CREEP_SPEED or
+        cs.gasPressed or cs.brakePressed or cs.brakeHoldActive or cs.parkingBrake or cs.leftBlinker or cs.rightBlinker or
+        not controls.enabled or controls.longControlState != LongCtrlState.pid or
+        not sm['frogpilotCarState'].trafficMode or
+        model.meta.laneChangeState != 'off' or not model.action.longitudinalValid or model.action.shouldStop or
+        not math.isfinite(model.action.desiredAcceleration) or model.action.desiredAcceleration <= 0. or
+        not all(math.isfinite(v) and v > 0. for v in (previous, cs.aEgo, cc.actuators.accel, max_accel, fp.tFollow)) or
+        not 0. <= self.a_desired < previous or not cs.vEgo < self.planned_cruise_speed < math.inf):
+      return self.a_desired
+
+    leads = (self.lead_one, self.lead_two)
+    candidate, ids = departure.departing_lead(leads, cs.vEgo)
+    if candidate is None or ids.isdisjoint(departure.track_ids):
+      return self.a_desired
+    room = STOP_DISTANCE + cs.vEgo * fp.tFollow
+    if any(lead.status and (lead.dRel <= room or lead.vLead <= cs.vEgo or lead.aLeadK < 0.) for lead in leads):
+      return self.a_desired
+    return max(self.a_desired, min(previous, cs.aEgo, cc.actuators.accel, max_accel))
 
   @staticmethod
   def parse_model(model_msg, model_error, v_ego, taco_tune):
@@ -354,7 +395,6 @@ class LongitudinalPlanner:
 
     self.mpc.set_weights(sm['frogpilotPlan'].accelerationJerk, sm['frogpilotPlan'].dangerJerk, sm['frogpilotPlan'].speedJerk, prev_accel_constraint, personality=sm['controlsState'].personality)
     self.mpc.set_accel_limits(accel_limits_turns[0], accel_limits_turns[1])
-    self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
     fp, controls = sm['frogpilotPlan'], sm['controlsState']
     radar_time = sm.logMonoTime.get('radarState', 0)
     use_moving_profile_gap = (
@@ -364,6 +404,19 @@ class LongitudinalPlanner:
       not (reset_state or force_slow_decel or fp.forcingStop or fp.redLight or fp.stopSignConfirmed or fp.mapStopActive)
     )
     traffic_blend = float(np.clip(fp.trafficModeBlend, 0.0, 1.0)) if use_moving_profile_gap and not self.fcw else 0.0
+    initial_accel = self.a_desired
+    if (self.departure_reference is not None and traffic_blend >= .95 and self.allow_throttle and
+        getattr(frogpilot_toggles, 'toadpilot_improved_stop_and_go', False) is True):
+      initial_accel = self._departure_initial_accel(sm, radar_time, time.monotonic_ns(), self.model_accel_limits[1])
+    else:
+      self.departure_reference = None
+    if initial_accel > self.a_desired:
+      # The previous solution predates the creep request too. Taper the
+      # measured correction to zero over the first 0.6 s of the change cost.
+      history = self.mpc.prev_a
+      floor = initial_accel * np.clip(1. - T_IDXS_MPC / .6, 0., 1.)
+      self.mpc.prev_a = np.where(history >= 0., np.maximum(history, floor), history)
+    self.mpc.set_cur_state(self.v_desired_filter.x, initial_accel)
     traffic_gap_blend = traffic_blend if 0.0 < v_ego < TRAFFIC_GAP_SPEED_RANGE[1] else 0.0
     cs, model = sm['carState'], sm['modelV2']
     rolling_follow = (
@@ -512,6 +565,9 @@ class LongitudinalPlanner:
     if creep_accel is not None:
       cruise_accel = (self.planned_cruise_speed - max(0.0, cs.vEgo)) / (self.CP.longitudinalActuatorDelay + DT_MDL)
       creep_target = min(creep_accel, cruise_accel, self.model_accel_limits[1])
+      # Consume on the next update only, and only after creep actually won.
+      if cs.standstill and (longitudinalPlan.shouldStop or longitudinalPlan.aTarget < creep_target):
+        self.departure_reference = creep_target
       longitudinalPlan.aTarget = float(creep_target if longitudinalPlan.shouldStop else max(longitudinalPlan.aTarget, creep_target))
       longitudinalPlan.shouldStop = False
       longitudinalPlan.hasLead = True

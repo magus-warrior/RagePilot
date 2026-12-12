@@ -23,6 +23,7 @@ def traffic_stop(tmp_path, monkeypatch):
     return msg
 
   monkeypatch.setattr(source.messaging, 'new_message', timed_message)
+  monkeypatch.setattr(source, 'time', SimpleNamespace(monotonic_ns=lambda: now[0]))
   cs, cc, plan = sm['carState'], sm['carControl'], sm['frogpilotPlan']
   cs.vEgo, cs.standstill, cs.canValid, cs.gearShifter = 0., True, True, 'drive'
   cc.longActive = True
@@ -42,7 +43,7 @@ def traffic_stop(tmp_path, monkeypatch):
 
   def step(frame, *, stale=False):
     now[0] = start + frame * 50_000_000
-    sm.logMonoTime['modelV2'] = now[0]
+    sm.logMonoTime = dict.fromkeys(sm, now[0])
     sm.logMonoTime['radarState'] = now[0] - (250_000_000 if stale else 0)
     planner.update(False, sm, toggles)
     planner.publish(False, False, sm, publisher, toggles)
@@ -152,3 +153,84 @@ def test_departure_retains_confirmation_across_coincident_radar_tracks(duplicate
   second.modelProb = 1.0
   assert step(start + 200_000_000, [second]) is None
   assert step(start + 300_000_000, [second]) == expected
+
+
+def prepare_handoff(traffic_stop):
+  sm, step = traffic_stop
+  for frame in range(8):
+    plan = step(frame)
+  assert not plan.shouldStop and plan.aTarget == pytest.approx(.5)
+  cs, cc, controls = sm['carState'], sm['carControl'], sm['controlsState']
+  cs.standstill, cs.vEgo, cs.aEgo = False, .195, 1.22
+  cc.actuators.accel = .5
+  controls.longControlState, controls.experimentalMode = 'pid', False
+  model = sm['modelV2']
+  model.action.shouldStop, model.action.desiredAcceleration = False, .064
+  lead = sm['radarState'].leadOne
+  lead.dRel, lead.vLead, lead.aLeadK = 6.83, 1.49, .88
+  return sm, step
+
+
+@pytest.mark.parametrize('measured,requested,expected', [(1.22, .5, .5), (.25, .5, .25), (.8, .3, .3), (1., 1., .5)])
+def test_departure_reconciles_only_a_moving_vehicle_once(traffic_stop, measured, requested, expected):
+  sm, step = prepare_handoff(traffic_stop)
+  sm['carState'].aEgo, sm['carControl'].actuators.accel = measured, requested
+  plan = step(8)
+  assert plan.accels[0] == pytest.approx(expected, abs=.001)
+  assert not plan.shouldStop and plan.aTarget <= sm['frogpilotPlan'].maxAcceleration
+  sm['carState'].aEgo = .01
+  sm['carControl'].actuators.accel = .01
+  # A second solve uses its own trajectory. There is no continuing launch floor.
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import CONTROL_N_T_IDX
+  import numpy as np
+  assert step(9).accels[0] == pytest.approx(np.interp(.05, CONTROL_N_T_IDX, plan.accels), abs=.001)
+
+
+@pytest.mark.parametrize('reason', [
+  'stopped', 'no_motion', 'no_command', 'new_track', 'closing', 'braking_lead', 'short_gap', 'cut_in',
+  'gas', 'brake', 'hold', 'park', 'inactive', 'experimental', 'forced_stop', 'red_light', 'model_stop',
+  'stale_radar', 'traffic_exit', 'no_throttle', 'steering_signal',
+])
+def test_no_handoff_when_interrupted(traffic_stop, reason):
+  sm, step = prepare_handoff(traffic_stop)
+  cs, cc, fp = sm['carState'], sm['carControl'], sm['frogpilotPlan']
+  radar, model = sm['radarState'], sm['modelV2']
+  lead = radar.leadOne
+  if reason == 'stopped':
+    cs.standstill, cs.vEgo = True, 0.
+  elif reason == 'no_motion':
+    cs.aEgo = 0.
+  elif reason == 'no_command':
+    cc.actuators.accel = 0.
+  elif reason == 'new_track':
+    lead.radarTrackId = 7
+  elif reason == 'closing':
+    lead.vLead = .1
+  elif reason == 'braking_lead':
+    lead.aLeadK = -.1
+  elif reason == 'short_gap':
+    lead.dRel = 6.05
+  elif reason == 'cut_in':
+    radar.leadTwo = lead
+    radar.leadTwo.dRel = 4.8
+    radar.leadTwo.radarTrackId = 777
+  elif reason in ('gas', 'brake', 'hold', 'steering_signal'):
+    setattr(cs, {'gas':'gasPressed', 'brake':'brakePressed', 'hold':'brakeHoldActive', 'steering_signal':'leftBlinker'}[reason], True)
+  elif reason == 'park':
+    cs.gearShifter = 'park'
+  elif reason == 'inactive':
+    cc.longActive = False
+  elif reason == 'experimental':
+    sm['controlsState'].experimentalMode = True
+  elif reason == 'forced_stop':
+    fp.forcingStop = True
+  elif reason == 'red_light':
+    fp.redLight = True
+  elif reason == 'model_stop':
+    model.action.shouldStop = True
+  elif reason == 'traffic_exit':
+    sm['frogpilotCarState'].trafficMode = False
+  elif reason == 'no_throttle':
+    model.action.desiredAcceleration = -.1
+  plan = step(8, stale=reason == 'stale_radar')
+  assert plan.accels[0] < .1
