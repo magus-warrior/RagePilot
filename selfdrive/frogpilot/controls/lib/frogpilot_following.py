@@ -10,6 +10,13 @@ from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
 TRAFFIC_MODE_BP = [0., CITY_SPEED_LIMIT]
 TRAFFIC_MODE_BLEND_TIME = 2.0
 
+
+def camry_traffic_follow(speed, traffic, normal):
+  """Restore the selected driving headway progressively as traffic gets moving."""
+  moving = float(np.interp(speed, [2., 6.], [0., 1.]))
+  return traffic + moving * max(0., normal - traffic)
+
+
 class FrogPilotFollowing:
   def __init__(self, FrogPilotPlanner):
     self.frogpilot_planner = FrogPilotPlanner
@@ -56,6 +63,9 @@ class FrogPilotFollowing:
       traffic_danger_jerk = float(np.interp(v_ego, TRAFFIC_MODE_BP, frogpilot_toggles.traffic_mode_jerk_danger))
       traffic_t_follow = float(np.interp(v_ego, TRAFFIC_MODE_BP, frogpilot_toggles.traffic_mode_follow))
 
+      if getattr(frogpilot_toggles, 'car_model', None) == TOADPILOT_FINGERPRINT:
+        traffic_t_follow = camry_traffic_follow(v_ego, traffic_t_follow, normal_t_follow)
+
       blend_step = DT_MDL / TRAFFIC_MODE_BLEND_TIME
       blend_target = 1.0 if frogpilotCarState.trafficMode else 0.0
       self.traffic_mode_blend = float(np.clip(blend_target, self.traffic_mode_blend - blend_step,
@@ -92,7 +102,10 @@ class FrogPilotFollowing:
       acceleration_offset = float(np.clip((v_lead - v_ego) * standstill_offset - COMFORT_BRAKE, 1, distance_factor))
       self.acceleration_jerk /= standstill_offset
       self.speed_jerk /= standstill_offset
-      self.t_follow /= acceleration_offset
+      # Do not shorten the Camry's chosen gap during a brief lead pull-away.
+      # The lead can slow again before the follower has finished accelerating.
+      if getattr(frogpilot_toggles, 'car_model', None) != TOADPILOT_FINGERPRINT:
+        self.t_follow /= acceleration_offset
 
     # Offset by FrogAi for FrogPilot for a more natural approach to a slower lead
     if (frogpilot_toggles.conditional_slower_lead or frogpilot_toggles.human_following) and v_lead < v_ego:

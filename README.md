@@ -6,6 +6,10 @@
 
 The Camry uses FrogPilot torque steering. The controller compares the model path with the lane midpoint before applying its existing bounded correction. It checks both lane lines, path agreement at 5 m, 10 m and the speed-dependent lookahead, lane width changes and model frame timing. Conflicting evidence cancels the correction and requires fresh confirmation. Steering input, braking and signaling also cancel the correction. The same checks apply across model selections.
 
+The driving display reports whether the controller is checking an offset, requesting a correction or paused. It reports the latest controller sample. Steering limits always drop the correction. During a short delay between a changing request and its return, the controller can retain lane observations for less than 100 ms if both consecutive Toyota output packets show a matching target and command. A fresh unrestricted model frame is required before the correction can ramp up again.
+
+On the Camry, Traffic Mode blends back toward the selected driving headway between 2 and 6 m/s. If the traffic setting already gives more room, it is preserved. A lead pulling away no longer divides the selected following time.
+
 The driving display shows a direction for fresh route instructions at forks and exits, and a traffic reminder at merges. Without route guidance it can flag a possible split after two consistent matches to local one-way map geometry. Nearby parallel roads, missing tiles or stale location data can suppress hints. The map describes road connections without identifying the current lane. The driver chooses and steers through the branch. Neither navigation nor a steering gesture sets a steering target.
 
 Trip diagnostics record junction source, distance, direction and camera evidence alongside steering input and the reason for withholding correction. The optional `RAGEPILOT_SHADOW=1` recorder is off by default and is independent of the active controller.

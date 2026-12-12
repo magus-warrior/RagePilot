@@ -31,7 +31,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, should_stop_for_long_control
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
-from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, recovery_enabled, recovery_inputs_valid
+from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, matched_camry_output, recovery_enabled, recovery_inputs_valid
 
 from openpilot.system.hardware import HARDWARE
 
@@ -860,17 +860,28 @@ class Controls:
     )
 
   def _camry_path_curvature(self, CS, model, lateral_active):
-    output_steer = self.sm['carOutput'].actuatorsOutput.steer
-    # Leave steering authority in reserve when correcting at traffic and road speeds.
-    limited = self.steer_limited or not math.isfinite(output_steer) or abs(output_steer) >= .8
-    return self.starpilot_path_recovery.update(
-      model, speed=CS.vEgo, curvature=model.action.desiredCurvature, now=time.monotonic(),
-      model_time=self.sm.logMonoTime['modelV2'] * 1e-9,
-      model_valid=recovery_inputs_valid(self.sm, CS) and self.sm.all_checks(['carOutput']),
+    now = time.monotonic()
+    output = self.sm['carOutput'].actuatorsOutput
+    valid = recovery_inputs_valid(self.sm, CS) and self.sm.all_checks(['carOutput'])
+    matched = valid and matched_camry_output(output, now - self.sm.logMonoTime.get('carOutput', 0) * 1e-9)
+    # steer_limited was computed at the end of the previous control tick.
+    # Never carry visual evidence across real clipping or stale feedback.
+    paired = matched and getattr(self, '_previous_camry_match', False)
+    self._previous_camry_match = matched
+    fault = getattr(CS, 'steerFaultTemporary', False) or getattr(CS, 'steerFaultPermanent', False)
+    limited = self.steer_limited or not math.isfinite(output.steer) or abs(output.steer) >= .8 or fault
+    result = self.starpilot_path_recovery.update(
+      model, speed=CS.vEgo, curvature=model.action.desiredCurvature, now=now,
+      model_time=self.sm.logMonoTime['modelV2'] * 1e-9, model_valid=valid,
       enabled=recovery_enabled(self.CP, self.LaC, self.frogpilot_toggles),
       active=lateral_active and CS.vEgo >= 5. and not CS.brakePressed,
       override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited, conditional=True,
+      matched_output=paired and not fault,
     )
+    status = self.starpilot_path_recovery.status
+    if status['centering_condition'] == 'inactive' and lateral_active:
+      status['centering_condition'] = 'brake' if CS.brakePressed else 'slow'
+    return result
 
   def state_control(self, CS):
     """Given the state, this function returns a CarControl packet"""

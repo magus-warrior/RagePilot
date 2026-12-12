@@ -74,15 +74,17 @@ void OnroadWindow::updateState(const UIState &s) {
   alerts->updateState(s);
   nvg->updateState(alerts->alert_height, s);
 
-  if (s.sm->frame % UI_FREQ == 0) {
+  if (s.sm->frame % (UI_FREQ / 4) == 0) {
     auto health = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotHealth"))).object();
     double age = QDateTime::currentMSecsSinceEpoch() / 1000. - health.value("published_at_unix").toDouble();
     QString mode = s.scene.traffic_mode_active ? tr("Traffic") : s.scene.experimental_mode ? tr("Experimental") : tr("Cruise");
     QString record = age >= 0 && age < 5 && health.value("recording").toBool() ? tr("REC") : tr("Diagnostics waiting");
     const auto hint = junctionHint(health, age);
-    const auto extra = age >= 0 && age <= 1.5 && health.value("centering_active").toBool() ? tr(" · Centering") : QString();
-    const auto normal = QString("%1 · %2%3 · %4").arg(s.scene.model_name, mode, extra, record);
-    const auto text = hint.isEmpty() ? normal : hint;
+    const auto steering = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotSteeringStatus"))).object();
+    const double steeringAge = QDateTime::currentMSecsSinceEpoch() / 1000. - steering.value("published_at_unix").toDouble();
+    // Put the state first on the split screen, where the trailing details can be elided.
+    const QString label = hint.isEmpty() ? centeringHint(steering, steeringAge) : hint;
+    const auto text = QString("%1 · %2 · %3 · %4").arg(label, s.scene.model_name, mode, record);
     toadStatus->setText(toadStatus->fontMetrics().elidedText(text, Qt::ElideRight, std::max(0, nvg->width()-120)));
     toadStatus->adjustSize();
   }

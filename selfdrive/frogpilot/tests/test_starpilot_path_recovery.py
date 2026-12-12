@@ -443,3 +443,55 @@ def test_conditional_centering_is_symmetric_and_preserves_baseline_limits(speed)
     assert sign*values[-1] > 0
     results.append(values)
   assert results[0] == pytest.approx([-x for x in results[1]])
+
+
+@pytest.mark.parametrize("side", [-1., 1.])
+def test_brief_feedback_lag_preserves_lane_evidence_without_steering_on_limited_ticks(side):
+  m = model(offset=side*.33, path_bias=-side*.29)
+  recovery = ModelPathRecovery()
+  changes = []
+  for i in range(240):
+    m.frameId = i//5
+    limited = i % 23 in (1, 2)
+    value = recovery.update(m, now=10.+i*.01, model_time=10.+m.frameId*.05, speed=9., curvature=0.,
+                            model_valid=True, enabled=True, active=True, override=False, blinker=False,
+                            limited=limited, matched_output=True, conditional=True)
+    if limited or i < 100:
+      assert value == 0.
+    assert 0. <= value*side <= PathRecovery.MAX_LAT_ACCEL / 81.
+    if value and changes:
+      assert abs(value-changes[-1]) <= PathRecovery.CURVATURE_RATE*.01 + 1e-12
+    changes.append(value)
+  assert any(changes[105:])
+
+
+@pytest.mark.parametrize("failure", ["clipped", "prolonged", "stale", "driver", "weak", "blinker"])
+def test_feedback_loss_discards_old_evidence(failure):
+  recovery, m, trim, args = exercise_wrapper(conditional=True, speed=9.)
+  assert trim > 0
+  for i in range(1, 16):
+    m.frameId = 81+(i-1)//5
+    if failure == "weak":
+      m.laneLineProbs[1] = .7
+    changes = dict(limited=True, matched_output=failure != "clipped", model_valid=failure != "stale",
+                   override=failure == "driver", blinker=failure == "blinker")
+    assert recovery.update(m, now=14.+i*.01, model_time=14.01+(i-1)//5*.05, **{**args, **changes}) == 0.
+    if i == 1 and failure != 'prolonged':
+      assert recovery.recovery.evidence_time is None
+  m = model()
+  m.frameId = 84
+  assert recovery.update(m, now=14.2, model_time=14.2, **args) == 0.
+  assert not recovery.status['path_recovery_confirmed']
+
+
+def test_same_packet_match_requires_fresh_finite_unclipped_toyota_output():
+  from openpilot.selfdrive.toad_modeld.path_recovery import matched_camry_output
+  out = NS(steer=.12, steerOutputCan=180., toadPilotHighTorqueTargetCan=180., toadPilotSteerRequest=True)
+  assert matched_camry_output(out, .01)
+  assert matched_camry_output(NS(**{**vars(out), 'steerOutputCan': 165.}), .01)
+  for age in (-.01, .031, float('nan')):
+    assert not matched_camry_output(out, age)
+  for bad in [dict(steer=.8), dict(steerOutputCan=164.), dict(toadPilotSteerRequest=False),
+              dict(toadPilotHighTorqueTargetCan=float('nan')), dict(steer=float('nan'))]:
+    assert not matched_camry_output(NS(**{**vars(out), **bad}), .01)
+  assert not matched_camry_output(NS(), .01)

@@ -214,6 +214,19 @@ int main(int argc, char **argv) {
   check(!junctionHint(health, .5).contains("right") && junctionHint(health, .5).contains("Choose"), "Offline map cannot choose");
   health["onroad"] = false;
   check(junctionHint(health, .1).isEmpty(), "Offroad suppresses junction guidance");
+  QJsonObject steering{{"path_recovery_enabled", true}, {"centering_condition", "consistent"}, {"path_recovery_state", "confirming"}};
+  check(centeringHint(steering, .1).contains("Checking"), "Show confirmation without claiming a correction");
+  steering["path_recovery_active"] = true;
+  check(!centeringHint(steering, .1).contains("Correcting"), "No trim is not a correction");
+  steering["path_recovery_curvature_delta"] = -.0001;
+  check(centeringHint(steering, .1).contains("Correcting"), "Show a requested correction");
+  check(centeringHint(steering, 2.).contains("unavailable") && centeringHint(steering, -.1).contains("unavailable"), "Reject stale status");
+  for (const char *reason : {"weak_lines", "driver", "maneuver", "limited", "slow", "brake", "changing_width", "path_crossing"}) {
+    steering["centering_condition"] = reason;
+    check(centeringHint(steering, .1).contains("paused"), "Paused states take priority over correction");
+  }
+  steering["path_recovery_enabled"] = false;
+  check(centeringHint(steering, .1).contains("off"), "Show disabled centering");
   TestCameraWidget().checkFrameSelection();
   Params params;
   Params memory("/dev/shm/params");

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import math
 from bisect import bisect_right
 
+from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE
 from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
 
 
@@ -30,6 +31,7 @@ class Observation:
   blinker: bool = False
   lane_slope: float = 0.
   lane_curvature: float = 0.
+  evidence_only: bool = False
 
 
 class PathRecovery:
@@ -101,6 +103,12 @@ class PathRecovery:
       self.reset()
       self.evidence_direction = direction
       self.evidence_time = obs.model_time
+    if obs.evidence_only:
+      # The visual observation is still valid, but this tick has no steering
+      # authority. Drop all trim and require a new unrestricted model frame.
+      self.trim = 0.
+      self.confirmed = False
+      return 0., 'paused'
     if fresh_frame and obs.model_time - self.evidence_time >= self.CONFIRM_SECONDS:
       self.confirmed = True
     if not self.confirmed:
@@ -222,6 +230,18 @@ def lane_geometry(model, speed, camera_offset=.04):
     return LaneGeometry()
 
 
+def matched_camry_output(output, age):
+  """Compare the target and post-limit command from ONE Toyota control cycle."""
+  try:
+    target, sent = output.toadPilotHighTorqueTargetCan, output.steerOutputCan
+    # Use the same 1% error tolerance as controlsd, in Toyota command units.
+    return (0. <= age <= .03 and output.toadPilotSteerRequest and
+            math.isfinite(target) and math.isfinite(sent) and abs(target - sent) <= .01 * TOYOTA_STEER_COMMAND_SCALE and
+            abs(target) < .8 * TOYOTA_STEER_COMMAND_SCALE and math.isfinite(output.steer) and abs(output.steer) < .8)
+  except (AttributeError, TypeError, ValueError):
+    return False
+
+
 class ModelPathRecovery:
   """20 Hz geometry and persistent evidence, with a 100 Hz correction ramp."""
   def __init__(self):
@@ -229,12 +249,13 @@ class ModelPathRecovery:
     self.frame = None
     self.geometry = LaneGeometry()
     self.status = {}
+    self.pause_start = None
     self.previous_stamp = None
     self.previous_width = None
     self.corridor_condition = 'unavailable'
 
   def update(self, model, *, speed, curvature, now, model_time, model_valid,
-             enabled, active, override, blinker, limited=False, conditional=False):
+             enabled, active, override, blinker, limited=False, conditional=False, matched_output=False):
     try:
       frame = int(model.frameId)
       lane_change = str(model.meta.laneChangeState) != 'off'
@@ -274,12 +295,21 @@ class ModelPathRecovery:
       condition = 'inactive' if not active else 'limited'
     elif blinker or lane_change or turning:
       condition = 'maneuver'
+    # A changing request can differ from the returned command for an earlier
+    # tick. Preserve only perception history during a brief, verified delay.
+    # Genuine clipping, lost input, overrides and sustained limits reset it.
+    if conditional and limited and matched_output and active and self.corridor_condition == 'consistent':
+      if self.pause_start is None:
+        self.pause_start = now
+    else:
+      self.pause_start = None
+    paused = self.pause_start is not None and 0. <= now - self.pause_start < .10
     trim, state = self.recovery.update(Observation(
       now=now, model_time=model_time, frame=frame, speed=speed, curvature=curvature,
       lane_offset=geometry.lane_offset, path_bias=geometry.path_bias,
       lane_width=geometry.lane_width, confidence=geometry.confidence,
-      geometry_valid=geometry.valid and fresh and enabled and (not conditional or condition == 'consistent'),
-      active=active and not limited, override=override,
+      geometry_valid=geometry.valid and fresh and enabled and (not conditional or self.corridor_condition == 'consistent'),
+      active=active and (not limited or paused), override=override, evidence_only=paused,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
     self.status = {'path_recovery_version': PathRecovery.VERSION,
