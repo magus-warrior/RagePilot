@@ -4,13 +4,13 @@
 
 ## Conditional lane centering
 
-RagePilot compares the model path with the lane midpoint on straight and gently curving roads. The experimental recorder is off by default. With `RAGEPILOT_SHADOW=1` it records proposed adjustments in trip diagnostics only. FrogPilot torque steering and the existing path recovery remain in control.
+The Camry uses FrogPilot torque steering. The controller compares the model path with the lane midpoint before applying its existing bounded correction. It checks both lane lines, path agreement at 5 m, 10 m and the speed-dependent lookahead, lane width changes and model frame timing. Conflicting evidence cancels the correction and requires fresh confirmation. Steering input, braking and signaling also cancel the correction. The same checks apply across model selections.
 
-The `centering_shadow` field summarizes the preceding recording window. `counts` gives the number of model frames in each state. `last.shift_right_m` is the proposed rightward change in metres at the preview distance. Negative values point left. A single reliable line can briefly sustain a preference after both lines establish the lane width. It cannot initiate one. These estimates share the model’s perception errors.
+The driving display shows a direction for fresh route instructions at forks and exits, and a traffic reminder at merges. Without route guidance it can flag a possible split after two consistent matches to local one-way map geometry. Nearby parallel roads, missing tiles or stale location data can suppress hints. The map describes road connections without identifying the current lane. The driver chooses and steers through the branch. Neither navigation nor a steering gesture sets a steering target.
 
-Driver choice preview records possible left or right preferences during widening and take or stay responses to fresh navigation fork and exit cues. No gesture within three seconds defaults to center or stay. This is a diagnostic hypothesis. It cannot identify an unmarked branch from map tiles, change a route or steer.
+Trip diagnostics record junction source, distance, direction and camera evidence alongside steering input and the reason for withholding correction. The optional `RAGEPILOT_SHADOW=1` recorder is off by default and is independent of the active controller.
 
-The repository URL, branch, storage keys and API retain the ToadPilot name for compatibility.
+The repository, storage keys and API retain the ToadPilot name for compatibility.
 
 ## Which Camrys?
 
@@ -35,7 +35,7 @@ The reference device is a **comma C3 Lite running AGNOS 10.1**. Sharing a vehicl
 
 This is a device-specific research branch, not a fully packaged clean-device installer. **Start with a working, compatible comma installation and keep a backup.** Model downloads and their matching runtimes are separate from the Git checkout.
 
-1. Use repository **`magus-warrior/ToadPilot`**, branch **`ToadPilot`**. The original `frogpilot.download` URL installs upstream FrogPilot, not this fork.
+1. Use repository **`magus-warrior/ToadPilot`**, branch **`RagePilot`**. The original `frogpilot.download` URL installs upstream FrogPilot, not this fork.
 2. Follow the [manual setup guide](docs/TOADPILOT_SETUP.md). Keep the car off while installing or changing models.
 3. Confirm that the device correctly recognizes your Camry. Do not force a fingerprint to bypass a mismatch.
 4. On the same Wi-Fi network, open **`http://<device-IP>:8082/tools`** on your phone or computer. Find the device IP in its network settings.

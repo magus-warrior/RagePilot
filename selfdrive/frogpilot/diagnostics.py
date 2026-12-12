@@ -67,7 +67,8 @@ def recovery_snapshot(params_memory, now):
     age = now - status['published_at_unix']
     if 0 <= age <= 1.2:
       return dict(age_s=round(age, 3), state=status['path_recovery_state'],
-                  confirmed=status['path_recovery_confirmed'], trim=status['path_recovery_curvature_delta'])
+                  confirmed=status['path_recovery_confirmed'], trim=status['path_recovery_curvature_delta'],
+                  condition=status.get('centering_condition'))
   except (ValueError, KeyError, TypeError, OSError):
     pass
   return None
@@ -94,7 +95,8 @@ def driving_sample(sm, now, cs=None):
     lane=lane_position(model), path_evidence=path_evidence(sm, now, cs.vEgo),
     left_blinker=bool(cs.leftBlinker), right_blinker=bool(cs.rightBlinker),
     accel=finite(cs.aEgo), steering_pressed=bool(cs.steeringPressed), brake_pressed=bool(cs.brakePressed),
-    steering_angle_deg=finite(cs.steeringAngleDeg), requested_curvature=finite(controls.desiredCurvature),
+    steering_angle_deg=finite(cs.steeringAngleDeg), driver_torque=finite(cs.steeringTorque),
+    requested_curvature=finite(controls.desiredCurvature),
     measured_curvature=finite(controls.curvature), long_control_state=str(controls.longControlState),
     enabled=bool(controls.enabled), lat_active=bool(cc.latActive), long_active=bool(cc.longActive),
     requested_steer=finite(cc.actuators.steer), output_steer=finite(output.steer),
@@ -274,10 +276,14 @@ def read_trip(trace_id, root=ROOT):
 def main():
   from cereal import messaging
   from openpilot.common.params import Params
+  from openpilot.selfdrive.frogpilot.navigation.junctions import Junctions
   from openpilot.selfdrive.frogpilot.frogpilot_variables import params_memory
   from openpilot.selfdrive.frogpilot.toadpilot import read_toadpilot_config
   sm = messaging.SubMaster(['deviceState', 'carControl', 'carOutput', 'controlsState',
-                            'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates', 'radarState'], frequency=5)
+                            'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates', 'radarState',
+                            'navInstruction', 'liveLocationKalman'], frequency=5)
+  junctions = Junctions()
+  junction = None
   shadow = None
   if os.getenv('RAGEPILOT_SHADOW') == '1':
     from openpilot.selfdrive.frogpilot.centering_shadow import ShadowWindow
@@ -307,6 +313,10 @@ def main():
       if tick % 5 == 0 or not onroad:
         recording_enabled = read_toadpilot_config(params).telemetry
       error = None
+      if not (onroad and healthy and 0 <= time.monotonic()-sm.logMonoTime['frogpilotCarState']*1e-9 <= .25):
+        junction = None
+      elif tick % 5 == 0:
+        junction = junctions.update(sm, cs, time.monotonic())
       try:
         if onroad and recording_enabled and not recorder.file:
           recorder.start(params.get('Model', encoding='utf-8') or 'unknown')
@@ -314,6 +324,7 @@ def main():
           recorder.close('offroad' if not onroad else 'disabled')
         if onroad and recording_enabled and healthy:
           sample = driving_sample(sm, time.monotonic(), cs)
+          sample['junction'] = junction
           sample['recovery'] = recovery_snapshot(params_memory, sample['t'])
           if window is not None and 0 <= start - window['end_mono'] <= .15:
             sample['centering_shadow'] = window
@@ -347,6 +358,9 @@ def main():
           model_ms=finite(sm['modelV2'].modelExecutionTime * 1000) if sm.alive['modelV2'] else None,
           frame_drop_percent=finite(sm['modelV2'].frameDropPerc) if sm.alive['modelV2'] else None,
           disk_budget_bytes=MAX_TOTAL_BYTES)
+        health['junction'] = junction
+        recovery = recovery_snapshot(params_memory, time.time()) if onroad and healthy else None
+        health['centering_active'] = bool(recovery and recovery['trim'])
         health['shadow_enabled'] = shadow is not None
         if window and healthy and recorder.file and 0 <= start - window['end_mono'] <= .15:
           health['driver_choice_preview'] = window['choice']
@@ -366,6 +380,7 @@ def main():
       if deadline > time.monotonic():
         time.sleep(max(0., deadline - time.monotonic()))
   finally:
+    junctions.worker.shutdown(wait=False, cancel_futures=True)
     recorder.close('shutdown')
 
 

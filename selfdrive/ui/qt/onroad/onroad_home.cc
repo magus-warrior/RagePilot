@@ -1,5 +1,7 @@
 #include "selfdrive/ui/qt/onroad/onroad_home.h"
 
+#include "selfdrive/ui/qt/onroad/junction_hint.h"
+
 #include <QApplication>
 #include <QPainter>
 #include <QStackedLayout>
@@ -74,18 +76,14 @@ void OnroadWindow::updateState(const UIState &s) {
 
   if (s.sm->frame % UI_FREQ == 0) {
     auto health = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotHealth"))).object();
-    auto runtime = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotStatus"))).object();
     double age = QDateTime::currentMSecsSinceEpoch() / 1000. - health.value("published_at_unix").toDouble();
     QString mode = s.scene.traffic_mode_active ? tr("Traffic") : s.scene.experimental_mode ? tr("Experimental") : tr("Cruise");
     QString record = age >= 0 && age < 5 && health.value("recording").toBool() ? tr("REC") : tr("Diagnostics waiting");
-    QString gate = runtime.value("lane_centering_gate_reason").toString();
-    double statusAge = QDateTime::currentMSecsSinceEpoch() / 1000. - runtime.value("published_at_unix").toDouble();
-    if (statusAge < 0 || statusAge > 5) gate.clear();
-    QString extra;
-    if (!gate.isEmpty() && runtime.value("lane_centering_active").toBool()) extra = tr(" · Centering active");
-    else if (!gate.isEmpty() && s.scene.frogpilot_toggles.value("toadpilot_lane_centering_assist").toBool())
-      extra = tr(" · Centering: %1").arg(gate.replace('_', ' '));
-    toadStatus->setText(QString("%1 · %2%3 · %4").arg(s.scene.model_name, mode, extra, record));
+    const auto hint = junctionHint(health, age);
+    const auto extra = age >= 0 && age <= 1.5 && health.value("centering_active").toBool() ? tr(" · Centering") : QString();
+    const auto normal = QString("%1 · %2%3 · %4").arg(s.scene.model_name, mode, extra, record);
+    const auto text = hint.isEmpty() ? normal : hint;
+    toadStatus->setText(toadStatus->fontMetrics().elidedText(text, Qt::ElideRight, std::max(0, nvg->width()-120)));
     toadStatus->adjustSize();
   }
   toadStatus->move(40, std::max(0, nvg->height() - toadStatus->height() - 35));

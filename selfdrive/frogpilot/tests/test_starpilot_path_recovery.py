@@ -217,7 +217,7 @@ def test_wrapper_uses_real_model_geometry_and_yields_to_the_driver():
 
 
 @pytest.mark.parametrize('blocker', [None, 'slow', 'brake', 'steer_limited', 'steer_at_limit', 'invalid_output'])
-@pytest.mark.parametrize('model_id', ['toad-pop-v2', 'toad-rdf4', 'dark-souls', 'north-dakota', 'national-public-radio'])
+@pytest.mark.parametrize('model_id', [*MODELS, 'dark-souls', 'north-dakota', 'national-public-radio'])
 def test_camry_control_requests_center_correction_only_with_steering_authority(monkeypatch, blocker, model_id):
   from openpilot.selfdrive.controls import controlsd
 
@@ -395,3 +395,51 @@ def test_inside_bend_can_only_unwind_a_moderate_model_turn(side):
   for changes in (dict(curvature=-args['curvature']), dict(speed=25.), dict(curvature=side*.006),
                   dict(override=True), dict(lane_change=True), dict(lane_curvature=0.), dict(lane_curvature=-side*.0032)):
     assert all(v == 0. for v in run(**(args | changes))[1])
+
+
+@pytest.mark.parametrize("reason", ["frame_gap", "repeated_frame", "weak_lines", "width_jump",
+                                    "changing_width", "path_crossing", "driver", "maneuver"])
+def test_conditional_release_requires_new_confirmation(reason):
+  recovery, m, trim, args = exercise_wrapper(conditional=True, speed=20.)
+  assert trim > 0 and recovery.status['conditional_centering']
+  t = 14.18 if reason == 'frame_gap' else 14.05
+  m.frameId += int(reason != 'repeated_frame')
+  if reason == 'weak_lines':
+    m.laneLineProbs[1] = .89
+  elif reason == 'width_jump':
+    m.laneLines[2].y = [y+.3 for y in m.laneLines[2].y]
+  elif reason == 'changing_width':
+    m.laneLines[2].y[4] += .3
+  elif reason == 'path_crossing':
+    m.position.y[2] += .4
+  changes = dict(override=reason == 'driver', blinker=reason == 'maneuver')
+  assert recovery.update(m, now=t, model_time=t, **{**args, **changes}) == 0.
+  assert recovery.status['centering_condition'] == reason
+  assert not recovery.status['path_recovery_confirmed']
+  m = model()
+  for i in range(1, 26):
+    m.frameId = 81 + i
+    value = recovery.update(m, now=t+i*.05, model_time=t+i*.05, **args)
+    if i <= 20:
+      assert value == 0.
+  assert value > 0.
+
+
+@pytest.mark.parametrize("speed", [6., 20., 33.])
+def test_conditional_centering_is_symmetric_and_preserves_baseline_limits(speed):
+  results = []
+  for sign in (-1., 1.):
+    stock, guarded = ModelPathRecovery(), ModelPathRecovery()
+    m = model(offset=sign*.33, path_bias=-sign*.29)
+    values = []
+    for i in range(120):
+      m.frameId = i
+      args = dict(speed=speed, curvature=0., now=i*.05, model_time=i*.05, model_valid=True,
+                  enabled=True, active=True, override=False, blinker=False)
+      baseline = stock.update(m, **args)
+      value = guarded.update(m, conditional=True, **args)
+      assert value == pytest.approx(baseline)
+      values.append(value)
+    assert sign*values[-1] > 0
+    results.append(values)
+  assert results[0] == pytest.approx([-x for x in results[1]])

@@ -147,6 +147,7 @@ class LaneGeometry:
   confidence: float = 0.
   lane_slope: float = 0.
   lane_curvature: float = 0.
+  condition: str = "geometry_unavailable"
 
 
 def lane_geometry(model, speed, camera_offset=.04):
@@ -158,7 +159,7 @@ def lane_geometry(model, speed, camera_offset=.04):
     if (any(not math.isfinite(v) or not .9 <= v <= 1. for v in probabilities)
         or any(not math.isfinite(v) or not 0 <= v <= .35 for v in uncertainty)
         or not math.isfinite(speed) or not math.isfinite(camera_offset)):
-      return LaneGeometry()
+      return LaneGeometry(condition='weak_lines')
 
     def xy(series):
       xs, ys = list(map(float, series.x)), list(map(float, series.y))
@@ -185,7 +186,7 @@ def lane_geometry(model, speed, camera_offset=.04):
     # A widening or narrowing lane can indicate a merge or a fork even when
     # each individual width and the model's paint probabilities look plausible.
     if any(not 2.6 <= width <= 4.2 for width in widths) or max(widths) - min(widths) > .35:
-      return LaneGeometry()
+      return LaneGeometry(condition='changing_width')
     for index, (edge, std) in enumerate(zip(getattr(model, 'roadEdges', ()), getattr(model, 'roadEdgeStds', ()))):
       if index >= 2 or not math.isfinite(std) or not 0. <= std <= .35:
         continue
@@ -193,7 +194,7 @@ def lane_geometry(model, speed, camera_offset=.04):
       side = -1 if index == 0 else 1
       if any(side * (sample(edge_points, distance) - lane[index]) < -.25
              for distance, lane in zip(distances, boundaries)):
-        return LaneGeometry()
+        return LaneGeometry(condition='edge_conflict')
     centers = [(l + r) * .5 for l, r in boundaries]
     mean_y = sum(centers[:5])/5
     slope = sum((x-5.)*(y-mean_y) for x, y in zip(near, centers[:5]))/62.5
@@ -209,7 +210,14 @@ def lane_geometry(model, speed, camera_offset=.04):
       return LaneGeometry()
     # Lane-heading slopes here are small. Use the exact signed curvature.
     curvature = 2.*quadratic / math.hypot(1., slope)**3
-    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature)
+    # A far point alone can lie on a different branch. Only retain a
+    # correction when both intermediate path samples support the same side.
+    condition = 'consistent'
+    if max(widths)-min(widths) > .25:
+      condition = 'changing_width'
+    elif any((sample(path, near[i])-centers[i])*bias <= 0. for i in (2, 4)):
+      condition = 'path_crossing'
+    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -221,9 +229,12 @@ class ModelPathRecovery:
     self.frame = None
     self.geometry = LaneGeometry()
     self.status = {}
+    self.previous_stamp = None
+    self.previous_width = None
+    self.corridor_condition = 'unavailable'
 
   def update(self, model, *, speed, curvature, now, model_time, model_valid,
-             enabled, active, override, blinker, limited=False):
+             enabled, active, override, blinker, limited=False, conditional=False):
     try:
       frame = int(model.frameId)
       lane_change = str(model.meta.laneChangeState) != 'off'
@@ -235,19 +246,44 @@ class ModelPathRecovery:
     if not enabled or not fresh:
       self.frame = None
       self.geometry = LaneGeometry()
+      self.previous_stamp = self.previous_width = None
+      self.corridor_condition = 'unavailable'
     elif frame != self.frame:
       self.geometry = lane_geometry(model, speed)
+      self.corridor_condition = self.geometry.condition
+      if self.previous_stamp is not None and not 0. < model_time-self.previous_stamp <= .15:
+        self.corridor_condition = 'frame_gap'
+      elif self.previous_width is not None and self.geometry.valid and abs(self.geometry.lane_width-self.previous_width) > .25:
+        self.corridor_condition = 'width_jump'
+      self.previous_stamp = model_time
+      self.previous_width = self.geometry.lane_width if self.geometry.valid else None
       self.frame = frame
+    elif conditional and model_time != self.previous_stamp:
+      # Re-publishing a frame with a different timestamp cannot renew its evidence.
+      self.corridor_condition = 'repeated_frame'
     geometry = self.geometry
+    # Veto only. Never synthesize a target from navigation or a steering gesture.
+    condition = self.corridor_condition
+    if not enabled:
+      condition = 'disabled'
+    elif not fresh:
+      condition = 'stale'
+    elif override:
+      condition = 'driver'
+    elif not active or limited:
+      condition = 'inactive' if not active else 'limited'
+    elif blinker or lane_change or turning:
+      condition = 'maneuver'
     trim, state = self.recovery.update(Observation(
       now=now, model_time=model_time, frame=frame, speed=speed, curvature=curvature,
       lane_offset=geometry.lane_offset, path_bias=geometry.path_bias,
       lane_width=geometry.lane_width, confidence=geometry.confidence,
-      geometry_valid=geometry.valid and fresh and enabled,
+      geometry_valid=geometry.valid and fresh and enabled and (not conditional or condition == 'consistent'),
       active=active and not limited, override=override,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
     self.status = {'path_recovery_version': PathRecovery.VERSION,
+                   'conditional_centering': bool(conditional), 'centering_condition': condition,
                    'path_recovery_confirmed': self.recovery.confirmed,
                    'path_recovery_enabled': bool(enabled), 'path_recovery_state': state,
                    'path_recovery_active': bool(trim), 'path_recovery_curvature_delta': trim,

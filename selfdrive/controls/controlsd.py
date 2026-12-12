@@ -869,7 +869,7 @@ class Controls:
       model_valid=recovery_inputs_valid(self.sm, CS) and self.sm.all_checks(['carOutput']),
       enabled=recovery_enabled(self.CP, self.LaC, self.frogpilot_toggles),
       active=lateral_active and CS.vEgo >= 5. and not CS.brakePressed,
-      override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited,
+      override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited, conditional=True,
     )
 
   def state_control(self, CS):

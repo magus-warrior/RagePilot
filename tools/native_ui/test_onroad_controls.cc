@@ -12,6 +12,7 @@
 #include <stdexcept>
 
 #include "selfdrive/ui/qt/maps/map_settings.h"
+#include "selfdrive/ui/qt/onroad/junction_hint.h"
 #include "selfdrive/ui/qt/onroad/annotated_camera.h"
 #include "selfdrive/ui/qt/sidebar.h"
 #include "selfdrive/ui/qt/onroad/speed_limit_button.h"
@@ -204,6 +205,15 @@ int main(int argc, char **argv) {
   check(qEnvironmentVariable("OPENPILOT_PREFIX").startsWith("onroad-test-"), "Isolated Params required");
   QApplication app(argc, argv);
   checkDestinationSearch();
+  QJsonObject nav{{"kind", "fork"}, {"source", "route"}, {"side", "right"}};
+  QJsonObject health{{"onroad", true}, {"junction", nav}};
+  check(junctionHint(health, .1).contains("right"), "Show the active route");
+  check(junctionHint(health, 2.).isEmpty() && junctionHint(health, -.1).isEmpty(), "Discard stale guidance");
+  nav["source"] = "offline";
+  health["junction"] = nav;
+  check(!junctionHint(health, .5).contains("right") && junctionHint(health, .5).contains("Choose"), "Offline map cannot choose");
+  health["onroad"] = false;
+  check(junctionHint(health, .1).isEmpty(), "Offroad suppresses junction guidance");
   TestCameraWidget().checkFrameSelection();
   Params params;
   Params memory("/dev/shm/params");
