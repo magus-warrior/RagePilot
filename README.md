@@ -4,6 +4,10 @@
 
 ## Conditional lane centering
 
+On the Camry, open **Settings → FrogPilot → Driving Controls → Steering → Lane confidence**. Drag the slider from 70% to 90% in one-point steps, or tap **Reset to 90%**. Releasing the slider saves the percentage. The controller starts a fresh confirmation period when it picks up a change. Missing or invalid settings fall back to 90%.
+
+The threshold applies to each reliable marking in both one-line and two-line correction. Lower values admit more estimates, including potential false markings. The road-edge, width, driver-input and steering-limit checks still apply. The driving display uses the controller's reported percentage.
+
 The Camry uses FrogPilot torque steering. With two reliable markings, the controller compares the model path with the lane midpoint before applying a bounded correction. It checks both lane lines, path agreement at 5 m, 10 m and the speed-dependent lookahead, lane width changes and model frame timing. Conflicting evidence cancels the correction and requires fresh confirmation. Steering input, braking and signaling also cancel the correction. The same checks apply across model selections.
 
 With two steady markings at 5 m/s or faster, the Camry checks for a vehicle offset over 10 cm lasting at least one second. On straight roads and gentle bends, a prediction that stays on the same side can move closer to center without restarting that timer. The correction tapers with the predicted offset and the vehicle's heading. A prediction within 3 cm of center or a vehicle offset within 5 cm ends the correction. The controller uses the same limits in both directions.

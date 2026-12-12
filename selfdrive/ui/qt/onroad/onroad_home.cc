@@ -110,11 +110,12 @@ void OnroadWindow::updateState(const UIState &s) {
     const bool rightGap = lane == drive_status::Lane::RightGap;
     if (lane == drive_status::Lane::Correcting || leftGap || rightGap) {
       const auto probs = sm["modelV2"].getModelV2().getLaneLineProbs();
+      const float floor = drive_status::confidenceFloor(steering);
       if (!fresh("carState") || !car.getCanValid() || !fresh("modelV2")) {
         lane = drive_status::Lane::Unknown;
       } else if (car.getSteeringPressed() || car.getBrakePressed() || car.getLeftBlinker() || car.getRightBlinker() || car.getVEgo() < 5.) {
         lane = drive_status::Lane::Paused;
-      } else if (probs.size() < 3 || !(probs[1] >= (rightGap ? 0.f : .9f) && probs[2] >= (leftGap ? 0.f : .9f))) {
+      } else if (probs.size() < 3 || !(probs[1] >= (rightGap ? 0.f : floor) && probs[2] >= (leftGap ? 0.f : floor))) {
         lane = drive_status::Lane::Weak;
       } else if ((leftGap && (probs[2] > .5f || car.getRightBlindspot())) ||
                  (rightGap && (probs[1] > .5f || car.getLeftBlindspot()))) {

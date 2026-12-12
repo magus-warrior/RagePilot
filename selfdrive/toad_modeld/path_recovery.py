@@ -12,6 +12,14 @@ from openpilot.selfdrive.toad_modeld.single_line_clearance import HALF_BODY_M, L
 
 
 PATH_RECOVERY_ENABLED = True
+LANE_CONFIDENCE_KEY = 'RagePilotLaneConfidence'
+
+
+def confidence_percent(value):
+  """Settings are canonical integer percentages. Fall back to the original floor."""
+  if isinstance(value, bytes) and len(value) == 2 and value.isdigit():
+    value = int(value)
+  return value if type(value) is int and 70 <= value <= 90 else 90
 
 
 @dataclass(frozen=True)
@@ -52,7 +60,8 @@ class PathRecovery:
   CURVATURE_RATE = .0003
   LAT_ACCEL_RATE = .045
 
-  def __init__(self):
+  def __init__(self, confidence_pct=90):
+    self.confidence_floor = confidence_percent(confidence_pct) / 100.
     self.previous_time = None
     self.previous_frame = None
     self.evidence_time = None
@@ -74,7 +83,7 @@ class PathRecovery:
              and not obs.lane_change and not obs.blinker
              and .5 <= obs.speed <= 35.
              and 0 <= obs.now - obs.model_time <= .2
-             and 2.6 <= obs.lane_width <= 4.2 and obs.confidence >= .9
+             and 2.6 <= obs.lane_width <= 4.2 and obs.confidence >= self.confidence_floor
              and (abs(obs.curvature) <= self.MAX_BASE_CURVATURE or
                   (obs.curvature * obs.lane_offset < 0. and abs(obs.curvature) <= self.MAX_UNWIND_CURVATURE
                    and abs(obs.curvature) * obs.speed**2 <= self.MAX_UNWIND_LAT_ACCEL
@@ -174,13 +183,13 @@ class LaneGeometry:
   condition: str = "geometry_unavailable"
 
 
-def lane_geometry(model, speed, camera_offset=.04):
+def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
   """Measure lane/path agreement; invalid or uncertain geometry fails closed."""
   try:
     probabilities = [float(model.laneLineProbs[i]) for i in (1, 2)]
     confidence = min(probabilities)
     uncertainty = [float(model.laneLineStds[i]) for i in (1, 2)]
-    if (any(not math.isfinite(v) or not .9 <= v <= 1. for v in probabilities)
+    if (any(not math.isfinite(v) or not confidence_floor <= v <= 1. for v in probabilities)
         or any(not math.isfinite(v) or not 0 <= v <= .35 for v in uncertainty)
         or not math.isfinite(speed) or not math.isfinite(camera_offset)):
       return LaneGeometry(condition='weak_lines')
@@ -308,6 +317,7 @@ class CamryCenteringFeedback:
 class ModelPathRecovery:
   """20 Hz geometry and persistent evidence, with a 100 Hz correction ramp."""
   def __init__(self):
+    self.confidence_pct = 90
     self.recovery = PathRecovery()
     self.feedback = CamryCenteringFeedback()
     self.clearance = LineClearance()
@@ -323,7 +333,17 @@ class ModelPathRecovery:
     self.corridor_condition = 'unavailable'
 
   def update(self, model, *, speed, curvature, now, model_time, model_valid,
-             enabled, active, override, blinker, limited=False, conditional=False, matched_output=False, clearance_allowed=False):
+             enabled, active, override, blinker, limited=False, conditional=False, matched_output=False, clearance_allowed=False,
+             confidence_pct=90):
+    pct = confidence_percent(confidence_pct) if conditional else 90
+    if pct != self.confidence_pct:
+      # Never carry a trim or a learned width across different acceptance rules.
+      # Preserve the separate steering feedback history and diagnostic counters.
+      self.confidence_pct = pct
+      self.recovery = PathRecovery(pct)
+      self.clearance.reset()
+      self.lane_width = LaneWidth()
+      self.frame = self.previous_stamp = self.previous_width = self.pause_start = None
     try:
       frame = int(model.frameId)
       lane_change = str(model.meta.laneChangeState) != 'off'
@@ -339,7 +359,7 @@ class ModelPathRecovery:
       self.previous_stamp = self.previous_width = None
       self.corridor_condition = 'unavailable'
     elif frame != self.frame:
-      self.geometry = lane_geometry(model, speed)
+      self.geometry = lane_geometry(model, speed, confidence_floor=self.recovery.confidence_floor)
       if clearance_allowed and active and not (override or blinker or turning or lane_change):
         self.lane_width.update(model_time, self.geometry.lane_width if self.geometry.condition == 'consistent' else None)
       else:
@@ -352,7 +372,8 @@ class ModelPathRecovery:
         if apparent_widening(model, reference):
           self.line_check = 'changing_width'
         elif clearance_allowed:
-          self.boundary, self.line_check = check_boundary(model, speed, .04, self.lane_width.width)
+          self.boundary, self.line_check = check_boundary(
+            model, speed, .04, self.lane_width.width, confidence_floor=self.recovery.confidence_floor)
         if self.line_check == 'changing_width':
           self.corridor_condition = 'changing_width'
       if self.previous_stamp is not None and not 0. < model_time-self.previous_stamp <= .15:
@@ -412,7 +433,7 @@ class ModelPathRecovery:
       else:
         self.paired_ticks += 1
     self.status = {'path_recovery_version': PathRecovery.VERSION,
-                   'visible_line_check': self.line_check,
+                   'lane_confidence_pct': self.confidence_pct, 'visible_line_check': self.line_check,
                    'one_line_request_ticks': self.single_ticks, 'two_line_request_ticks': self.paired_ticks,
                    'visible_line_target_m': self.lane_width.width * .5 if single else None,
                    'visible_line_gap_m': self.boundary.distance - HALF_BODY_M if single else None,

@@ -1,10 +1,15 @@
 #include "selfdrive/frogpilot/ui/qt/offroad/lateral_settings.h"
+#include "selfdrive/frogpilot/ui/qt/offroad/lane_confidence.h"
 
 FrogPilotLateralPanel::FrogPilotLateralPanel(FrogPilotSettingsWindow *parent) : FrogPilotListWidget(parent), parent(parent) {
   QStackedLayout *lateralLayout = new QStackedLayout();
   addItem(lateralLayout);
 
   FrogPilotListWidget *lateralList = new FrogPilotListWidget(this);
+
+  if (params.get("CarModel") == "TOYOTA_CAMRY_TSS2") {
+    lateralList->addItem(new LaneConfidenceControl(lateralList));
+  }
 
   ScrollView *lateralPanel = new ScrollView(lateralList, this);
 

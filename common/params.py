@@ -7,6 +7,7 @@ class Params(_Params):
   # they can be registered in common/params.cc in the source fork.
   _internal_keys = {
     "StartAccelRamp",
+    "RagePilotLaneConfidence",
     "ToadPilotConfig",
     "ToadPilotHealth",
     "ToadPilotResetTune",
@@ -28,6 +29,7 @@ class Params(_Params):
   # status and one-shot command keys must remain ephemeral.
   _persistent_internal_keys = {
     "StartAccelRamp",
+    "RagePilotLaneConfidence",
     "ToadPilotConfig",
     "ToadPilotSteeringResponseRequest",
     "ToadPilotStopGoLastRoute",

@@ -41,9 +41,10 @@ def lane_position(model):
               left_of_center_m=finite((ly + ry) / 2), lane_change=str(model.meta.laneChangeState))
 
 
-def path_evidence(sm, now, speed):
+def path_evidence(sm, now, speed, confidence_pct=90):
   """Recompute geometry only. Never treat this 5 Hz snapshot as a control decision."""
-  from openpilot.selfdrive.toad_modeld.path_recovery import lane_geometry
+  from openpilot.selfdrive.toad_modeld.path_recovery import confidence_percent, lane_geometry
+  floor = confidence_percent(confidence_pct) / 100.
 
   stamp = sm.logMonoTime.get('modelV2', 0) * 1e-9
   if not (stamp > 0 and 0 <= now - stamp <= .2 and sm.alive['modelV2'] and sm.valid['modelV2']):
@@ -51,9 +52,9 @@ def path_evidence(sm, now, speed):
   model = sm['modelV2']
   if len(model.laneLineProbs) < 3:
     return None
-  if not all(.9 <= model.laneLineProbs[i] <= 1. for i in (1, 2)):
+  if not all(floor <= model.laneLineProbs[i] <= 1. for i in (1, 2)):
     return dict(geometry='weak_lines')
-  geometry = lane_geometry(model, speed)
+  geometry = lane_geometry(model, speed, confidence_floor=floor)
   if not geometry.valid:
     return dict(geometry='rejected')
   return dict(geometry='valid', left_of_center_m=finite(geometry.lane_offset),
@@ -70,6 +71,7 @@ def recovery_snapshot(params_memory, now):
                   confirmed=status['path_recovery_confirmed'], trim=status['path_recovery_curvature_delta'],
                   condition=status.get('centering_condition'), gap_m=status.get('visible_line_gap_m'),
                   center_to_line_target_m=status.get('visible_line_target_m'),
+                  confidence_pct=status.get('lane_confidence_pct', 90),
                   line_check=status.get('visible_line_check'), one_line_ticks=status.get('one_line_request_ticks'),
                   two_line_ticks=status.get('two_line_request_ticks'))
   except (ValueError, KeyError, TypeError, OSError):
@@ -88,14 +90,14 @@ def radar_leads(sm, now):
           for slot, lead in enumerate((radar.leadOne, radar.leadTwo)) if lead.status]
 
 
-def driving_sample(sm, now, cs=None):
+def driving_sample(sm, now, cs=None, confidence_pct=90):
   if cs is None:
     cs = sm['carState']
   cc, output = sm['carControl'], sm['carOutput'].actuatorsOutput
   controls, plan, model = sm['controlsState'], sm['longitudinalPlan'], sm['modelV2']
   fp_plan = sm['frogpilotPlan'] if sm.alive['frogpilotPlan'] and sm.valid['frogpilotPlan'] else None
   return dict(t=round(time.time(), 3), mono=round(now, 3), speed=finite(cs.vEgo),
-    lane=lane_position(model), path_evidence=path_evidence(sm, now, cs.vEgo),
+    lane=lane_position(model), path_evidence=path_evidence(sm, now, cs.vEgo, confidence_pct),
     left_blinker=bool(cs.leftBlinker), right_blinker=bool(cs.rightBlinker),
     accel=finite(cs.aEgo), steering_pressed=bool(cs.steeringPressed), brake_pressed=bool(cs.brakePressed),
     steering_angle_deg=finite(cs.steeringAngleDeg), driver_torque=finite(cs.steeringTorque),
@@ -329,9 +331,10 @@ def main():
         elif not onroad or not recording_enabled:
           recorder.close('offroad' if not onroad else 'disabled')
         if onroad and recording_enabled and healthy:
-          sample = driving_sample(sm, time.monotonic(), cs)
+          recovery = recovery_snapshot(params_memory, time.time())
+          sample = driving_sample(sm, time.monotonic(), cs, (recovery or {}).get('confidence_pct', 90))
           sample['junction'] = junction
-          sample['recovery'] = recovery_snapshot(params_memory, sample['t'])
+          sample['recovery'] = recovery
           if window is not None and 0 <= start - window['end_mono'] <= .15:
             sample['centering_shadow'] = window
           recorder.sample(sample)

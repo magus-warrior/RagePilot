@@ -12,6 +12,7 @@
 #include <stdexcept>
 
 #include "selfdrive/ui/qt/maps/map_settings.h"
+#include "selfdrive/frogpilot/ui/qt/offroad/lane_confidence.h"
 #include "selfdrive/ui/qt/onroad/drive_status_icons.h"
 #include "selfdrive/ui/qt/onroad/annotated_camera.h"
 #include "selfdrive/ui/qt/sidebar.h"
@@ -21,6 +22,37 @@
 
 static void check(bool condition, const char *message) {
   if (!condition) throw std::runtime_error(message);
+}
+
+static void checkLaneConfidence() {
+  Params params;
+  const std::string key = "RagePilotLaneConfidence";
+  params.put(key, "bad");
+  LaneConfidenceControl control;
+  control.resize(1200, control.sizeHint().height());
+  control.show();
+  QApplication::processEvents();
+  auto *slider = control.findChild<QSlider*>();
+  auto *reset = control.findChild<QPushButton*>("resetLaneConfidence");
+  check(slider && reset && slider->value() == 90 && slider->minimum() == 70 && slider->maximum() == 90,
+        "Lane confidence range and fallback");
+  slider->setValue(70);
+  check(params.get(key) == "70", "Save lane confidence");
+  LaneConfidenceControl again;
+  check(again.findChild<QSlider*>()->value() == 70, "Reopen at saved confidence");
+  control.grab().save("lane-confidence.png");
+  slider->setSliderDown(true);
+  slider->setSliderPosition(81);
+  check(params.get(key) == "70", "No settings writes during drag");
+  slider->setSliderDown(false);
+  check(params.get(key) == "81", "Save intermediate percent on release");
+  reset->click();
+  check(slider->value() == 90 && params.get(key) == "90", "Quick reset to 90 percent");
+  check(drive_status::confidenceFloor({{"lane_confidence_pct", 70}}) == .70f &&
+        drive_status::confidenceFloor({{"lane_confidence_pct", 69}}) == .90f &&
+        drive_status::confidenceFloor({}) == .90f, "HUD respects the controller threshold");
+  control.hide();
+  params.remove(key);
 }
 
 static void checkDriveIcons() {
@@ -264,6 +296,7 @@ int main(int argc, char **argv) {
   // The caller must isolate both persistent and shared Params before starting.
   check(qEnvironmentVariable("OPENPILOT_PREFIX").startsWith("onroad-test-"), "Isolated Params required");
   QApplication app(argc, argv);
+  checkLaneConfidence();
   checkDriveIcons();
   checkDestinationSearch();
   QJsonObject nav{{"kind", "fork"}, {"source", "route"}, {"side", "right"}};

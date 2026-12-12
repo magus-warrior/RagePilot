@@ -94,14 +94,14 @@ def apparent_widening(model, reference_width):
     return False
 
 
-def check_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M):
+def check_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M, *, confidence_floor=.90):
   """Return the usable marking and the result of the one-line geometry checks."""
   try:
     if not 2.7 <= lane_width <= 3.6:
       return None, 'width'
     target_distance = lane_width / 2.
     lp, rp = (model.laneLineProbs[i] for i in (1, 2))
-    if not (0 <= lp <= 1. and 0 <= rp <= 1. and min(lp, rp) <= .5 and max(lp, rp) >= .9):
+    if not (0 <= lp <= 1. and 0 <= rp <= 1. and min(lp, rp) <= .5 and max(lp, rp) >= confidence_floor):
       return None, 'confidence'
     side = 1 if lp > rp else 2
     sign = 1 if side == 1 else -1

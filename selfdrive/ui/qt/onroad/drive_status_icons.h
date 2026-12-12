@@ -9,6 +9,11 @@
 #include "selfdrive/ui/qt/onroad/junction_hint.h"
 
 namespace drive_status {
+inline float confidenceFloor(const QJsonObject &status) {
+  const int pct = status.value("lane_confidence_pct").toInt(90);
+  return (pct >= 70 && pct <= 90 ? pct : 90) / 100.f;
+}
+
 enum class Lane { Unknown, Off, Standby, Checking, Correcting, Paused, Weak, Limited, LeftGap, RightGap };
 enum class Speed { Unknown, Off, Cruise, Lead };
 

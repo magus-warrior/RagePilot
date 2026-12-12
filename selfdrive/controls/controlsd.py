@@ -32,7 +32,8 @@ from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCam
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, should_stop_for_long_control
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
 from openpilot.selfdrive.toad_modeld.single_line_clearance import clear_junction_until, localizer_ready
-from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, recovery_enabled, recovery_inputs_valid
+from openpilot.selfdrive.toad_modeld.path_recovery import (LANE_CONFIDENCE_KEY, ModelPathRecovery, confidence_percent,
+                                                          recovery_enabled, recovery_inputs_valid)
 
 from openpilot.system.hardware import HARDWARE
 
@@ -207,6 +208,7 @@ class Controls:
 
     self.starpilot_path_recovery = ModelPathRecovery()
     self.no_junction_until = 0.
+    self.lane_confidence_pct = 90
     self.toadpilot_lane_centering = ToadPilotLaneCentering()
     self.toadpilot_straight_line_smoother = ToadPilotStraightLineSmoother()
     self.toadpilot_lane_centering_capable = (
@@ -878,6 +880,7 @@ class Controls:
       active=lateral_active and CS.vEgo >= 5. and not CS.brakePressed,
       override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited, conditional=True,
       matched_output=paired, clearance_allowed=clearance_allowed,
+      confidence_pct=getattr(self, "lane_confidence_pct", 90),
     )
     status = self.starpilot_path_recovery.status
     status['centering_feedback_aligned'] = aligned
@@ -1359,7 +1362,8 @@ class Controls:
       self.experimental_mode_param = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
       self.personality = self.read_personality_param()
       if isinstance(self.LaC, FrogPilotCamryTorque):
-        # Keep shared-memory reads out of the 100 Hz steering loop.
+        # Read preferences outside the 100 Hz steering loop.
+        self.lane_confidence_pct = confidence_percent(self.params.get(LANE_CONFIDENCE_KEY))
         self.no_junction_until = clear_junction_until(params_memory.get("ToadPilotHealth"), time.time(), time.monotonic())
       if self.CP.notCar:
         self.joystick_mode = self.params.get_bool("JoystickDebugMode")
