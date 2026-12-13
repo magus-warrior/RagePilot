@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <QJsonObject>
 #include <QPainter>
 #include <QPainterPath>
@@ -52,7 +54,17 @@ inline Speed speedState(bool valid, bool longitudinal, bool radarFresh, bool lea
 // Use the same square coordinates on a full camera or a split map. Cache the
 // small finite set of pairs so UI updates never rebuild unchanged vector art.
 inline int iconSize(int width) { return width >= 1400 ? 188 : 160; }
-inline int iconTop(int height, int size) { return height - size - 262; }
+
+inline std::optional<QPoint> iconPosition(QSize camera, int alertHeight, bool fullMap, bool driverIcon, bool distanceButton) {
+  if (fullMap || alertHeight > 256 || camera.width() < 720) return std::nullopt;
+  // Leave 12 px above the road-name strip, or the taller lower-left widgets.
+  int bottom = 60;
+  if (driverIcon) bottom = 252;  // 192 px driver icon with the road-name offset.
+  if (distanceButton) bottom = 318;  // 288 px touch area plus the camera margin.
+  const int top = camera.height() - iconSize(camera.width()) - qMax(bottom, alertHeight) - 12;
+  if (top < 480) return std::nullopt;  // Clear the set speed and posted sign.
+  return QPoint(30, top);
+}
 
 inline void tile(QPainter &p, QColor color) {
   p.setBrush(QColor(7, 21, 36, 246));
@@ -169,12 +181,6 @@ inline void drawSpeed(QPainter &p, Speed speed) {
     p.drawLine(30, 76, 70, 76);
     if (off) slash(p);
   }
-}
-
-inline bool visible(QSize camera, int alertHeight, bool fullMap) {
-  // Leave the lower strip to alerts, road name and existing camera controls.
-  return !fullMap && alertHeight < 262 && camera.width() >= 720 &&
-         iconTop(camera.height(), iconSize(camera.width())) >= 480;
 }
 
 inline QString speedName(Speed speed) {

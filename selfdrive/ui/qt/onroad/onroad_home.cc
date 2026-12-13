@@ -73,12 +73,15 @@ void OnroadWindow::updateState(const UIState &s) {
   }
 
   alerts->updateState(s);
-  nvg->updateState(alerts->alert_height, s);
+  const int alertHeight = alerts->alertHeight();
+  nvg->updateState(alertHeight, s);
 
   const auto &sm = *s.sm;
   const int size = drive_status::iconSize(nvg->width());
-  const int top = drive_status::iconTop(nvg->height(), size);
-  const bool show = drive_status::visible(nvg->size(), alerts->alert_height, s.scene.full_map);
+  const bool driverIcon = sm.rcv_frame("driverStateV2") > s.scene.started_frame;
+  const auto position = drive_status::iconPosition(nvg->size(), alertHeight, s.scene.full_map, driverIcon,
+                                                   s.scene.onroad_distance_button);
+  const bool show = position.has_value();
   const auto mono = nanos_since_boot();
   const auto fresh = [&](const char *service) {
     const auto stamp = sm[service].getLogMonoTime();
@@ -156,7 +159,7 @@ void OnroadWindow::updateState(const UIState &s) {
       laneName,
       hint.isEmpty() ? drive_status::speedName(speed) : hint, s.scene.model_name, mode, record));
   }
-  toadStatus->move(30, top);
+  if (position) toadStatus->move(*position);
   toadStatus->setVisible(show);
 
   bool shouldUpdate = false;

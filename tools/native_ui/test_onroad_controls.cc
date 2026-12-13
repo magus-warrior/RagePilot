@@ -13,6 +13,7 @@
 
 #include "selfdrive/ui/qt/maps/map_settings.h"
 #include "selfdrive/frogpilot/ui/qt/offroad/lane_confidence.h"
+#include "selfdrive/ui/qt/onroad/alerts.h"
 #include "selfdrive/ui/qt/onroad/drive_status_icons.h"
 #include "selfdrive/ui/qt/onroad/annotated_camera.h"
 #include "selfdrive/ui/qt/sidebar.h"
@@ -90,12 +91,26 @@ static void checkDriveIcons() {
   check(speedState(true, true, true, true) == Speed::Lead && speedState(true, true, false, true) == Speed::Cruise &&
         speedState(true, false, true, true) == Speed::Off && speedState(false, true, true, true) == Speed::Unknown,
         "Speed icon follows longitudinal engagement and fresh radar");
-  check(!visible({1800, 1020}, 420, false) && !visible({1800, 1020}, 0, true), "Give alerts and full map priority");
-  for (int width : {940, 1800}) {
+  check(!iconPosition({1800, 1020}, 380, false, false, false) &&
+        !iconPosition({1800, 1020}, 0, true, false, false), "Give alerts and full map priority");
+  check(!iconPosition({719, 1020}, 0, false, false, false) &&
+        !iconPosition({1800, 890}, 256, false, false, false), "No side clipping or overlap with posted sign");
+  for (int width : {720, 750, 940, 1050, 1399, 1400, 1800, 2100}) {
+    const QSize camera(width, 1020);
     const int size = iconSize(width);
-    check(visible({width, 1020}, 0, false) && visible({width, 1020}, 256, false), "Keep icons clear of small alerts");
+    const auto pos = iconPosition(camera, 0, false, false, false);
+    check(pos && pos->x() == 30 && pos->y() + size == 948, "Align low and leave room for the road name");
     const auto cue = icons(Lane::Standby, Speed::Lead, size, "Route right · Steer manually");
-    check(cue.width()+30 < width && iconTop(1020, size)+size < 1020-256, "Fit the split screen and preserve the bottom alert");
+    check(QRect(QPoint(), camera).contains(QRect(*pos, cue.size())), "Route cue fits on split camera");
+    for (int alert : {231, 256}) {
+      auto above = iconPosition(camera, alert, false, false, false);
+      check(above && above->x() == pos->x() && above->y() + size + 12 <= camera.height() - alert,
+            "Raise both icons clear of a small alert");
+    }
+    const auto driver = iconPosition(camera, 0, false, true, false);
+    const auto distance = iconPosition(camera, 0, false, true, true);
+    check(driver && driver->y() + size < camera.height() - 252 &&
+          distance && distance->y() + size < camera.height() - 318, "Clear driver icon and following-distance button");
   }
   QImage samples(832, 820, QImage::Format_RGB32);
   samples.fill(QColor("#283e51"));
@@ -201,9 +216,37 @@ static void checkOnroadAppearance() {
   p.drawImage(0, 0, rail);
   p.drawImage(330, 30, frame);
   const int size = drive_status::iconSize(frame.width());
-  p.drawPixmap(360, 30 + drive_status::iconTop(frame.height(), size),
-               drive_status::icons(drive_status::Lane::Correcting, drive_status::Speed::Lead, size));
+  const auto position = drive_status::iconPosition(frame.size(), 0, false, false, false);
+  check(position.has_value(), "Full driving display must fit both icons");
+  p.drawPixmap(QPoint(330, 30) + *position, drive_status::icons(drive_status::Lane::Correcting, drive_status::Speed::Lead, size));
   p.end();
+  // Alert text can stay the same across a size or severity change. Layout
+  // must follow the current message even before the first paint event.
+  OnroadAlerts alerts;
+  alerts.resize(frame.size());
+  using Size = cereal::ControlsState::AlertSize;
+  using Status = cereal::ControlsState::AlertStatus;
+  const auto heightFor = [&](Size size, Status status) {
+    controls.setAlertText1("Test alert");
+    controls.setAlertSize(size);
+    controls.setAlertStatus(status);
+    s->sm->update_msgs(nanos_since_boot(), {{"controlsState", controlsEvent}});
+    alerts.updateState(*s);
+    return alerts.alertHeight();
+  };
+  scene.hide_alerts = scene.road_name_ui = false;
+  check(heightFor(Size::SMALL, Status::NORMAL) == 231, "Small alert before paint");
+  scene.road_name_ui = true;
+  check(heightFor(Size::SMALL, Status::NORMAL) == 256, "Small alert with road name");
+  check(heightFor(Size::MID, Status::NORMAL) == 405, "Updated alert size before paint");
+  scene.hide_alerts = true;
+  check(heightFor(Size::MID, Status::NORMAL) == 0, "Hidden normal alert takes no space");
+  check(heightFor(Size::MID, Status::USER_PROMPT) == 405, "Prompt still reserves space");
+  check(heightFor(Size::FULL, Status::CRITICAL) == frame.height(), "Critical alert fills display");
+  alerts.clear();
+  check(alerts.alertHeight() == 0, "Return icons to lower position immediately after alert clears");
+  scene.hide_alerts = scene.road_name_ui = false;
+  heightFor(Size::NONE, Status::NORMAL);
   check(QDir::setCurrent(savedCwd) && QDir().mkpath("../.native-preview") && screen.save("../.native-preview/onroad-hud.jpg", nullptr, 88),
         "Save driving HUD preview");
 }

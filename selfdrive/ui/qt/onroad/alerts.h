@@ -12,8 +12,7 @@ public:
   void updateState(const UIState &s);
   void clear();
 
-  // FrogPilot variables
-  int alert_height;
+  int alertHeight() const;
 
 protected:
   struct Alert {
@@ -24,7 +23,8 @@ protected:
     cereal::ControlsState::AlertStatus status;
 
     bool equal(const Alert &other) const {
-      return text1 == other.text1 && text2 == other.text2 && type == other.type;
+      return text1 == other.text1 && text2 == other.text2 && type == other.type &&
+             size == other.size && status == other.status;
     }
   };
 
@@ -37,6 +37,7 @@ protected:
     {cereal::ControlsState::AlertStatus::FROGPILOT, QColor(0x17, 0x86, 0x44, 0xf1)},
   };
 
+  QRect alertRect() const;
   void paintEvent(QPaintEvent*) override;
   OnroadAlerts::Alert getAlert(const SubMaster &sm, uint64_t started_frame, bool force_onroad, bool random_events);
 
@@ -44,6 +45,6 @@ protected:
   Alert alert = {};
 
   // FrogPilot variables
-  bool hide_alerts;
-  bool road_name_ui;
+  bool hide_alerts = false;
+  bool road_name_ui = false;
 };

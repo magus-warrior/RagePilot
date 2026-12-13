@@ -1,13 +1,12 @@
 #include "selfdrive/ui/qt/onroad/alerts.h"
 
 #include <QPainter>
-#include <map>
 
 #include "selfdrive/ui/qt/util.h"
 
 void OnroadAlerts::updateState(const UIState &s) {
   Alert a = getAlert(*(s.sm), s.scene.started_frame, s.scene.force_onroad, s.scene.random_events);
-  if (!alert.equal(a)) {
+  if (!alert.equal(a) || hide_alerts != s.scene.hide_alerts || road_name_ui != s.scene.road_name_ui) {
     alert = a;
     update();
   }
@@ -79,34 +78,27 @@ OnroadAlerts::Alert OnroadAlerts::getAlert(const SubMaster &sm, uint64_t started
   return a;
 }
 
+QRect OnroadAlerts::alertRect() const {
+  using Size = cereal::ControlsState::AlertSize;
+  if (alert.size == Size::NONE || (hide_alerts && alert.status == cereal::ControlsState::AlertStatus::NORMAL)) return {};
+  if (alert.size == Size::FULL) return rect();
+
+  const int h = alert.size == Size::SMALL ? 271 : 420;
+  const int margin = 40;
+  const int offset = road_name_ui ? 25 : 0;
+  return QRect(margin, height() - h + margin - offset, width() - 2 * margin, h - 2 * margin);
+}
+
+// Layout runs before paint. Reserve the current alert's space on its first frame.
+int OnroadAlerts::alertHeight() const {
+  const QRect r = alertRect();
+  return r.isEmpty() ? 0 : height() - r.top();
+}
+
 void OnroadAlerts::paintEvent(QPaintEvent *event) {
-  if (alert.size == cereal::ControlsState::AlertSize::NONE) {
-    alert_height = 0;
-    return;
-  }
-
-  if (hide_alerts && alert.status == cereal::ControlsState::AlertStatus::NORMAL) {
-    alert_height = 0;
-    return;
-  }
-
-  static std::map<cereal::ControlsState::AlertSize, const int> alert_heights = {
-    {cereal::ControlsState::AlertSize::SMALL, 271},
-    {cereal::ControlsState::AlertSize::MID, 420},
-    {cereal::ControlsState::AlertSize::FULL, height()},
-  };
-  int h = alert_heights[alert.size];
-
-  int margin = 40;
-  int radius = 30;
-  int offset = road_name_ui ? 25 : 0;
-  alert_height = h - margin + offset;
-  if (alert.size == cereal::ControlsState::AlertSize::FULL) {
-    margin = 0;
-    radius = 0;
-    offset = 0;
-  }
-  QRect r = QRect(0 + margin, height() - h + margin - offset, width() - margin*2, h - margin*2);
+  const QRect r = alertRect();
+  if (r.isEmpty()) return;
+  const int radius = alert.size == cereal::ControlsState::AlertSize::FULL ? 0 : 30;
 
   QPainter p(this);
 
