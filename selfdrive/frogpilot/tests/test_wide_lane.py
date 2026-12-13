@@ -1,0 +1,181 @@
+from types import SimpleNamespace as NS
+
+import pytest
+
+from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
+
+
+def scene(side=1, width=3.8, opening=0., offset=0., bias=0.):
+  xs = [0., 2.5, 5., 7.5, 10., 12., 20., 30.]
+  def line(shift, spread=0.):
+    return NS(x=xs, y=[offset-.04+shift+spread*min(1., x/12.) for x in xs])
+  probs = [.98, .88] if side > 0 else [.88, .98] if side < 0 else [.97, .97]
+  return NS(frameId=0, laneLines=[None, line(-width*.5), line(width*.5, opening)], laneLineProbs=[0., *probs],
+            laneLineStds=[.1]*3, position=line(bias, opening*.5), roadEdges=[line(-3.), line(3.)],
+            roadEdgeStds=[.2, .2], meta=NS(laneChangeState='off', turnDirection='none'))
+
+
+def step(r, m, tick, torque=0., **changes):
+  m.frameId = tick//5
+  now = 10.01+tick*.01
+  args = dict(now=now, model_time=10.+m.frameId*.05, model_valid=True, speed=15., curvature=0., driver_time=now-.005,
+              driver_torque=torque, override=abs(torque) > 100., enabled=True, active=True, conditional=True, matched_output=True,
+              clearance_allowed=True, blinker=False, confidence_pct=70)
+  return r.update(m, **{**args, **changes})
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_stronger_reference_uses_each_marking_and_waits_for_a_stable_lane(side):
+  r, m = ModelPathRecovery(), scene(side)
+  out = [step(r, m, i) for i in range(300)]
+  assert out[:160] == [0.]*160
+  assert 0. < -side*out[-1]*15**2 <= .060001
+  assert max(abs(a-b) for a, b in zip(out, out[1:]))*15**2 <= .000451
+  assert r.status['wide_lane_target_left_m'] == pytest.approx(side*.30)
+  assert r.status['wide_lane_min_gap_m'] == pytest.approx(1.545)
+  assert r.status['wide_lane_source'] == 'stronger'
+  assert r.status['wide_lane_request_ticks'] == sum(bool(v) for v in out)
+  # Preserve a comfortable gap the car already has on this side.
+  r, m = ModelPathRecovery(), scene(side, width=3.96, offset=side*.41, bias=-side*.41)
+  assert not any(step(r, m, i) for i in range(300))
+  assert r.status['wide_lane_target_left_m'] == pytest.approx(side*.41)
+  # Inside the clearance reference, correct away from the preferred side.
+  for offset in (.375, .48):
+    r, m = ModelPathRecovery(), scene(side, width=3.72, offset=side*offset, bias=-side*offset)
+    out = [step(r, m, i) for i in range(300)]
+    assert side*out[-1] > 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('pulse', [68., 125.])
+def test_release_selects_over_the_stronger_line_and_holds_until_narrowing(side, pulse):
+  r, m = ModelPathRecovery(), scene(-side)
+  for i in range(400):
+    value = step(r, m, i, side*pulse if 80 <= i < 97 else 0.)
+    if i == 70:
+      assert r.status['wide_lane_cue'] == 'choose'
+    if 80 <= i < 97:
+      assert not value and r.status['wide_lane_source'] != 'tug'
+    if i == 97:
+      assert r.status['wide_lane_cue'] == ('left' if side > 0 else 'right')
+    if i < 200:
+      assert value == 0.
+  assert r.status['wide_lane_source'] == 'tug' and r.status['wide_lane_cue'] is None
+  assert side*value < 0.
+  assert step(r, scene(-side, width=3.5), 400) == 0.
+  assert r.status['wide_lane_side'] is None
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_tug_as_lines_separate_waits_for_same_lane_to_settle(side):
+  r = ModelPathRecovery()
+  for i in range(200):
+    m = scene(-side, width=min(3.8, 3.25+.005*i), opening=.55)
+    assert step(r, m, i, side*72. if 45 <= i < 65 else 0.) == 0.
+    assert r.status['wide_lane_opening']
+    if i == 40:
+      assert r.status['wide_lane_cue'] == 'choose'
+    if i >= 65:
+      assert r.status['wide_lane_source'] == 'tug'
+      assert not r.status['wide_lane_target_left_m']
+  m = scene(-side)
+  for i in range(200, 440):
+    value = step(r, m, i)
+    if i < 360:
+      assert value == 0.
+  assert side*value < 0. and r.status['wide_lane_source'] == 'tug'
+
+
+@pytest.mark.parametrize('case', ['short', 'held', 'reversed', 'already_pressed', 'late', 'no_neutral', 'stale',
+                                   'repeated', 'missing', 'pulse_once', 'weak', 'normal', 'split', 'edge', 'disabled'])
+def test_unqualified_gestures_cannot_select(case):
+  r, m = ModelPathRecovery(), scene(0)
+  if case == 'weak': m.laneLineProbs[1] = .83
+  if case == 'normal': m = scene(0, width=3.5)
+  if case == 'split': m = scene(0, width=4., opening=.95)
+  if case == 'edge': m.roadEdges[0].y = [-1.2]*8
+  for i in range(410):
+    start = 350 if case == 'late' else 0 if case == 'already_pressed' else 50
+    duration = {'short': 6, 'held': 55, 'pulse_once': 1, 'already_pressed': 40}.get(case, 18)
+    torque = 75. if start <= i < start+duration else 0.
+    if case == 'reversed' and i == 62: torque = -70.
+    if case == 'no_neutral' and i < start: torque = 45.
+    if case == 'pulse_once' and start < i < start+18: torque = 37.
+    changes = {}
+    if case == 'disabled': changes['conditional'] = False
+    if i == 61:
+      if case == 'stale': changes['driver_time'] = 1.
+      if case == 'repeated': changes['driver_time'] = 10.605
+      if case == 'missing': changes['driver_time'] = None
+    assert step(r, m, i, torque, **changes) == 0.
+    assert r.status['wide_lane_source'] is None
+
+
+@pytest.mark.parametrize('reason', ['junction', 'lost_line', 'blink', 'lane_change', 'turn', 'override', 'brake',
+                                     'curve', 'edge', 'limit', 'model', 'skip', 'slider', 'path', 'bad_feedback', 'jump'])
+def test_preference_never_survives_a_veto(reason):
+  r, m = ModelPathRecovery(), scene(0)
+  for i in range(260):
+    value = step(r, m, i, 74. if 45 <= i < 60 else 0.)
+  assert value < 0.
+  changes = dict(junction=dict(clearance_allowed=False), blink=dict(blinker=True), override=dict(override=True),
+                 brake=dict(active=False), curve=dict(curvature=.002), limit=dict(limited=True, matched_output=False),
+                 model=dict(model_valid=False), slider=dict(confidence_pct=90), bad_feedback=dict(matched_output=False)).get(reason, {})
+  if reason == 'lost_line': m.laneLineProbs[1] = .84
+  if reason == 'lane_change': m.meta.laneChangeState = 'preLaneChange'
+  if reason == 'turn': m.meta.turnDirection = 'right'
+  if reason == 'edge': m.roadEdges[0].y = [-1.3]*8
+  if reason == 'path':
+    m.position.y[2] -= .1
+    m.position.y[4] += .1
+  if reason == 'jump': m = scene(0, offset=.2, bias=-.2)
+  assert step(r, m, 265 if reason == 'skip' else 260, **changes) == changes.get('curvature', 0.)
+  assert r.status['wide_lane_side'] is None and not r.status['wide_lane_target_left_m']
+
+
+def test_tie_and_jitter_do_not_switch_or_start_corrections():
+  r, m = ModelPathRecovery(), scene(0)
+  assert not any(step(r, m, i) for i in range(220))
+  for i in range(220, 330):
+    step(r, scene(1), i)
+  assert r.status['wide_lane_side'] == 'left'
+  for i in range(330, 375):
+    step(r, scene(-1), i)
+    assert r.status['wide_lane_side'] == 'left'
+  for i in range(375, 395):
+    assert not step(r, scene(-1), i)
+  assert r.status['wide_lane_side'] == 'right'
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_dominant_single_line_only_enforces_clearance_after_opening(side):
+  r = ModelPathRecovery()
+  # Teach a normal lane width first so the widening veto is active.
+  for i in range(130):
+    step(r, scene(width=3.10, offset=.05, bias=-.05), i)
+  assert r.lane_width.width == pytest.approx(3.10)
+
+  def single(width, distance):
+    offset = side*(width*.5-distance)
+    m = scene(side, width, offset=offset, bias=-offset+.04)
+    m.laneLineProbs[2 if side > 0 else 1] = .25
+    return m
+
+  for i in range(130, 230):
+    assert step(r, single(3.8, 1.30), i) == 0.
+    assert r.status['wide_lane_cue'] is None
+  for i in range(230, 320):
+    trim = step(r, single(3.8, 1.30), i)
+    assert 0. < side*trim*15**2 <= .060001
+    assert r.status['visible_line_target_m'] == pytest.approx(1.55)
+  assert not step(r, single(3.8, 1.30), 320, matched_output=False)
+  assert not any(step(r, single(3.8, 1.30), i) for i in range(321, 421))
+  assert not any(step(r, single(3.85, 1.58), i) for i in range(425, 625))
+  # Contrary input, changing width and insufficient edge reserve all veto.
+  for i in range(625, 825):
+    assert not step(r, single(3.71+(i%100)*.004, 1.30), i)
+  for i in range(825, 1025):
+    m = single(3.84, 1.30)
+    m.roadEdgeStds[int(side > 0)] = 1.2
+    assert not step(r, m, i)
+  assert r.lane_width.width == pytest.approx(3.10)

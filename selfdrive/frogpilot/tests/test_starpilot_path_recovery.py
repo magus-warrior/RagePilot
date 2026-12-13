@@ -368,7 +368,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 9
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 10
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -709,3 +709,48 @@ def test_gradual_widening_does_not_get_early_confirmation():
   for frame in range(20):
     obs = observation(frame*.05, lane_width=3.+frame*.024, speed=15., early_allowed=True, track_lane=True)
     assert r.update(obs)[0] == 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('veto', ['junction', 'blindspot', 'inactive', 'brake', 'gear', 'missing_car_state', 'signal'])
+def test_camry_wide_choice_requires_live_vehicle_and_clear_junction(monkeypatch, side, veto):
+  from openpilot.selfdrive.controls import controlsd
+
+  class State(dict):
+    def all_checks(self, service_list):
+      return True
+
+  ctrl = controlsd.Controls.__new__(controlsd.Controls)
+  ctrl.CP, ctrl.LaC, ctrl.frogpilot_toggles = enabled_inputs()
+  ctrl.starpilot_path_recovery = ModelPathRecovery()
+  ctrl.no_junction_until = 100.
+  ctrl.steer_limited = False
+  ctrl.lane_confidence_pct = 70
+  ctrl.sm = State(carOutput=NS(actuatorsOutput=camry_packet(0)), liveCalibration=NS(calStatus='calibrated'),
+                  liveLocationKalman=NS(inputsOK=True, sensorsOK=True, posenetOK=True, deviceStable=True))
+  cs = NS(vEgo=16., canValid=True, steeringPressed=False, gearShifter='drive', leftBlindspot=False, rightBlindspot=False,
+          leftBlinker=False, rightBlinker=False, brakePressed=False)
+  m = model(offset=0., path_bias=0.)
+  m.action = NS(desiredCurvature=0.)
+  for i in (1, 2):
+    m.laneLines[i].y = [y+(.25 if i == 2 else -.25) for y in m.laneLines[i].y]
+  monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: now))
+  for tick in range(261):
+    now = 30. + tick*.01
+    m.frameId = tick//5
+    ctrl.sm.logMonoTime = dict(modelV2=round((29.995+m.frameId*.05)*1e9), carOutput=round((now-.005)*1e9),
+                               liveCalibration=round((now-.2)*1e9), liveLocationKalman=round((now-.02)*1e9))
+    ctrl.camry_driver_time = now-.006
+    cs.steeringTorque = side*75. if 55 <= tick < 70 else 0.
+    if tick == 260:
+      if veto == 'junction': ctrl.no_junction_until = now
+      if veto == 'blindspot': cs.leftBlindspot = True
+      if veto == 'brake': cs.brakePressed = True
+      if veto == 'gear': cs.gearShifter = 'reverse'
+      if veto == 'missing_car_state': ctrl.camry_driver_time = None
+      if veto == 'signal': cs.rightBlinker = True
+    request = ctrl._camry_path_curvature(cs, m, lateral_active=tick < 260 or veto != 'inactive')
+    if tick == 259:
+      assert side*request < 0.
+      assert ctrl.starpilot_path_recovery.status['wide_lane_source'] == 'tug'
+  assert not request and ctrl.starpilot_path_recovery.status['wide_lane_side'] is None

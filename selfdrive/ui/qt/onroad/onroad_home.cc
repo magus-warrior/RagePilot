@@ -128,8 +128,18 @@ void OnroadWindow::updateState(const UIState &s) {
                                                radar.getLeadOne().getStatus() || radar.getLeadTwo().getStatus());
     splitTug.setCue(health, age);
     const auto ack = splitTug.acknowledgement();
-    const auto hint = ack.isEmpty() ? junctionHint(health, age) : ack;
-    const auto icons = drive_status::icons(lane, speed, size, hint, !ack.isEmpty());
+    auto hint = ack.isEmpty() ? junctionHint(health, age) : ack;
+    bool acknowledged = !ack.isEmpty();
+    if (hint.isEmpty() && valid && locationOk && cc.getLatActive() && fresh("carState") && fresh("modelV2") &&
+        car.getCanValid() && !car.getBrakePressed() && !car.getLeftBlinker() && !car.getRightBlinker() &&
+        !car.getLeftBlindspot() && !car.getRightBlindspot() && car.getVEgo() >= 5. && car.getVEgo() <= 35. &&
+        age >= 0. && age < 1.5 && health.value("onroad").toBool() && health.value("junction_inputs_valid").toBool() &&
+        health.value("junction").isNull()) {
+      const auto probs = sm["modelV2"].getModelV2().getLaneLineProbs();
+      if (probs.size() >= 3) hint = wideLaneHint(steering, steeringAge, probs[1], probs[2]);
+      acknowledged = !hint.isEmpty() && steering.value("wide_lane_cue").toString() != "choose";
+    }
+    const auto icons = drive_status::icons(lane, speed, size, hint, acknowledged);
     if (toadStatus->property("statusKey").toLongLong() != icons.cacheKey()) {
       toadStatus->setPixmap(icons);
       toadStatus->setFixedSize(icons.size());

@@ -546,6 +546,7 @@ class Controls:
 
     car_state = messaging.recv_one(self.car_state_sock)
     CS = car_state.carState if car_state else self.CS_prev
+    self.camry_driver_time = car_state.logMonoTime * 1e-9 if car_state else None
 
     self.sm.update(0)
 
@@ -802,6 +803,10 @@ class Controls:
     now_monotonic = time.monotonic()
     heartbeat = self.sm.frame % int(1.0 / DT_CTRL) == 0
     important_transition = transition and state in ("eps_temporary_fault", "eps_cooldown")
+    cue = self.starpilot_path_recovery.status.get('wide_lane_cue')
+    if cue != getattr(self, 'last_wide_lane_cue', None):
+      self.last_wide_lane_cue = cue
+      self.toadpilot_steering_publish_pending = True
     transition_due = (self.toadpilot_steering_publish_pending and
                       (important_transition or
                        now_monotonic - self.toadpilot_steering_last_publish_monotonic >=
@@ -881,6 +886,7 @@ class Controls:
       override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited, conditional=True,
       matched_output=paired, clearance_allowed=clearance_allowed,
       confidence_pct=getattr(self, "lane_confidence_pct", 90),
+      driver_time=getattr(self, 'camry_driver_time', None), driver_torque=getattr(CS, 'steeringTorque', 0.),
     )
     status = self.starpilot_path_recovery.status
     status['centering_feedback_aligned'] = aligned

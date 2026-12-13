@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <QString>
 #include <QJsonObject>
@@ -18,6 +19,26 @@ inline QString junctionHint(const QJsonObject &health, double age) {
   if (side == "right") return QObject::tr("Route right · Steer manually");
   if (side == "left") return QObject::tr("Route left · Steer manually");
   return QObject::tr("Split ahead · Choose your lane");
+}
+
+// The controller owns the choice window and validates steering samples.
+// A route hint takes priority, even if the controller heartbeat is older.
+inline QString wideLaneHint(const QJsonObject &status, double age, float left, float right) {
+  const int pct = status.value("lane_confidence_pct").toInt(90);
+  const float floor = (pct >= 70 && pct <= 90 ? std::max(pct, 85) : 90) / 100.f;
+  if (!(age >= 0. && age <= 1.2 && status.value("path_recovery_enabled").toBool() &&
+        left >= floor && left <= 1.f && right >= floor && right <= 1.f)) return {};
+  const auto cue = status.value("wide_lane_cue").toString();
+  if (status.value("wide_lane_opening").toBool()) {
+    if (cue == "choose") return QObject::tr("Lane opening · Tug for side");
+    if (cue == "left") return QObject::tr("Left noted · Steer manually");
+    if (cue == "right") return QObject::tr("Right noted · Steer manually");
+    return {};
+  }
+  if (cue == "choose") return QObject::tr("Wide lane · Tug left or right");
+  if (cue == "left") return QObject::tr("Wide lane · Left selected");
+  if (cue == "right") return QObject::tr("Wide lane · Right selected");
+  return {};
 }
 
 // A recent controller sample describes requested correction, never wheel motion.

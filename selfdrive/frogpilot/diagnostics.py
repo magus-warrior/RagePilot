@@ -73,7 +73,10 @@ def recovery_snapshot(params_memory, now):
                   center_to_line_target_m=status.get('visible_line_target_m'),
                   confidence_pct=status.get('lane_confidence_pct', 90),
                   line_check=status.get('visible_line_check'), one_line_ticks=status.get('one_line_request_ticks'),
-                  two_line_ticks=status.get('two_line_request_ticks'))
+                  two_line_ticks=status.get('two_line_request_ticks'), wide_side=status.get('wide_lane_side'),
+                  wide_source=status.get('wide_lane_source'), wide_opening=status.get('wide_lane_opening'),
+                  wide_target_left_m=status.get('wide_lane_target_left_m'), wide_min_gap_m=status.get('wide_lane_min_gap_m'),
+                  wide_ticks=status.get('wide_lane_request_ticks'))
   except (ValueError, KeyError, TypeError, OSError):
     pass
   return None

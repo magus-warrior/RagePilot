@@ -79,6 +79,7 @@ class Boundary:
   direction: int  # +1 corrects right, away from a visible left line
   distance: float
   error: float
+  wide_span: float | None = None
 
 
 def apparent_widening(model, reference_width):
@@ -94,7 +95,7 @@ def apparent_widening(model, reference_width):
     return False
 
 
-def check_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M, *, confidence_floor=.90):
+def check_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M, *, confidence_floor=.90, require_wide=False):
   """Return the usable marking and the result of the one-line geometry checks."""
   try:
     if not 2.7 <= lane_width <= 3.6:
@@ -121,6 +122,8 @@ def check_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M, *, c
     widths = [sign*(b-a) for a, b in zip(line, weak)]
     if min(widths) < 2.7 or max(widths) > MAX_LANE_WIDTH_M or max(widths)-min(widths) > .35:
       return None, 'changing_width'
+    if require_wide and (min(widths) < 3.7 or max(widths)-min(widths) > .15 or max(lp, rp) < .85):
+      return None, 'changing_width'
     # Reserve room for the full possible displacement at every sample, even
     # though the controller only requests a small fraction on any given tick.
     required = [target_distance + max(0., target_distance-gap) for gap in gaps]
@@ -143,7 +146,7 @@ def check_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M, *, c
         return None, 'near_edge'
     opening = max(0., -sign*(line[1]-line[0]) / 5.)
     error = target_distance - max(max(gaps), gaps[0] + opening * max(12., 1.5*speed))
-    return Boundary(sign, gaps[0], max(0., error)), 'accepted'
+    return Boundary(sign, gaps[0], max(0., error), widths[0] if require_wide else None), 'accepted'
   except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
     return None, 'invalid_geometry'
 
@@ -159,6 +162,7 @@ class LineClearance:
 
   def reset(self):
     self.start = self.stamp = self.frame = self.last = self.measurement = None
+    self.min_span = self.max_span = None
     self.trim = 0.
 
   def update(self, boundary, now, stamp, frame, speed, allowed):
@@ -169,7 +173,19 @@ class LineClearance:
     if self.frame is not None:
       if (frame != self.frame and (frame != self.frame+1 or not .01 <= stamp-self.stamp <= .10)
           or frame == self.frame and stamp != self.stamp or boundary.direction != self.measurement.direction
+          or (self.measurement.wide_span is None) != (boundary.wide_span is None)
           or abs(boundary.distance-self.measurement.distance) > .10):
+        self.reset()
+        return 0., 'gated'
+    # A weak opposite marking may only veto clearance. Never let a trim
+    # from the preceding narrow lane carry through the opening.
+    if boundary.wide_span is not None:
+      span = boundary.wide_span
+      if self.min_span is None:
+        self.min_span = self.max_span = span
+      self.min_span = min(self.min_span, span)
+      self.max_span = max(self.max_span, span)
+      if self.max_span-self.min_span > .15:
         self.reset()
         return 0., 'gated'
     dt = 0. if self.last is None else now-self.last

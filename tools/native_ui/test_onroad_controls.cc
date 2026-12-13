@@ -299,6 +299,24 @@ int main(int argc, char **argv) {
   checkLaneConfidence();
   checkDriveIcons();
   checkDestinationSearch();
+  QJsonObject wide{{"path_recovery_enabled", true}, {"lane_confidence_pct", 70}, {"wide_lane_cue", "choose"}};
+  check(wideLaneHint(wide, .1, .86, .89).contains("Tug"), "Prompt only during a wide lane choice");
+  for (int side : {-1, 1}) {
+    wide["wide_lane_cue"] = side > 0 ? "left" : "right";
+    const auto label = wideLaneHint(wide, .2, .96, .93);
+    check(label.contains(side > 0 ? "Left selected" : "Right selected"), "Show controller selection");
+    check(!drive_status::icons(drive_status::Lane::Standby, drive_status::Speed::Lead, 160, label, true).isNull(), "Wide lane tile");
+    check(wideLaneHint(wide, .2, .84, .98).isEmpty() && wideLaneHint(wide, .1, .99, .84).isEmpty(), "Both lines required");
+    check(wideLaneHint(wide, 1.3, .96, .96).isEmpty() && wideLaneHint(wide, -.1, .96, .96).isEmpty(), "Expire old cue");
+  }
+  wide["wide_lane_opening"] = true;
+  check(wideLaneHint(wide, .2, .96, .97).contains("manually"), "A widening cannot confirm a branch");
+  wide["wide_lane_cue"] = "choose";
+  check(wideLaneHint(wide, .2, .96, .97).contains("opening"), "Early choice while paint separates");
+  wide["lane_confidence_pct"] = 90;
+  check(wideLaneHint(wide, .2, .88, .98).isEmpty(), "Honor higher lane confidence");
+  wide.remove("wide_lane_cue");
+  check(wideLaneHint(wide, .2, .99, .99).isEmpty(), "No old-controller prompt");
   QJsonObject nav{{"kind", "fork"}, {"source", "route"}, {"side", "right"}};
   QJsonObject health{{"onroad", true}, {"junction", nav}};
   check(junctionHint(health, .1).contains("right"), "Show the active route");

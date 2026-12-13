@@ -8,7 +8,8 @@ from bisect import bisect_right
 
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE
 from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
-from openpilot.selfdrive.toad_modeld.single_line_clearance import HALF_BODY_M, LaneWidth, LineClearance, apparent_widening, check_boundary
+from openpilot.selfdrive.toad_modeld.wide_lane import WideLaneChoice, WideLaneEvidence
+from openpilot.selfdrive.toad_modeld.single_line_clearance import HALF_BODY_M, TYPICAL_WIDTH_M, LaneWidth, LineClearance, apparent_widening, check_boundary
 
 
 PATH_RECOVERY_ENABLED = True
@@ -43,10 +44,11 @@ class Observation:
   evidence_only: bool = False
   track_lane: bool = False
   early_allowed: bool = False
+  wide_target_left_m: float = 0.
 
 
 class PathRecovery:
-  VERSION = 9
+  VERSION = 10
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -102,7 +104,7 @@ class PathRecovery:
 
   def update(self, obs):
     values = (obs.now, obs.model_time, obs.speed, obs.curvature, obs.lane_offset,
-              obs.path_bias, obs.lane_width, obs.confidence, obs.lane_slope, obs.lane_curvature)
+              obs.path_bias, obs.lane_width, obs.confidence, obs.lane_slope, obs.lane_curvature, obs.wide_target_left_m)
     valid = (all(math.isfinite(v) for v in values)
              and obs.geometry_valid and obs.active and not obs.override
              and not obs.lane_change and not obs.blinker
@@ -131,7 +133,11 @@ class PathRecovery:
     # The model can move closer to center without losing the lane evidence.
     # It must still agree on the side at all three lookaheads.
     path_threshold = self.PATH_RELEASE_BAND_M if self.confirmed or obs.track_lane else self.DEAD_BAND_M
-    lane_threshold = self.CENTER_TARGET_M if self.confirmed else self.DEAD_BAND_M
+    # On the paint side of the wide-lane reference, match the 3 cm
+    # clearance threshold. Keep ordinary centering thresholds for approach.
+    inside_gap = obs.wide_target_left_m * obs.lane_offset > 0.
+    center_target = 0. if inside_gap else self.CENTER_TARGET_M
+    lane_threshold = center_target if self.confirmed else (self.PATH_RELEASE_BAND_M if inside_gap else self.DEAD_BAND_M)
     persistent_bias = (abs(obs.lane_offset) > lane_threshold
                        and abs(obs.path_bias) > path_threshold
                        and obs.lane_offset * obs.path_bias < 0)
@@ -162,7 +168,7 @@ class PathRecovery:
     # the correction direction means the car is already heading into the lane.
     heading_distance = max(12., min(45., obs.speed * 1.5))
     closing_distance = max(0., -direction * obs.lane_slope) * heading_distance
-    lane_error = max(0., abs(obs.lane_offset) - self.CENTER_TARGET_M - closing_distance)
+    lane_error = max(0., abs(obs.lane_offset) - center_target - closing_distance)
     path_support = min(1., max(0., (abs(obs.path_bias) - self.DEAD_BAND_M) / self.DEAD_BAND_M))
     bias = lane_error * path_support
     if obs.track_lane:
@@ -176,7 +182,8 @@ class PathRecovery:
       if abs(obs.path_bias) < half_support:
         support = .5 * residual / (half_support - self.PATH_RELEASE_BAND_M)
         bias = max(bias, min(lane_error, residual) * support)
-    bound = min(self.MAX_CURVATURE, self.MAX_LAT_ACCEL / obs.speed**2)
+    accel_cap = .06 if obs.wide_target_left_m else self.MAX_LAT_ACCEL
+    bound = min(self.MAX_CURVATURE, accel_cap / obs.speed**2)
     response_distance = max(12., min(45., obs.speed * 1.25))
     target = direction * min(bound, 2 * bias / response_distance**2)
     step = min(self.CURVATURE_RATE, self.LAT_ACCEL_RATE / obs.speed**2) * dt
@@ -212,6 +219,7 @@ class LaneGeometry:
   lane_slope: float = 0.
   lane_curvature: float = 0.
   condition: str = "geometry_unavailable"
+  wide: WideLaneEvidence | None = None
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -249,7 +257,12 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     widths = [r - l for l, r in boundaries]
     # A widening or narrowing lane can indicate a merge or a fork even when
     # each individual width and the model's paint probabilities look plausible.
-    if any(not 2.6 <= width <= 4.2 for width in widths) or max(widths) - min(widths) > .35:
+    spread = max(widths) - min(widths)
+    strong = confidence >= .85 and max(uncertainty) <= .25
+    opening = (strong and min(widths) >= 2.7 and max(widths) <= 4.8 and widths[-1] >= 3.7
+               and widths[-1]-widths[0] > .15 and all(b >= a-.05 for a, b in zip(widths, widths[1:])))
+    rejected = any(not 2.6 <= width <= 4.2 for width in widths) or spread > .35
+    if rejected and not opening:
       return LaneGeometry(condition='changing_width')
     for index, (edge, std) in enumerate(zip(getattr(model, 'roadEdges', ()), getattr(model, 'roadEdgeStds', ()))):
       if index >= 2 or not math.isfinite(std) or not 0. <= std <= .35:
@@ -260,6 +273,16 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
              for distance, lane in zip(distances, boundaries)):
         return LaneGeometry(condition='edge_conflict')
     centers = [(l + r) * .5 for l, r in boundaries]
+    biases = tuple(sample(path, distances[i])-centers[i] for i in (2, 4, 5))
+    wide = None
+    if (strong and (opening or (min(widths) >= 3.7 and spread <= .15))
+        and abs(centers[0]+camera_offset) <= .50 and max(map(abs, biases)) <= .50
+        and (opening or max(map(abs, biases)) <= .03 or all(b*biases[-1] > 0. for b in biases[:2]))
+        and not (min(biases) < -1e-6 and max(biases) > 1e-6)):
+      wide = WideLaneEvidence(probabilities[0]-probabilities[1], *boundaries[0], opening,
+                              (widths[2], widths[4], widths[5]), biases)
+    if rejected:
+      return LaneGeometry(condition='changing_width', wide=wide)
     mean_y = sum(centers[:5])/5
     slope = sum((x-5.)*(y-mean_y) for x, y in zip(near, centers[:5]))/62.5
     # Fit a quadratic at the five evenly spaced near-field samples. The
@@ -269,7 +292,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     quadratic = sum(w*y for w, y in zip(quadratic_basis, centers)) / 546.875
     offset = mean_y - 5.*slope + 12.5*quadratic + camera_offset
     slope -= 10.*quadratic
-    bias = sample(path, lookahead)-centers[-1]
+    bias = biases[-1]
     if not all(math.isfinite(v) for v in (offset, bias, slope)):
       return LaneGeometry()
     # Lane-heading slopes here are small. Use the exact signed curvature.
@@ -277,11 +300,13 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     # A far point alone can lie on a different branch. Only retain a
     # correction when both intermediate path samples support the same side.
     condition = 'consistent'
-    if max(widths)-min(widths) > .25:
+    if spread > .25:
       condition = 'changing_width'
-    elif any((sample(path, near[i])-centers[i])*bias <= 0. for i in (2, 4)):
+    elif any(b*bias <= 0. for b in biases[:2]):
       condition = 'path_crossing'
-    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition)
+    if wide and (abs(offset) > .50 or (offset*bias > 0. and min(abs(offset), abs(bias)) > .03)):
+      wide = None
+    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -352,6 +377,9 @@ class ModelPathRecovery:
     self.recovery = PathRecovery()
     self.feedback = CamryCenteringFeedback()
     self.clearance = LineClearance()
+    self.wide = WideLaneChoice()
+    self.wide_target = 0.
+    self.wide_ticks = 0
     self.lane_width = LaneWidth()
     self.boundary = self.line_check = None
     self.single_ticks = self.paired_ticks = 0
@@ -365,13 +393,15 @@ class ModelPathRecovery:
 
   def update(self, model, *, speed, curvature, now, model_time, model_valid,
              enabled, active, override, blinker, limited=False, conditional=False, matched_output=False, clearance_allowed=False,
-             confidence_pct=90):
+             confidence_pct=90, driver_time=None, driver_torque=0.):
     pct = confidence_percent(confidence_pct) if conditional else 90
     if pct != self.confidence_pct:
       # Never carry a trim or a learned width across different acceptance rules.
       # Preserve the separate steering feedback history and diagnostic counters.
       self.confidence_pct = pct
       self.recovery = PathRecovery(pct)
+      self.wide.reset()
+      self.wide_target = 0.
       self.clearance.reset()
       self.lane_width = LaneWidth()
       self.frame = self.previous_stamp = self.previous_width = self.pause_start = None
@@ -400,11 +430,15 @@ class ModelPathRecovery:
       if conditional and self.geometry.condition == 'weak_lines':
         verified = self.lane_width.verified_at
         reference = self.lane_width.width if verified is not None and 0. <= model_time - verified <= 10. else None
-        if apparent_widening(model, reference):
+        widening = apparent_widening(model, reference)
+        if widening and not (clearance_allowed and matched_output):
           self.line_check = 'changing_width'
         elif clearance_allowed:
+          # A wider span can only regain away-from-paint clearance after
+          # independent checks of width, opposite edge and stable gap.
+          width = max(TYPICAL_WIDTH_M, self.lane_width.width) if widening else self.lane_width.width
           self.boundary, self.line_check = check_boundary(
-            model, speed, .04, self.lane_width.width, confidence_floor=self.recovery.confidence_floor)
+            model, speed, .04, width, confidence_floor=self.recovery.confidence_floor, require_wide=widening)
         if self.line_check == 'changing_width':
           self.corridor_condition = 'changing_width'
       if self.previous_stamp is not None and not 0. < model_time-self.previous_stamp <= .15:
@@ -418,7 +452,7 @@ class ModelPathRecovery:
       # Re-publishing a frame with a different timestamp cannot renew its evidence.
       self.corridor_condition = 'repeated_frame'
     geometry = self.geometry
-    # Veto only. Never synthesize a target from navigation or a steering gesture.
+    # Navigation is a veto only. A reported junction cannot acquire or inherit a side.
     condition = self.corridor_condition
     if not enabled:
       condition = 'disabled'
@@ -439,20 +473,48 @@ class ModelPathRecovery:
     else:
       self.pause_start = None
     paused = self.pause_start is not None and 0. <= now - self.pause_start < .10
+    allowed = (conditional and enabled and fresh and active and clearance_allowed and matched_output
+               and (not limited or paused) and not (blinker or lane_change or turning)
+               and self.corridor_condition in ('consistent', 'changing_width', 'path_crossing')
+               and 5. <= speed <= 35. and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE)
+    self.wide.update(geometry, frame, model_time, now, driver_time, driver_torque, override, allowed)
+    choosing = bool(self.wide.direction) or (self.wide.selected_at is not None and model_time <= self.wide.selected_at)
+    if choosing:
+      condition = 'driver'
+    # A tug selects a reference inside two markings. Only use it on a
+    # stable parallel section. A changing or conflicting path gets no trim.
+    target, bias = 0., geometry.path_bias
+    consistent = self.corridor_condition == 'consistent'
+    minimum_gap = max(TYPICAL_WIDTH_M, self.lane_width.width) * .5
+    if self.wide.ready and self.wide.side and not (override or choosing):
+      target, bias, consistent = self.wide.reference(geometry, minimum_gap)
+      if abs(geometry.lane_offset-target) > .50 or abs(bias) > .50:
+        # A distant reference cannot extend the ordinary correction range.
+        target, bias, consistent = 0., geometry.path_bias, self.corridor_condition == 'consistent'
+      if not limited:
+        condition = 'consistent' if consistent else 'path_crossing'
+    elif conditional and geometry.wide is not None and geometry.wide.opening:
+      consistent = False
+      if condition == 'consistent':
+        condition = 'changing_width'
+    if bool(target) != bool(self.wide_target) or target*self.wide_target < 0.:
+      self.recovery.reset()
+    self.wide_target = target
     trim, state = self.recovery.update(Observation(
       now=now, model_time=model_time, frame=frame, speed=speed, curvature=curvature,
-      lane_offset=geometry.lane_offset, path_bias=geometry.path_bias,
+      lane_offset=geometry.lane_offset-target, path_bias=bias, wide_target_left_m=target,
       lane_width=geometry.lane_width, confidence=geometry.confidence,
-      geometry_valid=geometry.valid and fresh and enabled and (not conditional or self.corridor_condition == 'consistent'),
-      active=active and (not limited or paused), override=override, evidence_only=paused,
+      geometry_valid=geometry.valid and fresh and enabled and (not conditional or consistent),
+      active=active and (not limited or paused), override=override or choosing, evidence_only=paused,
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
       early_allowed=clearance_allowed and matched_output,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
     # Mutually exclusive. A single marking never supplies a lane midpoint
     # or inherits confirmation or command history from two-line centering.
+    wide_clearance = self.boundary is not None and self.boundary.wide_span is not None
     single = (conditional and clearance_allowed and condition == 'weak_lines' and self.boundary is not None
-              and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE)
+              and (not wide_clearance or matched_output) and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE)
     gap_trim, gap_state = self.clearance.update(self.boundary, now, model_time, frame, speed, single)
     if single:
       trim, state = gap_trim, gap_state
@@ -464,10 +526,17 @@ class ModelPathRecovery:
         self.single_ticks += 1
       else:
         self.paired_ticks += 1
+        if target:
+          self.wide_ticks += 1
     self.status = {'path_recovery_version': PathRecovery.VERSION,
                    'lane_confidence_pct': self.confidence_pct, 'visible_line_check': self.line_check,
+                   'wide_lane_cue': self.wide.cue, 'wide_lane_request_ticks': self.wide_ticks,
+                   'wide_lane_opening': bool(geometry.wide and geometry.wide.opening),
+                   'wide_lane_side': {1: 'left', -1: 'right'}.get(self.wide.side),
+                   'wide_lane_source': 'tug' if self.wide.selected else ('stronger' if self.wide.automatic else None),
+                   'wide_lane_target_left_m': target, 'wide_lane_min_gap_m': minimum_gap if target else None,
                    'one_line_request_ticks': self.single_ticks, 'two_line_request_ticks': self.paired_ticks,
-                   'visible_line_target_m': self.lane_width.width * .5 if single else None,
+                   'visible_line_target_m': (minimum_gap if wide_clearance else self.lane_width.width * .5) if single else None,
                    'visible_line_gap_m': self.boundary.distance - HALF_BODY_M if single else None,
                    'conditional_centering': bool(conditional), 'centering_condition': condition,
                    'path_recovery_confirmed': bool(gap_trim) if single else self.recovery.confirmed,
