@@ -243,6 +243,7 @@ def test_camry_control_requests_center_correction_only_with_steering_authority(m
   monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: now))
   for i in range(61):
     now = 30. + i * .05
+    ctrl.camry_driver_time = now-.005
     ctrl.sm.logMonoTime['modelV2'] = round((now - .01) * 1e9)
     ctrl.sm.logMonoTime['carOutput'] = round((now - .005) * 1e9)
     scene.frameId = i
@@ -368,7 +369,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 10
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 11
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -623,6 +624,7 @@ def test_camry_single_line_control_and_immediate_veto(monkeypatch, sign, veto):
   monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: now))
   for i in range(171):
     now = 30. + i * .01
+    ctrl.camry_driver_time = now-.005
     m.frameId = i // 5
     ctrl.sm.logMonoTime = dict(modelV2=round((29.995 + m.frameId*.05)*1e9), carOutput=round((now-.005)*1e9),
                                liveCalibration=round((now-.2)*1e9), liveLocationKalman=round((now-.02)*1e9))
@@ -754,3 +756,126 @@ def test_camry_wide_choice_requires_live_vehicle_and_clear_junction(monkeypatch,
       assert side*request < 0.
       assert ctrl.starpilot_path_recovery.status['wide_lane_source'] == 'tug'
   assert not request and ctrl.starpilot_path_recovery.status['wide_lane_side'] is None
+
+
+def strong_step(r, m, tick, **changes):
+  m.frameId = tick//5
+  now = 10.005 + tick*.01
+  args = dict(speed=15., curvature=0., now=now, model_time=10.+m.frameId*.05, model_valid=True,
+              enabled=True, active=True, override=False, blinker=False, conditional=True, confidence_pct=70,
+              driver_time=now-.003, matched_output=True, clearance_allowed=True)
+  return r.update(m, **{**args, **changes})
+
+
+@pytest.mark.parametrize('speed', [5., 15., 25., 35.])
+def test_strong_corridor_starts_after_eight_fresh_frames_both_directions(speed):
+  results = []
+  for side in (-1, 1):
+    r, m = ModelPathRecovery(), model(offset=side*.24, path_bias=-side*.18)
+    out = [strong_step(r, m, i, speed=speed) for i in range(400)]
+    assert out[:35] == [0.]*35
+    assert all(0 < y*side <= min(.0015, .12/speed**2)+1e-12 for y in out[35:])
+    assert max(abs(x-y) for x, y in zip(out, out[1:])) <= .01*min(.0003, .045/speed**2)+1e-12
+    assert 24 <= r.status['strong_lane_early_ticks'] <= 30
+    results.append(out)
+  assert results[0] == pytest.approx([-y for y in results[1]])
+
+
+@pytest.mark.parametrize('case', ['std', 'at5', 'at10', 'width', 'narrow', 'driver_time', 'missing', 'stale',
+                                   'unclear', 'weak', 'slider', 'limit', 'driver', 'blink', 'turn', 'curve', 'center',
+                                   'width_drift', 'jump', 'recovering', 'edge', 'off', 'invalid', 'opposite'])
+def test_strong_corridor_refuses_shortcuts(case):
+  r = ModelPathRecovery()
+  for i in range(60):
+    m = model(offset=.24, path_bias=-.18)
+    args = {}
+    if case == 'std': m.laneLineStds[2] = .26
+    if case == 'at5': m.position.y[2] += .10
+    if case == 'at10': m.position.y[4] += .10
+    if case == 'width': m.laneLines[2].y[4] += .17
+    if case == 'narrow':
+      m.laneLines[1].y = [v+.32 for v in m.laneLines[1].y]
+      m.laneLines[2].y = [v-.32 for v in m.laneLines[2].y]
+    if case == 'driver_time': args['driver_time'] = 9.
+    if case == 'missing': args['driver_time'] = None
+    if case == 'stale': args['now'] = 11.+i*.01
+    if case == 'unclear': args['clearance_allowed'] = False
+    if case == 'weak': m.laneLineProbs[1] = .84
+    if case == 'slider':
+      args['confidence_pct'] = 90
+      m.laneLineProbs[1] = .89
+    if case == 'limit': args.update(limited=True, matched_output=False)
+    if case == 'driver': args['override'] = True
+    if case == 'blink': args['blinker'] = True
+    if case == 'turn': m.meta.turnDirection = 'left'
+    if case == 'curve': args['curvature'] = .0017
+    if case == 'center': m = model(offset=.08, path_bias=-.06)
+    if case == 'width_drift':
+      m.laneLines[2].y = [y+.024*(i//5) for y in m.laneLines[2].y]
+    if case == 'jump' and i >= 25: m = model(offset=.34, path_bias=-.26)
+    if case == 'recovering' and i >= 25: m = model(offset=.17, path_bias=-.14)
+    if case == 'edge':
+      m.roadEdges, m.roadEdgeStds = [m.position], [.1]
+    if case == 'off': args['active'] = False
+    if case == 'invalid': args['model_valid'] = False
+    if case == 'opposite': m.position.y[2] += .4
+    assert strong_step(r, m, i, **args) == args.get('curvature', 0.)
+  assert r.status['strong_lane_early_ticks'] == 0
+
+
+@pytest.mark.parametrize('case', ['driver','brake','turn','blink','geometry','junction','output','stale','switch','reversed'])
+def test_strong_response_cancels_immediately_and_forgets_evidence(case):
+  r, m = ModelPathRecovery(), model()
+  for i in range(50):
+    trim = strong_step(r, m, i)
+  assert trim > 0.
+  args = dict(driver=dict(override=True), brake=dict(active=False), blink=dict(blinker=True),
+              junction=dict(clearance_allowed=False), output=dict(limited=True, matched_output=False),
+              stale=dict(driver_time=8.), switch=dict(confidence_pct=90)).get(case, {})
+  if case == 'turn': m.meta.turnDirection = 'left'
+  if case == 'geometry': m.laneLines[1].y[2] -= .4
+  if case == 'reversed': m = model(offset=-.33, path_bias=.29)
+  assert strong_step(r, m, 50, **args) == 0.
+  assert not r.recovery.confirmed
+  assert not any(strong_step(r, model(), i) for i in range(51,85))
+
+
+@pytest.mark.parametrize('case', ['skip', 'repeat', 'stalled', 'duplicate_clock'])
+def test_strong_camera_timing(case):
+  r, m = ModelPathRecovery(), model()
+  for i in range(50):
+    if case == 'skip':
+      value = strong_step(r,m,i+5*int(i>=25))
+    elif case == 'repeat':
+      value = strong_step(r,m,i%5)
+    elif case == 'stalled':
+      value = strong_step(r,m,i,model_time=10.+i//5*.05-.08*int(i<25))
+    else:
+      value = strong_step(r,m,i,model_time=10.+i//5*.05-.05*int(i>=25))
+    assert not value
+
+
+@pytest.mark.parametrize('case', ['short', 'prolonged', 'large', 'stale', 'invalid', 'fault', 'repeated', 'bad_scale'])
+def test_feedback_break_never_keeps_a_command_and_requires_verified_recovery(case):
+  r, m = ModelPathRecovery(), model()
+  for i in range(78):
+    now = 10.005+i*.01
+    broken = 45 <= i < (53 if case == 'prolonged' else 47)
+    packet = camry_packet(100)
+    stamp = now-.004
+    if broken:
+      packet.toadPilotHighTorqueTargetCan = 180 if case == 'large' else 125
+      if case == 'stale': stamp -= .06
+      if case == 'repeated': stamp = 10.441
+      if case == 'invalid': packet.toadPilotSteerRequest = False
+      if case == 'bad_scale': packet.steer = .3
+    limit, pair, _ = r.feedback.check(packet, stamp, now, not (broken and case == 'fault'), False)
+    value = strong_step(r, m, i, matched_output=pair, limited=limit)
+    if i == 44: assert value > 0.
+    if broken:
+      assert limit and not pair and not value and not r.recovery.confirmed
+    if 45 <= i < 60: assert value == 0.
+    if i == 60 and case == 'short':
+      assert 0 < value <= .01*PathRecovery.LAT_ACCEL_RATE/15**2+1e-12
+    if case != 'short' and i >= 45:
+      assert value == 0.

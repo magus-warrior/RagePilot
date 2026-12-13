@@ -232,6 +232,7 @@ class Controls:
     self.logged_comm_issue = None
     self.not_running_prev = None
     self.steer_limited = False
+    self.camry_driver_time = None
     self.toadpilot_saturation_count = 0.0
     self.toadpilot_stop_go_event_sequence_seen = 0
     self.toadpilot_stop_go_publish_pending = False
@@ -871,7 +872,9 @@ class Controls:
   def _camry_path_curvature(self, CS, model, lateral_active):
     now = time.monotonic()
     output = self.sm['carOutput'].actuatorsOutput
-    valid = recovery_inputs_valid(self.sm, CS) and self.sm.all_checks(['carOutput'])
+    # data_sample may reuse CS_prev when the carState socket times out.
+    # Never let a cached steering or pedal sample confirm an offset.
+    valid = self.camry_driver_time is not None and recovery_inputs_valid(self.sm, CS) and self.sm.all_checks(['carOutput'])
     fault = getattr(CS, 'steerFaultTemporary', False) or getattr(CS, 'steerFaultPermanent', False)
     limited, paired, aligned = self.starpilot_path_recovery.feedback.check(
       output, self.sm.logMonoTime.get('carOutput', 0) * 1e-9, now, valid and not fault, self.steer_limited)
@@ -886,7 +889,7 @@ class Controls:
       override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited, conditional=True,
       matched_output=paired, clearance_allowed=clearance_allowed,
       confidence_pct=getattr(self, "lane_confidence_pct", 90),
-      driver_time=getattr(self, 'camry_driver_time', None), driver_torque=getattr(CS, 'steeringTorque', 0.),
+      driver_time=self.camry_driver_time, driver_torque=getattr(CS, 'steeringTorque', 0.),
     )
     status = self.starpilot_path_recovery.status
     status['centering_feedback_aligned'] = aligned

@@ -45,10 +45,11 @@ class Observation:
   track_lane: bool = False
   early_allowed: bool = False
   wide_target_left_m: float = 0.
+  strong_confirmed: bool = False
 
 
 class PathRecovery:
-  VERSION = 10
+  VERSION = 11
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -151,6 +152,10 @@ class PathRecovery:
       self.evidence_time = obs.model_time
     regular = obs.model_time - self.evidence_time >= self.CONFIRM_SECONDS
     early_ready = self._early_confirmation(obs, fresh_frame, skipped)
+    if (obs.strong_confirmed and obs.early_allowed and obs.track_lane and not skipped
+        and .15 <= abs(obs.lane_offset) and .10 <= abs(obs.path_bias) and obs.confidence >= .85
+        and 2.7 <= obs.lane_width <= 3.6 and obs.speed >= 5. and not obs.wide_target_left_m):
+      early_ready = True
     if not (regular or early_ready):
       self.trim = 0.
       self.confirmed = False
@@ -220,6 +225,7 @@ class LaneGeometry:
   lane_curvature: float = 0.
   condition: str = "geometry_unavailable"
   wide: WideLaneEvidence | None = None
+  strong_corridor: bool = False
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -306,21 +312,28 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
       condition = 'path_crossing'
     if wide and (abs(offset) > .50 or (offset*bias > 0. and min(abs(offset), abs(bias)) > .03)):
       wide = None
-    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide)
+    # The nearer path samples must independently support earlier centering.
+    strong_corridor = (strong and condition == 'consistent' and min(widths) >= 2.7 and max(widths) <= 3.6
+                       and spread <= .15 and all(abs(b) >= .10 for b in biases))
+    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide, strong_corridor)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
 
-def matched_camry_output(output, age):
-  """Compare the target and post-limit command from ONE Toyota control cycle."""
+def _camry_output_error(output, age):
+  """Absolute target versus returned command error in one fresh Toyota packet."""
   try:
     target, sent = output.toadPilotHighTorqueTargetCan, output.steerOutputCan
-    # Use the same 1% error tolerance as controlsd, in Toyota command units.
-    return (0. <= age <= .03 and output.toadPilotSteerRequest and
-            math.isfinite(target) and math.isfinite(sent) and abs(target - sent) <= .01 * TOYOTA_STEER_COMMAND_SCALE and
-            abs(target) < .8 * TOYOTA_STEER_COMMAND_SCALE and math.isfinite(output.steer) and abs(output.steer) < .8)
+    if (0. <= age <= .03 and output.toadPilotSteerRequest and math.isfinite(target) and math.isfinite(sent)
+        and abs(target) < .8 * TOYOTA_STEER_COMMAND_SCALE and math.isfinite(output.steer) and abs(output.steer) < .8):
+      return abs(target - sent) / TOYOTA_STEER_COMMAND_SCALE
   except (AttributeError, TypeError, ValueError):
-    return False
+    pass
+  return math.inf
+
+
+def matched_camry_output(output, age):
+  return _camry_output_error(output, age) <= .01
 
 
 class CamryCenteringFeedback:
@@ -334,6 +347,7 @@ class CamryCenteringFeedback:
     self.older = self.latest = None
     self.output_time = None
     self.previous_exact = self.previous_matched = False
+    self.can_keep_observation = False
     self.lag_start = None
 
   def record(self, stamp, steer, active):
@@ -344,8 +358,13 @@ class CamryCenteringFeedback:
 
   def check(self, output, stamp, now, valid, limited):
     advancing = self.output_time is None or stamp > self.output_time
-    matched = (valid and (advancing or stamp == self.output_time) and matched_camry_output(output, now - stamp)
-               and abs(output.steer * TOYOTA_STEER_COMMAND_SCALE - output.steerOutputCan) < .001)
+    error = _camry_output_error(output, now-stamp)
+    coherent = (valid and math.isfinite(error) and
+                abs(output.steer * TOYOTA_STEER_COMMAND_SCALE - output.steerOutputCan) < .001)
+    matched = coherent and (advancing or stamp == self.output_time) and error <= .01
+    # Only the camera history can survive a short, fresh tracking error.
+    # Never authorize a steering request using this looser comparison.
+    self.can_keep_observation = coherent and advancing and error <= .03
     paired = matched and self.previous_matched
     exact = False
     if matched and self.older is not None and self.output_time is not None:
@@ -370,12 +389,62 @@ class CamryCenteringFeedback:
     return not (advancing and matched) or (limited and not aligned), paired, aligned
 
 
+class StrongLaneConfirmation:
+  """Keep measured lane history separate from the steering command and ramp."""
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.frame = self.start = self.stamp = self.last = None
+    self.offset = self.min_width = self.max_width = 0.
+    self.frames = 0
+    self.unmatched = self.matched_since = None
+
+  def update(self, g, frame, stamp, now, allowed, paired, can_keep_observation):
+    if (not allowed or not g.strong_corridor or not .15 <= abs(g.lane_offset) <= .50
+        or not .10 <= abs(g.path_bias) <= .50 or g.lane_offset*g.path_bias >= 0.
+        or not 0. <= now-stamp <= .10 or (not paired and not can_keep_observation)
+        or (self.last is not None and not 0. < now-self.last <= .10)):
+      self.reset()
+      return False
+    self.last = now
+    # A brief mismatch erases all command history in PathRecovery. Keep
+    # only camera observations for up to 50 ms of fresh returns. Demand
+    # another 100 ms of paired feedback before using those observations.
+    if paired:
+      self.unmatched = None
+      if self.matched_since is None:
+        self.matched_since = now
+    else:
+      self.matched_since = None
+      if self.unmatched is None:
+        self.unmatched = now
+      elif now-self.unmatched >= .05-1e-6:
+        self.reset()
+        return False
+    if self.frame != frame:
+      if (self.frame is None or frame != self.frame+1 or not .01 <= stamp-self.stamp <= .10
+          or abs(g.lane_offset-self.offset) > .08 or abs(g.lane_offset) <= abs(self.offset)-.06
+          or g.lane_width > self.min_width+.15 or g.lane_width < self.max_width-.15):
+        self.frames = 0
+        self.start = stamp
+        self.offset = g.lane_offset
+        self.min_width = self.max_width = g.lane_width
+      self.min_width = min(self.min_width, g.lane_width)
+      self.max_width = max(self.max_width, g.lane_width)
+      self.frame, self.stamp = frame, stamp
+      self.frames += 1
+    return (self.frames >= 8 and stamp-self.start >= .35-1e-6 and paired and now-self.matched_since >= .10-1e-6)
+
+
 class ModelPathRecovery:
   """20 Hz geometry and persistent evidence, with a 100 Hz correction ramp."""
   def __init__(self):
     self.confidence_pct = 90
     self.recovery = PathRecovery()
     self.feedback = CamryCenteringFeedback()
+    self.strong_lane = StrongLaneConfirmation()
+    self.strong_ticks = 0
     self.clearance = LineClearance()
     self.wide = WideLaneChoice()
     self.wide_target = 0.
@@ -400,6 +469,7 @@ class ModelPathRecovery:
       # Preserve the separate steering feedback history and diagnostic counters.
       self.confidence_pct = pct
       self.recovery = PathRecovery(pct)
+      self.strong_lane.reset()
       self.wide.reset()
       self.wide_target = 0.
       self.clearance.reset()
@@ -412,7 +482,8 @@ class ModelPathRecovery:
     except (AttributeError, TypeError, ValueError):
       frame, lane_change, turning = -1, True, True
     fresh = (model_valid and math.isfinite(now) and math.isfinite(model_time)
-             and 0 <= now-model_time <= .2 and frame >= 0)
+             and 0 <= now-model_time <= .2 and frame >= 0
+             and (driver_time is None or 0. <= now-driver_time <= .05))
     if not enabled or not fresh:
       self.frame = None
       self.geometry = LaneGeometry()
@@ -500,6 +571,13 @@ class ModelPathRecovery:
     if bool(target) != bool(self.wide_target) or target*self.wide_target < 0.:
       self.recovery.reset()
     self.wide_target = target
+    strong_allowed = (conditional and enabled and active and fresh and clearance_allowed and consistent
+                      and not (override or choosing or blinker or lane_change or turning or target)
+                      and 5. <= speed <= 35. and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
+                      and driver_time is not None
+                      and (not limited or paused or not matched_output))
+    strong_confirmed = self.strong_lane.update(geometry, frame, model_time, now, strong_allowed,
+                                             matched_output, self.feedback.can_keep_observation)
     trim, state = self.recovery.update(Observation(
       now=now, model_time=model_time, frame=frame, speed=speed, curvature=curvature,
       lane_offset=geometry.lane_offset-target, path_bias=bias, wide_target_left_m=target,
@@ -507,7 +585,7 @@ class ModelPathRecovery:
       geometry_valid=geometry.valid and fresh and enabled and (not conditional or consistent),
       active=active and (not limited or paused), override=override or choosing, evidence_only=paused,
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
-      early_allowed=clearance_allowed and matched_output,
+      early_allowed=clearance_allowed and matched_output, strong_confirmed=strong_confirmed,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
     # Mutually exclusive. A single marking never supplies a lane midpoint
@@ -526,6 +604,8 @@ class ModelPathRecovery:
         self.single_ticks += 1
       else:
         self.paired_ticks += 1
+        if strong_confirmed and model_time-self.recovery.evidence_time < PathRecovery.EARLY_SECONDS:
+          self.strong_ticks += 1
         if target:
           self.wide_ticks += 1
     self.status = {'path_recovery_version': PathRecovery.VERSION,
@@ -535,6 +615,7 @@ class ModelPathRecovery:
                    'wide_lane_side': {1: 'left', -1: 'right'}.get(self.wide.side),
                    'wide_lane_source': 'tug' if self.wide.selected else ('stronger' if self.wide.automatic else None),
                    'wide_lane_target_left_m': target, 'wide_lane_min_gap_m': minimum_gap if target else None,
+                   'strong_lane_early_ticks': self.strong_ticks,
                    'one_line_request_ticks': self.single_ticks, 'two_line_request_ticks': self.paired_ticks,
                    'visible_line_target_m': (minimum_gap if wide_clearance else self.lane_width.width * .5) if single else None,
                    'visible_line_gap_m': self.boundary.distance - HALF_BODY_M if single else None,
