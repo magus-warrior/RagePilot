@@ -419,6 +419,71 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.assertEqual(output.toadPilotHighTorqueState, "stock")
     self.assertEqual(output.toadPilotHighTorqueHeadroomScale, 0.0)
 
+  def prepare_stationary_release(self):
+    self.CP.openpilotLongitudinalControl = True
+    self.CC.longActive = True
+    self.CC.latActive = False
+    self.car_state.standstill = self.car_state.canValid = True
+    self.car_state.vEgo = self.car_state.vEgoRaw = 0.
+    self.toggles.toadpilot_responsive_takeoff = True
+    self.controller.previous_long_control_state = car.CarControl.Actuators.LongControlState.stopping
+    self.controller.prev_accel = -2.
+    self.CC.actuators.accel = .18
+
+  def test_stationary_release_follows_small_request_without_adding_a_floor(self):
+    self.prepare_stationary_release()
+    for i in range(40):
+      out = self.update()
+      self.assertLessEqual(out.accel, .18001)
+      if i % 3 == 0:
+        self.assertAlmostEqual(out.accel, self.controller.prev_accel, places=5)
+    self.assertLess(self.controller.long_pid.i, 0.)
+    self.assertAlmostEqual(out.accel, .18, places=5)
+    # Even if the next state packet trails the stop request by a tick, the
+    # first nonpositive command uses the normal PID including its residual.
+    self.CC.actuators.accel = -.01
+    for _ in range(3):
+      out = self.update()
+    self.assertEqual(self.controller.standstill_release_until, 0)
+    self.assertLessEqual(out.accel, 0.)
+
+  def test_release_compensation_expires_and_cannot_rearm_without_a_stop(self):
+    self.prepare_stationary_release()
+    self.CC.actuators.accel = .5
+    for _ in range(42):
+      out = self.update()
+    self.assertAlmostEqual(out.accel, .5, places=5)
+    deadline = self.controller.standstill_release_until
+    self.assertEqual(deadline, 100)
+    for _ in range(63):
+      self.update()
+    self.assertLessEqual(self.controller.standstill_release_until, self.controller.frame)
+    self.controller.long_pid.i = -.1
+    self.assertLess(self.update().accel, .45)
+
+  def test_stationary_release_exits_immediately_on_interrupt(self):
+    self.prepare_stationary_release()
+    for owner, field, value in (
+      (self.car_state, 'gasPressed', True), (self.car_state, 'brakePressed', True),
+      (self.car_state, 'brakeHoldActive', True), (self.car_state, 'parkingBrake', True),
+      (self.car_state, 'canValid', False), (self.car_state, 'gearShifter', 'park'),
+      (self.car_state, 'standstill', False), (self.car_state, 'vEgo', .1),
+      (self.CC, 'longActive', False), (self.CC.actuators, 'accel', 0.),
+      (self.toggles, 'toadpilot_responsive_takeoff', False), (self.toggles, 'toadpilot_improved_stop_and_go', False),
+    ):
+      with self.subTest(field=field):
+        original = getattr(owner, field)
+        self.controller.previous_long_control_state = car.CarControl.Actuators.LongControlState.stopping
+        self.controller.prev_accel = -2.
+        self.update()
+        self.assertGreater(self.controller.standstill_release_until, self.controller.frame)
+        setattr(owner, field, value)
+        self.update()
+        self.assertEqual(self.controller.standstill_release_until, 0)
+        setattr(owner, field, original)
+        self.update()
+        self.assertEqual(self.controller.standstill_release_until, 0)
+
   def test_responsive_takeoff_catches_positive_request_after_zero_accel_transition(self):
     self.CP.openpilotLongitudinalControl = True
     self.CC.longActive = True

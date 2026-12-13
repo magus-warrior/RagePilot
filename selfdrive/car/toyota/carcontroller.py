@@ -354,6 +354,7 @@ class CarController(CarControllerBase):
     self.previous_long_control_state = LongCtrlState.off
     self.toadpilot_stop_go_release_active = False
     self.toadpilot_stop_release_latch = StopReleaseLatch()
+    self.standstill_release_until = 0
     # *** end long control state ***
 
     self.packer = CANPacker(dbc_name)
@@ -416,6 +417,16 @@ class CarController(CarControllerBase):
       self.toadpilot_stop_go_release_active = True
     elif not stop_go_launch_eligible:
       self.toadpilot_stop_go_release_active = False
+    # At rest the negative ramp is unwinding the previous hold. Integrating
+    # it as a tracking error rebuilds the braking bias just cleared above.
+    # Keep the PID running for immediate cancellation. Suppress its negative
+    # bias only during a verified stationary release, for at most one second.
+    if (not stop_go_launch_eligible or getattr(frogpilot_toggles, "toadpilot_responsive_takeoff", False) is not True or
+        not CS.out.canValid or not CS.out.standstill or abs(CS.out.vEgo) > .05 or CS.out.gearShifter != car.CarState.GearShifter.drive or
+        CS.out.gasPressed or CS.out.brakeHoldActive or CS.out.parkingBrake):
+      self.standstill_release_until = 0
+    elif released_from_stop and self.prev_accel < 0.0:
+      self.standstill_release_until = self.frame + round(1.0 / DT_CTRL)
     self.previous_long_control_state = actuators.longControlState
 
     self.hill_compensation.update(CC.orientationNED)
@@ -710,10 +721,14 @@ class CarController(CarControllerBase):
             getattr(frogpilot_toggles, 'toadpilot_hill_compensation', False) is True and
             self.CP.carFingerprint == CAR.TOYOTA_CAMRY_TSS2 and not stopping and
             not CS.out.gasPressed and not CS.out.brakePressed)
+          feedforward = pcm_accel_cmd
           pcm_accel_cmd = self.long_pid.update(error_future,
                                                speed=CS.out.vEgo,
-                                               feedforward=pcm_accel_cmd,
+                                               feedforward=feedforward,
                                                freeze_integrator=actuators.longControlState != LongCtrlState.pid)
+          if self.frame < self.standstill_release_until and self.long_pid.i < 0.0:
+            # Never add a launch floor or undo a downward pitch correction.
+            pcm_accel_cmd = max(pcm_accel_cmd, min(feedforward, self.prev_accel, actuators.accel))
         else:
           self.long_pid.reset()
 

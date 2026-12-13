@@ -42,14 +42,17 @@ class Observation:
   lane_curvature: float = 0.
   evidence_only: bool = False
   track_lane: bool = False
+  early_allowed: bool = False
 
 
 class PathRecovery:
-  VERSION = 8
+  VERSION = 9
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
   CONFIRM_SECONDS = 1.0
+  EARLY_SECONDS = .60
+  EARLY_FRAMES = 13  # 12 intervals at 20 Hz
   MAX_CURVATURE = .0015
   MAX_BASE_CURVATURE = .0015
   # In a moderate bend only trim an inside bias, with both lane lines
@@ -64,16 +67,38 @@ class PathRecovery:
     self.confidence_floor = confidence_percent(confidence_pct) / 100.
     self.previous_time = None
     self.previous_frame = None
+    self.reset()
+
+  def reset(self):
+    self.early_start = None
+    self.early_frames = 0
+    self.early_min_width = self.early_max_width = 0.
     self.evidence_time = None
     self.evidence_direction = 0
     self.confirmed = False
     self.trim = 0.
 
-  def reset(self):
-    self.evidence_time = None
-    self.evidence_direction = 0
-    self.confirmed = False
-    self.trim = 0.
+  def _early_confirmation(self, obs, fresh_frame, skipped):
+    """Advance the same ramp only for a large bias in a steady two-line lane."""
+    eligible = (obs.early_allowed and obs.track_lane and obs.speed >= 5. and
+                2.7 <= obs.lane_width <= 3.6 and obs.confidence >= .85 and
+                abs(obs.lane_offset) >= .15 and abs(obs.path_bias) >= .10)
+    if not eligible or skipped:
+      self.early_start = None
+      self.early_frames = 0
+    if eligible and fresh_frame:
+      # Also reject gradual widening across frames, even if each frame's
+      # individual corridor appears parallel.
+      if (self.early_start is None or obs.lane_width > self.early_min_width + .15 or
+          obs.lane_width < self.early_max_width - .15):
+        self.early_start = obs.model_time
+        self.early_frames = 0
+        self.early_min_width = self.early_max_width = obs.lane_width
+      self.early_min_width = min(self.early_min_width, obs.lane_width)
+      self.early_max_width = max(self.early_max_width, obs.lane_width)
+      self.early_frames += 1
+    return (self.early_start is not None and self.early_frames >= self.EARLY_FRAMES and
+            obs.model_time - self.early_start >= self.EARLY_SECONDS)
 
   def update(self, obs):
     values = (obs.now, obs.model_time, obs.speed, obs.curvature, obs.lane_offset,
@@ -96,6 +121,7 @@ class PathRecovery:
       self.previous_frame = obs.frame
       return 0., 'gated'
     fresh_frame = self.previous_frame is None or obs.frame > self.previous_frame
+    skipped = fresh_frame and self.previous_frame is not None and obs.frame != self.previous_frame + 1
     self.previous_frame = obs.frame
     # Only intervene when the car and the predicted path remain off-center on
     # the same side. A path already recovering toward center needs no trim.
@@ -117,13 +143,18 @@ class PathRecovery:
       self.reset()
       self.evidence_direction = direction
       self.evidence_time = obs.model_time
+    regular = obs.model_time - self.evidence_time >= self.CONFIRM_SECONDS
+    early_ready = self._early_confirmation(obs, fresh_frame, skipped)
+    if not (regular or early_ready):
+      self.trim = 0.
+      self.confirmed = False
     if obs.evidence_only:
       # The visual observation is still valid, but this tick has no steering
       # authority. Drop all trim and require a new unrestricted model frame.
       self.trim = 0.
       self.confirmed = False
       return 0., 'paused'
-    if fresh_frame and obs.model_time - self.evidence_time >= self.CONFIRM_SECONDS:
+    if fresh_frame and (regular or early_ready):
       self.confirmed = True
     if not self.confirmed:
       return self.trim, 'confirming'
@@ -415,6 +446,7 @@ class ModelPathRecovery:
       geometry_valid=geometry.valid and fresh and enabled and (not conditional or self.corridor_condition == 'consistent'),
       active=active and (not limited or paused), override=override, evidence_only=paused,
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
+      early_allowed=clearance_allowed and matched_output,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
     # Mutually exclusive. A single marking never supplies a lane midpoint

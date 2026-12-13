@@ -248,10 +248,13 @@ class LongitudinalPlanner:
     at zero when ACC takes over. Only correct that stale initial condition.
     The solver still computes the new target and all stopping constraints.
     """
-    previous = self.departure_reference
+    reference = self.departure_reference
     self.departure_reference = None
     departure = self.traffic_lead_departure
-    if (previous is None or not departure.confirmed or
+    if reference is None or not departure.confirmed:
+      return self.a_desired
+    previous, last_standstill, waiting_for_model = reference
+    if (not 0 < radar_time - last_standstill <= departure.MAX_SAMPLE_GAP_NS or
         not 0 < radar_time - departure.last_sample <= departure.MAX_SAMPLE_GAP_NS or
         radar_time - departure.first_sample >= departure.CONFIRM_NS + departure.MAX_RELEASE_NS):
       return self.a_desired
@@ -265,7 +268,7 @@ class LongitudinalPlanner:
         cs.gasPressed or cs.brakePressed or cs.brakeHoldActive or cs.parkingBrake or cs.leftBlinker or cs.rightBlinker or
         not controls.enabled or controls.longControlState != LongCtrlState.pid or
         not sm['frogpilotCarState'].trafficMode or
-        model.meta.laneChangeState != 'off' or not model.action.longitudinalValid or model.action.shouldStop or
+        model.meta.laneChangeState != 'off' or not model.action.longitudinalValid or
         not math.isfinite(model.action.desiredAcceleration) or model.action.desiredAcceleration <= 0. or
         not all(math.isfinite(v) and v > 0. for v in (previous, cs.aEgo, cc.actuators.accel, max_accel, fp.tFollow)) or
         not 0. <= self.a_desired < previous or not cs.vEgo < self.planned_cruise_speed < math.inf):
@@ -277,6 +280,13 @@ class LongitudinalPlanner:
       return self.a_desired
     room = STOP_DISTANCE + cs.vEgo * fp.tFollow
     if any(lead.status and (lead.dRel <= room or lead.vLead <= cs.vEgo or lead.aLeadK < 0.) for lead in leads):
+      return self.a_desired
+    # Wheel motion can precede the model clearing its stop by a few frames.
+    # Never alter the solution on those frames. Retry only while the same
+    # confirmed creep request still wins and the original stamp is fresh.
+    if model.action.shouldStop:
+      if waiting_for_model:
+        self.departure_reference = reference
       return self.a_desired
     return max(self.a_desired, min(previous, cs.aEgo, cc.actuators.accel, max_accel))
 
@@ -565,14 +575,21 @@ class LongitudinalPlanner:
     if creep_accel is not None:
       cruise_accel = (self.planned_cruise_speed - max(0.0, cs.vEgo)) / (self.CP.longitudinalActuatorDelay + DT_MDL)
       creep_target = min(creep_accel, cruise_accel, self.model_accel_limits[1])
-      # Consume on the next update only, and only after creep actually won.
-      if cs.standstill and (longitudinalPlan.shouldStop or longitudinalPlan.aTarget < creep_target):
-        self.departure_reference = creep_target
+      if longitudinalPlan.shouldStop or longitudinalPlan.aTarget < creep_target:
+        if cs.standstill:
+          self.departure_reference = (creep_target, radar_time, model.action.shouldStop)
+        elif self.departure_reference is not None:
+          previous, stamp, waiting_for_model = self.departure_reference
+          self.departure_reference = (min(previous, creep_target), stamp, waiting_for_model)
+      else:
+        self.departure_reference = None
       longitudinalPlan.aTarget = float(creep_target if longitudinalPlan.shouldStop else max(longitudinalPlan.aTarget, creep_target))
       longitudinalPlan.shouldStop = False
       longitudinalPlan.hasLead = True
       longitudinalPlan.longitudinalPlanSource = ('lead0' if self.lead_one.status and
                                                   self.lead_one.radarTrackId == self.traffic_lead_departure.track_id else 'lead1')
+    else:
+      self.departure_reference = None
 
     longitudinalPlan.allowBrake = True
     longitudinalPlan.allowThrottle = self.allow_throttle

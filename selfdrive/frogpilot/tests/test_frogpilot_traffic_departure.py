@@ -234,3 +234,57 @@ def test_no_handoff_when_interrupted(traffic_stop, reason):
     model.action.desiredAcceleration = -.1
   plan = step(8, stale=reason == 'stale_radar')
   assert plan.accels[0] < .1
+
+
+def test_model_clears_two_frames_after_wheel_motion(traffic_stop):
+  sm, step = prepare_handoff(traffic_stop)
+  model, cs = sm['modelV2'], sm['carState']
+  model.action.shouldStop = True
+  for i, (v, a) in enumerate([(.067, .00008), (.214, .008)]):
+    cs.vEgo, model.action.desiredAcceleration = v, a
+    p = step(8+i)
+    assert p.accels[0] < .3 and p.aTarget == pytest.approx(.5)
+  cs.vEgo = .312
+  model.action.shouldStop, model.action.desiredAcceleration = False, .023
+  p = step(10)
+  assert p.accels[0] == pytest.approx(.5, abs=.001)
+  assert not p.shouldStop
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import CONTROL_N_T_IDX
+  import numpy as np
+  assert step(11).accels[0] == pytest.approx(np.interp(.05, CONTROL_N_T_IDX, p.accels), abs=.001)
+
+
+@pytest.mark.parametrize('cause', ['expired', 'brake', 'gas', 'intervening_stop', 'negative', 'cut_in', 'stale', 'inactive'])
+def test_deferred_handoff_is_cancelled_on_interruption(traffic_stop, cause):
+  sm, step = prepare_handoff(traffic_stop)
+  model, cs, fp = sm['modelV2'], sm['carState'], sm['frogpilotPlan']
+  model.action.shouldStop = True
+  assert step(8).accels[0] < .1
+  if cause == 'brake': cs.brakePressed = True
+  if cause == 'gas': cs.gasPressed = True
+  if cause == 'intervening_stop': fp.forcingStop = True
+  if cause == 'negative': model.action.desiredAcceleration = -.01
+  if cause == 'inactive': sm['carControl'].longActive = False
+  if cause == 'cut_in':
+    sm['radarState'].leadTwo = sm['radarState'].leadOne
+    sm['radarState'].leadTwo.dRel = 4.8
+  step(9, stale=cause == 'stale')
+  cs.brakePressed = cs.gasPressed = fp.forcingStop = sm['radarState'].leadTwo.status = False
+  sm['carControl'].longActive = True
+  if cause == 'expired':
+    step(10)
+    step(11)
+  model.action.shouldStop, model.action.desiredAcceleration = False, .05
+  assert step(12 if cause == 'expired' else 10).accels[0] < .45
+
+
+def test_reappearing_stop_discards_handoff(traffic_stop):
+  sm, step = prepare_handoff(traffic_stop)
+  model, cs = sm['modelV2'], sm['carState']
+  cs.standstill, cs.vEgo = True, 0.
+  assert step(8).aTarget == pytest.approx(.5)
+  cs.standstill, cs.vEgo = False, .19
+  model.action.shouldStop = True
+  assert step(9).accels[0] < .3
+  model.action.shouldStop = False
+  assert step(10).accels[0] < .35

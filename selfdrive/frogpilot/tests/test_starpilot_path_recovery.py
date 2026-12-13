@@ -368,7 +368,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 8
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 9
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -640,3 +640,72 @@ def test_camry_single_line_control_and_immediate_veto(monkeypatch, sign, veto):
       assert ctrl.starpilot_path_recovery.status['path_recovery_active']
   assert request == 0.
   assert not ctrl.starpilot_path_recovery.status['path_recovery_active']
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+@pytest.mark.parametrize('speed', [6., 15., 30.])
+def test_early_conditional_response_needs_thirteen_frames_and_keeps_existing_limits(side, speed):
+  m = model(offset=.27*side, path_bias=-.22*side)
+  r = ModelPathRecovery()
+  previous = 0.
+  for tick in range(300):
+    m.frameId = tick // 5
+    trim = r.update(m, speed=speed, curvature=0., now=tick*.01+.005, model_time=m.frameId*.05, model_valid=True,
+                    enabled=True, active=True, override=False, blinker=False, conditional=True,
+                    matched_output=True, clearance_allowed=True, confidence_pct=70)
+    if tick < 60:
+      assert trim == 0.
+    else:
+      assert 0. < trim*side <= PathRecovery.MAX_LAT_ACCEL / speed**2 + 1e-12
+    assert abs(trim - previous) <= min(PathRecovery.CURVATURE_RATE, PathRecovery.LAT_ACCEL_RATE/speed**2)*.01 + 1e-12
+    previous = trim
+
+
+@pytest.mark.parametrize('interruption', ['wide', 'lower_confidence', 'missing_feedback', 'unclear_junction',
+                                          'skipped_frame', 'smaller_offset', 'weaker_path', 'approaching_center'])
+def test_early_confirmation_does_not_generalize_to_ordinary_or_ambiguous_evidence(interruption):
+  r = ModelPathRecovery()
+  m = model(offset=.14 if interruption == 'smaller_offset' else .27,
+            path_bias=-.09 if interruption == 'weaker_path' else -.22,
+            slope=-.02 if interruption == 'approaching_center' else 0.)
+  if interruption == 'wide':
+    for i, shift in [(1, -.3), (2, .3)]:
+      m.laneLines[i].y = [y+shift for y in m.laneLines[i].y]
+  for frame in range(21):
+    m.frameId = frame + int(interruption == 'skipped_frame' and frame >= 10)
+    m.laneLineProbs[1] = .84 if interruption == 'lower_confidence' and frame == 10 else .95
+    value = r.update(m, now=frame*.05, model_time=frame*.05, speed=15., curvature=0., model_valid=True,
+                     enabled=True, active=True, override=False, blinker=False, conditional=True, confidence_pct=70,
+                     matched_output=interruption != 'missing_feedback', clearance_allowed=interruption != 'unclear_junction')
+    if frame < 20 or interruption == 'approaching_center':
+      assert value == 0.
+    else:
+      assert value > 0.
+
+
+@pytest.mark.parametrize('reason', ['steering', 'limit', 'blink', 'widening', 'weaker_line', 'junction', 'path_crossing'])
+def test_early_trim_ends_immediately_on_conflict(reason):
+  m = model()
+  r = ModelPathRecovery()
+  options = dict(speed=15., curvature=0., enabled=True, active=True, model_valid=True, override=False,
+                 blinker=False, conditional=True, clearance_allowed=True, matched_output=True, confidence_pct=70)
+  for i in range(15):
+    m.frameId = i
+    assert (r.update(m, now=i*.05, model_time=i*.05, **options) > 0.) == (i >= 12)
+  if reason == 'steering': options['override'] = True
+  if reason == 'blink': options['blinker'] = True
+  if reason == 'limit': options['limited'] = True
+  if reason == 'junction': options['clearance_allowed'] = False
+  if reason == 'weaker_line': m.laneLineProbs[2] = .84
+  if reason == 'widening': m.laneLines[2].y[4] += .4
+  if reason == 'path_crossing': m.position.y[2] += .5
+  m.frameId += 1
+  assert r.update(m, now=.75, model_time=.75, **options) == 0.
+  assert not r.recovery.confirmed
+
+
+def test_gradual_widening_does_not_get_early_confirmation():
+  r = PathRecovery()
+  for frame in range(20):
+    obs = observation(frame*.05, lane_width=3.+frame*.024, speed=15., early_allowed=True, track_lane=True)
+    assert r.update(obs)[0] == 0.
