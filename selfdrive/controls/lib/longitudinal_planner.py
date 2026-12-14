@@ -76,7 +76,51 @@ def get_planned_cruise_speed(sm, CP, toggles):
   return min(speed if math.isfinite(speed) else road_speed, ceiling)
 
 
-def limit_accel_in_turns(v_ego, angle_steers, a_target, CP):
+def camry_pickup_allowance(sm, toggles, speed, cruise, angle, now):
+  """Additional straight-line acceleration budget for a rolling Sport launch."""
+  if not (getattr(toggles, 'toadpilot_responsive_takeoff', False) and
+          getattr(toggles, 'toadpilot_takeoff_style', None) == 'planner' and
+          getattr(toggles, 'acceleration_profile', None) == 2 and
+          getattr(toggles, 'human_acceleration', False) and not getattr(toggles, 'map_acceleration', True) and
+          2. < speed < 11. and speed + 5. < cruise <= 35. and abs(angle) < 6.):
+    return 0.
+
+  services = planner_required_services(False, False)
+  if not sm.all_checks(services) or not all(0 < sm.logMonoTime.get(k, 0) <= now and
+                                          now - sm.logMonoTime[k] <= (1_000_000_000 if k == 'liveParameters' else 100_000_000)
+                                          for k in services):
+    return 0.
+  cs, controls, model, fp = sm['carState'], sm['controlsState'], sm['modelV2'], sm['frogpilotPlan']
+  if not (controls.enabled and controls.longControlState == LongCtrlState.pid and sm['carControl'].longActive and
+          controls.personality == log.LongitudinalPersonality.aggressive and
+          not (controls.experimentalMode or controls.forceDecel or fp.forcingStop or fp.redLight or fp.stopSignConfirmed or
+               fp.mapStopActive or sm['frogpilotCarState'].forceCoast) and
+          cs.canValid and cs.gearShifter == 'drive' and not cs.standstill and
+          not (cs.gasPressed or cs.brakePressed or cs.brakeHoldActive or cs.parkingBrake or cs.leftBlinker or cs.rightBlinker) and
+          .5 < cs.aEgo < 2.5 and model.meta.laneChangeState == 'off' and model.meta.turnDirection == 'none' and
+          model.action.longitudinalValid and not model.action.shouldStop and
+          1. < model.action.desiredAcceleration < 5. and abs(model.action.desiredCurvature) < .002 and
+          1.7 < fp.maxAcceleration <= 3. and abs(fp.vCruise - cruise) < .05):
+    return 0.
+
+  # Keep the full standstill allowance plus at least a second of travel.
+  # Both published tracks must be pulling away, even if MPC selected cruise.
+  radar = sm['radarState']
+  weight = 1.
+  for lead in (radar.leadOne, radar.leadTwo):
+    if not lead.status:
+      continue
+    if not (lead.radar and lead.radarTrackId >= 0 and .95 <= lead.modelProb <= 1. and abs(lead.yRel) <= 1. and
+            0. < fp.tFollow <= 1. and STOP_DISTANCE + speed + 2. <= lead.dRel < 100. and
+            1. < lead.vLead - speed < 10. and 0. <= lead.aLeadK < 4.):
+      return 0.
+    weight = min(weight, lead.vLead - speed - 1.)
+  # Recover the portion of the earlier planner's launch budget usable by
+  # the Camry actuator. This is a ceiling for the solver, never a floor.
+  return .30 * weight * interp(speed, [2., 4., 9., 11.], [0., 1., 1., 0.])
+
+
+def limit_accel_in_turns(v_ego, angle_steers, a_target, CP, *, pickup=0.):
   """
   This function returns a limited long acceleration allowed, depending on the existing lateral acceleration
   this should avoid accelerating when losing the target in turns
@@ -85,6 +129,8 @@ def limit_accel_in_turns(v_ego, angle_steers, a_target, CP):
   # The lookup table for turns should also be updated if we do this
   a_total_max = interp(v_ego, _A_TOTAL_MAX_BP, _A_TOTAL_MAX_V)
   a_y = v_ego ** 2 * angle_steers * CV.DEG_TO_RAD / (CP.steerRatio * CP.wheelbase)
+  # Fade back to the stock turn budget before 0.3 m/s² of lateral demand.
+  a_total_max += pickup * interp(abs(a_y), [.1, .3], [1., 0.])
   a_x_allowed = math.sqrt(max(a_total_max ** 2 - a_y ** 2, 0.))
 
   return [a_target[0], min(a_target[1], a_x_allowed)]
@@ -436,7 +482,11 @@ class LongitudinalPlanner:
     if not experimental_mode:
       accel_limits = [sm['frogpilotPlan'].minAcceleration, sm['frogpilotPlan'].maxAcceleration]
       steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['liveParameters'].angleOffsetDeg
-      accel_limits_turns = limit_accel_in_turns(v_ego, steer_angle_without_offset, accel_limits, self.CP)
+      pickup = 0.
+      if (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl
+          and not (reset_state or radarless_model or self.fcw) and self.a_desired > 0.):
+        pickup = camry_pickup_allowance(sm, frogpilot_toggles, v_ego, v_cruise, steer_angle_without_offset, time.monotonic_ns())
+      accel_limits_turns = limit_accel_in_turns(v_ego, steer_angle_without_offset, accel_limits, self.CP, pickup=pickup)
     else:
       accel_limits = [ACCEL_MIN, ACCEL_MAX]
       accel_limits_turns = [ACCEL_MIN, ACCEL_MAX]
