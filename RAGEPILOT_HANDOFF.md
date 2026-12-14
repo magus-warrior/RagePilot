@@ -2,7 +2,19 @@
 
 **Mission** — Make Aggressive feel like an attentive human driver. Pull away promptly, keep accelerating through the midrange, and follow at a small, steady gap without surging or braking late. Center the car reliably in ordinary lanes. In a genuinely wide single lane, let the driver choose the left or right side and hold that position while clearance remains good. Default to center without a choice.
 
-## Start here
+## December 14 follow-up · v20 awaiting activation
+
+The next restart should load FrogPilotCamryTorque with centering version 20. The last observed manager was 38c0bd43 with v19. Check the boot ID, manager revision and live steering status before comparing runs. Keep Pop v2, 70% lane confidence, Aggressive and Sport for comparison. The new controller and planner changes have only run offline. Local measurements and rollback files are in /data/toadpilot/v19-drive-FImvFOi6/RESULTS.md and its sibling fix/rollback directory.
+
+- Measure both sides of ordinary lanes. Sustained bias can now be measured during steering ramp mismatches. Correction still requires a fresh exact return, a paired unrestricted tick and current clearance. On one fixed-input replay the supplement ran for 2.74 s instead of 1.21 s over 14,977 ticks. On the earlier capture the requests were identical. The peak change was small. Check actual lane response, driver input and steering return separately. Check the straight-road rebound filter against steering angle and returned torque.
+- No measured wide-lane choice was available. Synthetic tests cover a nearly centered path, both tug directions and cancellation on a real crossing. Check wide_lane_last_end for the most recent cancellation. The width and widening thresholds have not changed.
+- The driver marked gaps in slow traffic. None establishes a steady freeway target. The lightweight recorder now saves user_flag_ns when a fresh valid marker arrives during recording. Align to sample mono using seconds. Record both lead IDs and relative speeds around the mark.
+- Aggressive can advance the rising part of an existing acceleration plan by up to 50 ms after paired, opening radar observations beyond the full gap. The 1.0 s profile, distance allowances, Standard and Relaxed are unchanged. In simulation the opening gap fell by 0.55 m at 10 s. In one slower cut-in the simulated minimum fell by 0.20 m. Compare close approaches, cut-ins and lead braking as well as opening gaps before any further tuning.
+- The v19 lead launch reached 10 mph in 3.4 s with a request of 1.99 m/s². A clear launch and uninterrupted 40 and 45 mph times are still missing. The v20 Sport taper and stationary stop checks have no on-road evidence. Separate no-lead holds from releases behind a moving lead. The earlier close stop cannot be attributed to the left signal from the active planner evidence. Radar association at a target switch is also unresolved.
+
+## Earlier handoff · v19
+
+### Start here
 
 The device checkout is /data/openpilot. Publish this work to **origin/RagePilot**. The local branch is named ToadPilot and tracks a different remote branch. Use `git push origin HEAD:refs/heads/RagePilot` after confirming ancestry.
 
@@ -20,7 +32,7 @@ At handoff, the latest control revision was `d51590a6`. The running manager stil
 - The December 9 switch to FrogPilot longitudinal planning brought a 1.70 m/s² low-speed combined limit. In a reconstructed launch the previous StarPilot planner requested 2.21 at 10 mph. December 12, December 13 and the drive revision each requested 1.70. Historical settings and the earlier physical response are unverified.
 - `94e42837` delays the clear-road Sport taper, confirms stationary no-lead releases and adds v19 centering logic. Offline clear-road time from 10 m/s to 48 mph fell from 13.4 to 12.4 s with assumed 0.3 s lag. Steering replay gained only one 10 ms request in 36,485 cycles. The outside-bend change was exercised on synthetic geometry only.
 - `d51590a6` restores rolling pickup up to the Camry's existing 2.00 m/s² command limit for eligible straight, clear or confirmed opening-lead conditions. Two reconstructed departures reached 1.97 and 1.96 near 10 mph. The solver can still choose less. The installed focused suite passed 126 tests. Physical improvement remains unverified.
-- At 13:06:07.35 the planner began slowing. No driver brake press was recorded. The stop scene appeared by 13:06:07.39 and the final hold flag at 13:06:23.65. The earlier stop adjustment excluded the active left signal. The close finish remains open. The separate two-frame release pulse was suppressed in replay.
+- At 13:06:07.35 the planner began slowing. No driver brake press was recorded. The stop scene appeared by 13:06:07.39 and the final hold flag at 13:06:23.65. The cause of the close finish remains open. The separate two-frame release pulse was suppressed in replay.
 - At 13:11:33 the planner followed a slower radar return. There was no driver braking or stop flag. Compare the new raw vision and fused lead records by model timestamp before judging the association. Radar filtering stayed unchanged.
 
 ## Evidence on the device

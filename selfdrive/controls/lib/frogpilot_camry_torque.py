@@ -28,6 +28,30 @@ LOW_SPEED_Y = [15, 13, 10, 5]
 
 MAX_LAT_JERK_UP = 2.5            # m/s^3
 
+
+class SteeringRebound:
+  """Damp an isolated small rebound in same-direction torque on a straight road."""
+
+  def __init__(self):
+    self.previous = self.older = None
+
+  def update(self, steer, eligible):
+    older, previous = self.older, self.previous
+    if not eligible or not 0. < abs(steer) < .5:
+      self.previous = self.older = None
+      return steer
+    self.older, self.previous = previous, steer
+    if older is None or previous * steer <= 0. or older * steer <= 0.:
+      return steer
+    # Never increase the fresh request or delay a reduction or sign change.
+    # Use the raw samples so sustained ramps and steady torque pass through.
+    fall = abs(older) - abs(previous)
+    rise = abs(steer) - abs(previous)
+    if not (0. < fall <= .03 and 0. < rise <= .03):
+      return steer
+    return math.copysign(abs(steer) - min(.005, .5*fall, .5*rise), steer)
+
+
 class FrogPilotCamryTorque(LatControl):
   def __init__(self, CP, CI):
     super().__init__(CP, CI)
@@ -35,6 +59,7 @@ class FrogPilotCamryTorque(LatControl):
     self.torque_params = CP.lateralTuning.torque
     # FrogPilot's linear Toyota tuning uses ki=0.3; the host's legacy controller uses 0.1.
     self.pid = PIDController(self.torque_params.kp, 0.3, rate=1/self.dt)
+    self.rebound = SteeringRebound()
     self.driver_hold_frames = 0
     self.driver_direction = 0.
     self.return_limit = None
@@ -162,6 +187,12 @@ class FrogPilotCamryTorque(LatControl):
       pid_log.saturated = bool(self._check_saturation(self.steer_max - abs(output_torque) < 1e-3, CS, steer_limited_by_safety, curvature_limited))
 
     # TODO left is positive in this convention
-    steer = self.yield_to_driver(-output_torque, active, CS, lat_delay)
+    steady = (active and 22. <= CS.vEgo <= 35. and not curvature_limited and
+              getattr(CS, 'canValid', False) and not (CS.steerFaultTemporary or CS.steerFaultPermanent) and
+              abs(desired_curvature)*CS.vEgo**2 <= .5 and abs(getattr(CS, 'steeringRateDeg', math.inf)) <= 6. and
+              not (CS.steeringPressed or self.driver_hold_frames or self.return_limit is not None) and
+              not (CS.leftBlinker or CS.rightBlinker or CS.brakePressed or CS.gasPressed) and
+              model_data is not None and str(model_data.meta.laneChangeState) == 'off' and str(model_data.meta.turnDirection) == 'none')
+    steer = self.yield_to_driver(self.rebound.update(-output_torque, steady), active, CS, lat_delay)
     pid_log.output = float(steer)
     return float(steer), 0.0, pid_log

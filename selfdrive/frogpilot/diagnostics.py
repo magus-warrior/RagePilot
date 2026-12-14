@@ -78,6 +78,8 @@ def recovery_snapshot(params_memory, now):
                   two_line_ticks=status.get('two_line_request_ticks'), strong_early_ticks=status.get('strong_lane_early_ticks'),
                   retained_ticks=status.get('retained_lane_ticks'), outside_ticks=status.get('outside_bend_ticks'),
                   outside_margin=status.get('outside_bend_margin'),
+                  persistent_ticks=status.get('persistent_lane_ticks'), persistent_frames=status.get('persistent_lane_frames'),
+                  wide_end=status.get('wide_lane_last_end'),
                   wide_side=status.get('wide_lane_side'), wide_cue=status.get('wide_lane_cue'),
                   paired=status.get('centering_paired'), strong_frames=status.get('strong_lane_frames'),
                   wide_source=status.get('wide_lane_source'), wide_opening=status.get('wide_lane_opening'),
@@ -94,7 +96,7 @@ def radar_leads(sm, now):
     return None
   radar = sm['radarState']
   return [dict(slot=slot, model_ns=radar.mdMonoTime, track=lead.radarTrackId, radar=lead.radar, gap=finite(lead.dRel),
-               lateral=finite(lead.yRel), speed=finite(lead.vLead), accel=finite(lead.aLeadK),
+               lateral=finite(lead.yRel), relative_speed=finite(lead.vRel), speed=finite(lead.vLead), accel=finite(lead.aLeadK),
                tau=finite(lead.aLeadTau), probability=finite(lead.modelProb))
           for slot, lead in enumerate((radar.leadOne, radar.leadTwo)) if lead.status]
 
@@ -116,6 +118,16 @@ def vision_leads(sm, now):
   return results
 
 
+def user_flag_time(sm, now):
+  # The sidebar publishes a single event. Keep its original clock so the
+  # nearest preceding and following samples can both be located.
+  if sm.updated.get('userFlag') and sm.valid.get('userFlag'):
+    stamp = sm.logMonoTime.get('userFlag', 0)
+    if stamp > 0 and 0. <= now - stamp * 1e-9 <= .5:
+      return stamp
+  return None
+
+
 def driving_sample(sm, now, cs=None, confidence_pct=90):
   if cs is None:
     cs = sm['carState']
@@ -125,6 +137,7 @@ def driving_sample(sm, now, cs=None, confidence_pct=90):
   return dict(t=round(time.time(), 3), mono=round(now, 3), speed=finite(cs.vEgo),
     lane=lane_position(model), path_evidence=path_evidence(sm, now, cs.vEgo, confidence_pct),
     left_blinker=bool(cs.leftBlinker), right_blinker=bool(cs.rightBlinker),
+    standstill=bool(cs.standstill), wheel_speed_mps=finite(cs.vEgoRaw),
     accel=finite(cs.aEgo), steering_pressed=bool(cs.steeringPressed), brake_pressed=bool(cs.brakePressed),
     steering_angle_deg=finite(cs.steeringAngleDeg), driver_torque=finite(cs.steeringTorque),
     requested_curvature=finite(controls.desiredCurvature),
@@ -156,6 +169,7 @@ def driving_sample(sm, now, cs=None, confidence_pct=90):
     map_stop_distance_m=finite(fp_plan.mapStopDistance) if fp_plan is not None and fp_plan.mapStopActive else None,
     map_turn_speed_mps=finite(fp_plan.mtscSpeed) if fp_plan is not None else None,
     vision_turn_speed_mps=finite(fp_plan.vtscSpeed) if fp_plan is not None else None,
+    cruise_limit_mps=finite(controls.vCruise / 3.6),
     planned_cruise_speed_mps=finite(fp_plan.vCruise) if fp_plan is not None else None,
     traffic_mode=bool(sm['frogpilotCarState'].trafficMode) if sm.alive['frogpilotCarState'] and sm.valid['frogpilotCarState'] else None,
     model_ms=finite(model.modelExecutionTime * 1000), frame_drop_percent=finite(model.frameDropPerc))
@@ -318,7 +332,7 @@ def main():
   from openpilot.selfdrive.frogpilot.toadpilot import read_toadpilot_config
   sm = messaging.SubMaster(['deviceState', 'carControl', 'carOutput', 'controlsState',
                             'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates', 'radarState',
-                            'navInstruction', 'liveLocationKalman'], frequency=5)
+                            'navInstruction', 'liveLocationKalman', 'userFlag'], frequency=5)
   junctions = Junctions()
   junction = None
   shadow = None
@@ -365,6 +379,9 @@ def main():
         if onroad and recording_enabled and healthy:
           recovery = recovery_snapshot(params_memory, time.time())
           sample = driving_sample(sm, time.monotonic(), cs, (recovery or {}).get('confidence_pct', 90))
+          flag_time = user_flag_time(sm, time.monotonic())
+          if flag_time is not None:
+            sample['user_flag_ns'] = flag_time
           sample['junction'] = junction
           sample['recovery'] = recovery
           if window is not None and 0 <= start - window['end_mono'] <= .15:

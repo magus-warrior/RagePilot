@@ -106,7 +106,10 @@ def camry_pickup_allowance(sm, toggles, speed, cruise, angle, now):
   # Keep the full standstill allowance plus at least a second of travel.
   # Both published tracks must be pulling away, even if MPC selected cruise.
   radar = sm['radarState']
-  weight = 1.
+  # Taper at the eligibility edges so small changes in the steering angle
+  # or predicted path need not remove the entire allowance in one frame.
+  weight = min(1., 6. - abs(angle), (.002 - abs(model.action.desiredCurvature)) / .0005,
+               4. * (model.action.desiredAcceleration - 1.), cruise - speed - 5.)
   for lead in (radar.leadOne, radar.leadTwo):
     if not lead.status:
       continue
@@ -114,7 +117,7 @@ def camry_pickup_allowance(sm, toggles, speed, cruise, angle, now):
             0. < fp.tFollow <= 1. and STOP_DISTANCE + speed + 2. <= lead.dRel < 100. and
             1. < lead.vLead - speed < 10. and 0. <= lead.aLeadK < 4.):
       return 0.
-    weight = min(weight, lead.vLead - speed - 1.)
+    weight = min(weight, lead.vLead - speed - 1., lead.dRel - (STOP_DISTANCE + speed + 2.))
   # Recover the portion of the earlier planner's launch budget usable by
   # the Camry actuator. This is a ceiling for the solver, never a floor.
   return .30 * weight * interp(speed, [2., 4., 9., 11.], [0., 1., 1., 0.])
@@ -300,6 +303,24 @@ def freeway_follow_history(leads, previous_speeds, speed, follow_time, min_accel
       braking = min(braking, max(min_accel, -2.4) * closing * near * severity)
   scale = interp(speed, [22., 25.], [0., 1.])
   return (braking * scale, release * scale) if seen else (0., 0.)
+
+
+def freeway_opening_weight(leads, speed):
+  """Measure how strongly all tracked leads are pulling away beyond the full gap."""
+  if not 22. < speed <= 35. or not leads[0].status:
+    return 0.
+  weight = interp(speed, [22., 25.], [0., 1.])
+  for lead in leads:
+    if not lead.status:
+      continue
+    if not (freeway_radar_track(lead) is not None and 0. <= lead.aLeadK < 3.
+            and lead.vLead > speed and 0. < lead.vRel < 4.
+            and abs(lead.vRel - (lead.vLead - speed)) <= .3):
+      return 0.
+    surplus = lead.dRel - (speed + STOP_DISTANCE)
+    opening = min(lead.vRel, lead.vLead - speed)
+    weight = min(weight, clip(surplus / 2., 0., 1.), interp(opening, [.4, 1.2, 3., 4.], [0., 1., 1., 0.]))
+  return weight
 
 
 class StandstillRelease:
@@ -606,6 +627,7 @@ class LongitudinalPlanner:
       model_release = interp(model.action.desiredAcceleration, [-.55, -.25], [0., 1.])
       release_weight = traffic_blend * model_release * opening_lead_relief((self.lead_one, self.lead_two), v_ego, fp.tFollow, STOP_DISTANCE)
 
+    opening_weight = 0.
     previous = self.freeway_radar
     self.freeway_radar = None
     if (radar_follow and v_ego > 22. and fp.trafficModeBlend == 0. and mpc_headway == 1.
@@ -616,15 +638,35 @@ class LongitudinalPlanner:
       tracks = tuple(freeway_radar_track(lead) for lead in leads)
       # A single acceleration spike must not trigger the early braking ramp.
       slowing = tuple(lead.vLead if lead.status and lead.aLeadK < -1.5 else None for lead in leads)
-      self.freeway_radar = radar_time, tracks, slowing
+      # Preserve the full standstill allowance before considering a change.
+      # A new track, stale frame or veto resets the opening confirmation.
+      tracking_speed = max(v_ego, self.v_desired_filter.x)
+      opening = 0.
+      now = time.monotonic_ns()
+      if (self.allow_throttle and 0. <= self.a_desired < self.model_accel_limits[1] and model.action.desiredAcceleration >= 0.
+          and abs(model.action.desiredCurvature) * tracking_speed**2 < .5 and not cs.steeringPressed
+          and all(0 < sm.logMonoTime.get(k, 0) <= now and now - sm.logMonoTime[k] <= 100_000_000
+                  for k in ('radarState', 'modelV2', 'carState', 'carControl', 'controlsState', 'frogpilotPlan', 'frogpilotCarState'))
+          and v_cruise > tracking_speed + .5 and self.model_accel_limits[1] > 0.
+          and not sm['frogpilotCarState'].forceCoast and model.meta.turnDirection == 'none'):
+        opening = freeway_opening_weight(leads, tracking_speed)
+      self.freeway_radar = radar_time, tracks, slowing, opening
       if (previous and tracks[0] is not None and previous[1] == tracks
           and 0 < radar_time - previous[0] <= 100_000_000):
+        opening_weight = min(previous[3], opening)
         # Only unwind mild residual braking. Never request propulsion here.
         release = (self.allow_throttle and -.25 <= self.a_desired < 0. and model.action.desiredAcceleration >= -.1
                    and v_cruise > v_ego + .5 and self.model_accel_limits[1] > 0. and not sm['frogpilotCarState'].forceCoast)
         traffic_braking_target, release_weight = freeway_follow_history(
-          leads, previous[2], max(v_ego, self.v_desired_filter.x), mpc_headway, fp.minAcceleration, release)
+          leads, previous[2], tracking_speed, mpc_headway, fp.minAcceleration, release)
     ramp_fraction = 1.0 - immediate_target / traffic_braking_target if traffic_braking_target < 0.0 else 0.0
+    if opening_weight > 0. and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
+      # Advance only an existing rising acceleration plan by at most one
+      # extra model tick. Leave the current state and braking plans intact.
+      history = self.mpc.prev_a
+      future = np.interp(T_IDXS_MPC + DT_MDL, T_IDXS_MPC, history)
+      advance = np.clip(future - history, 0., .025)
+      self.mpc.prev_a = history + opening_weight * np.where((T_IDXS_MPC > 0.) & (history >= 0.), advance, 0.)
     self.mpc.update(self.lead_one, self.lead_two, v_cruise, x, v, a, j, radarless_model, mpc_headway,
                     sm['frogpilotCarState'].trafficMode, personality=controls.personality,
                     use_moving_profile_gap=use_moving_profile_gap, traffic_gap_blend=traffic_gap_blend,
@@ -674,7 +716,7 @@ class LongitudinalPlanner:
 
     longitudinalPlan = plan_send.longitudinalPlan
     longitudinalPlan.modelMonoTime = sm.logMonoTime['modelV2']
-    longitudinalPlan.processingDelay = (plan_send.logMonoTime / 1e9) - sm.logMonoTime['modelV2']
+    longitudinalPlan.processingDelay = (plan_send.logMonoTime - sm.logMonoTime['modelV2']) / 1e9
     longitudinalPlan.solverExecutionTime = self.mpc.solve_time
 
     longitudinalPlan.speeds = self.v_desired_trajectory.tolist()
@@ -761,7 +803,8 @@ class LongitudinalPlanner:
     holding = self.stop_release.update(
       active=stationary, valid=plan_send.valid and cs.canValid and 0 <= plan_send.logMonoTime - stamp <= 150_000_000,
       stamp=stamp, model_stop=controls.experimentalMode, should_stop=longitudinalPlan.shouldStop,
-      cruise=not (controls.forceDecel or fp.forcingStop or fp.mapStopActive or fp.stopSignConfirmed)
+      cruise=self.allow_throttle and not (controls.forceDecel or fp.forcingStop or fp.redLight or fp.mapStopActive or fp.stopSignConfirmed)
+      and not (model.action.longitudinalValid and model.action.shouldStop)
       and math.isfinite(longitudinalPlan.aTarget) and longitudinalPlan.aTarget > 0.)
     if holding:
       longitudinalPlan.shouldStop = True

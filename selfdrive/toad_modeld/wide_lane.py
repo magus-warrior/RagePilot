@@ -30,11 +30,14 @@ class WideLaneChoice:
     # veto. A side, gesture or steering reference may never survive one.
     self.ordinary = deque(maxlen=self.FRAME_COUNT)
     self.offer_start = None
+    self.last_end = None
     self.ordinary_width = 0.
     self.ordinary_stamp = None
     self.reset()
 
-  def reset(self):
+  def reset(self, reason=None):
+    if reason is not None and (self.selected or self.opened is not None):
+      self.last_end = dict(reason=reason, side={1: 'left', -1: 'right'}.get(self.selected), mono=self.previous)
     self.frames.clear()
     self.minimum_gap = 0.
     self.first = self.opened = self.previous = self.neutral = None
@@ -125,18 +128,28 @@ class WideLaneChoice:
         self.ordinary_stamp = None
     evidence = geometry.wide
     recent = self.ordinary_stamp is not None and 0. <= stamp-self.ordinary_stamp <= self.MAX_BASELINE_AGE_S
-    if (not allowed or evidence is None or evidence.opening or not geometry.valid
-        or (not self.selected and not recent)
-        or not self.MIN_WIDTH_M <= evidence.min_width <= evidence.max_width <= 4.2
-        or evidence.min_width < self.ordinary_width + self.MIN_WIDENING_M - 1e-6
-        or driver_time is None or not math.isfinite(torque)
-        or not 0. <= now - driver_time <= .05 or not 0. <= now - stamp <= .15
-        or (self.previous is not None and not .001 <= driver_time - self.previous <= .05)):
-      self.reset()
+    reason = None
+    if not allowed:
+      reason = 'control_or_clearance'
+    elif not geometry.valid or evidence is None:
+      reason = 'geometry'
+    elif evidence.opening:
+      reason = 'opening'
+    elif not self.selected and not recent:
+      reason = 'baseline_expired'
+    elif (not self.MIN_WIDTH_M <= evidence.min_width <= evidence.max_width <= 4.2 or
+          evidence.min_width < self.ordinary_width + self.MIN_WIDENING_M - 1e-6):
+      reason = 'width'
+    elif (driver_time is None or not math.isfinite(torque) or
+          not 0. <= now - driver_time <= .05 or not 0. <= now - stamp <= .15 or
+          (self.previous is not None and not .001 <= driver_time - self.previous <= .05)):
+      reason = 'input_timing'
+    if reason is not None:
+      self.reset(reason)
       return
     self.previous = driver_time
     if not self.observe(frame, stamp, evidence):
-      self.reset()
+      self.reset('unstable_or_skipped')
       return
     # The learned ordinary width expires after ten seconds. Its expiry
     # must never move a live side reference closer to the marking.
@@ -151,7 +164,7 @@ class WideLaneChoice:
       return
     if self.selected or driver_time-self.opened > self.WINDOW_S:
       if pressed:
-        self.reset()
+        self.reset('driver')
       elif self.ack_until is not None and driver_time <= self.ack_until:
         self.cue = 'left' if self.selected > 0 else 'right'
       self.direction = 0
@@ -178,6 +191,6 @@ class WideLaneChoice:
       self.direction = 1 if torque > 0. else -1
       self.start = driver_time
     if torque*self.direction <= 0. or driver_time-self.start > .45+1e-6:
-      self.reset()
+      self.reset('gesture')
     elif pulse and driver_time-self.start >= .03-1e-6:
       self.sustained = True

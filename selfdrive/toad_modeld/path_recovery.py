@@ -49,10 +49,11 @@ class Observation:
   strong_confirmed: bool = False
   keep_early_measurement: bool = False
   outside_margin: float = 0.
+  verified_frame: bool = False
 
 
 class PathRecovery:
-  VERSION = 19
+  VERSION = 20
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -205,7 +206,9 @@ class PathRecovery:
       self.trim = 0.
       self.confirmed = False
       return 0., 'paused'
-    if fresh_frame and (regular or early_ready):
+    # Feedback can settle on a later control tick of a new camera frame.
+    # Only the separately verified one-second history can use that frame.
+    if (fresh_frame and (regular or early_ready)) or (obs.verified_frame and early_ready):
       self.confirmed = True
     if not self.confirmed:
       return self.trim, 'confirming'
@@ -327,10 +330,14 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     centers = [(l + r) * .5 for l, r in boundaries]
     biases = tuple(sample(path, distances[i])-centers[i] for i in (2, 4, 5))
     wide = None
+    # A centred path can straddle the midpoint by millimetres. Apply
+    # the existing neutral band to all three samples together. A real
+    # crossing still vetoes a side, including after a tug.
+    neutral = max(map(abs, biases)) <= PathRecovery.PATH_RELEASE_BAND_M
     if (strong and (opening or (min(widths) >= 3.7 and spread <= .15))
         and abs(centers[0]+camera_offset) <= .50 and max(map(abs, biases)) <= .50
-        and (opening or max(map(abs, biases)) <= .03 or all(b*biases[-1] > 0. for b in biases[:2]))
-        and not (min(biases) < -1e-6 and max(biases) > 1e-6)):
+        and (opening or neutral or all(b*biases[-1] > 0. for b in biases[:2]))
+        and (neutral or not (min(biases) < -1e-6 and max(biases) > 1e-6))):
       wide = WideLaneEvidence(*boundaries[0], opening,
                               (widths[2], widths[4], widths[5]), biases, min(widths), max(widths))
     if rejected:
@@ -404,6 +411,7 @@ class CamryCenteringFeedback:
     self.output_time = None
     self.previous_exact = self.previous_matched = False
     self.can_keep_observation = False
+    self.fresh_return = False
     self.lag_start = None
 
   def record(self, stamp, steer, active):
@@ -420,7 +428,8 @@ class CamryCenteringFeedback:
     matched = coherent and (advancing or stamp == self.output_time) and error <= .01
     # Only the camera history can survive a short, fresh tracking error.
     # Never authorize a steering request using this looser comparison.
-    self.can_keep_observation = coherent and advancing and error <= .03
+    self.fresh_return = coherent and advancing
+    self.can_keep_observation = self.fresh_return and error <= .03
     paired = matched and self.previous_matched
     exact = False
     if matched and self.older is not None and self.output_time is not None:
@@ -513,6 +522,55 @@ def outside_bend_margin(g, curvature, speed):
   return abs(curvature) * (min(ratios) - 1.)
 
 
+class PersistentLaneBias:
+  """Measure a sustained two-line bias independently of the steering ramp."""
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.last = self.frame = self.stamp = self.start = None
+    self.frames = 0
+    self.offset = self.width = 0.
+    self.good_since = self.last_command_frame = None
+    self.narrow = self.wide = 0.
+
+  def update(self, g, frame, stamp, now, observe, close_return):
+    # Save geometry only. The vehicle and predicted path have to remain
+    # on the same side of the two-line midpoint for at least a second.
+    if not (observe and g.valid and g.confidence >= .85 and 2.7 <= g.lane_width <= 3.6 and .15 <= abs(g.lane_offset) <= .50
+            and .10 <= abs(g.path_bias) <= .50 and g.lane_offset*g.path_bias < 0.
+            and 0. <= now-stamp <= .10):
+      self.reset()
+      return False
+    if frame == self.frame and stamp != self.stamp:
+      self.reset()
+      return False
+    if self.last is not None and not 0. < now-self.last <= .03:
+      self.reset()
+    self.last = now
+    if not close_return:
+      self.good_since = None
+    elif self.good_since is None:
+      self.good_since = now
+    if frame != self.frame:
+      if (self.frame is None or frame != self.frame+1 or not .01 <= stamp-self.stamp <= .10
+          or abs(g.lane_offset-self.offset) > .08 or abs(g.lane_width-self.width) > .15):
+        self.start = stamp
+        self.frames = 0
+        self.narrow = self.wide = g.lane_width
+      self.narrow = min(self.narrow, g.lane_width)
+      self.wide = max(self.wide, g.lane_width)
+      if self.wide-self.narrow > .15:
+        self.reset()
+        return False
+      self.offset, self.width = g.lane_offset, g.lane_width
+      self.frame, self.stamp = frame, stamp
+      self.frames += 1
+    return (self.frames >= 21 and stamp-self.start >= PathRecovery.CONFIRM_SECONDS-1e-6
+            and self.good_since is not None and now-self.good_since >= .10-1e-6)
+
+
 class ModelPathRecovery:
   """20 Hz geometry and persistent evidence, with a 100 Hz correction ramp."""
   def __init__(self):
@@ -521,6 +579,8 @@ class ModelPathRecovery:
     self.feedback = CamryCenteringFeedback()
     self.strong_lane = StrongLaneConfirmation()
     self.observed_lane = StrongLaneConfirmation(24)
+    self.persistent_lane = PersistentLaneBias()
+    self.persistent_ticks = 0
     self.observation_pause = None
     self.clear_since = None
     self.observed_ticks = self.outside_ticks = 0
@@ -558,6 +618,7 @@ class ModelPathRecovery:
       self.recovery = PathRecovery(pct)
       self.strong_lane.reset()
       self.observed_lane.reset()
+      self.persistent_lane.reset()
       self.observation_pause = None
       self.clear_since = None
       self.wide = WideLaneChoice()
@@ -740,6 +801,19 @@ class ModelPathRecovery:
     rechecked = (seen and strong_allowed and not limited and matched_output and self.clear_since is not None
                  and model_time - self.clear_since >= .10-1e-6 and self.observed_lane.frames >= 21
                  and model_time - self.observed_lane.samples[0][0] >= PathRecovery.CONFIRM_SECONDS-1e-6)
+    # The shorter early-response window requires almost constant position.
+    # Keep measuring a slowly growing offset while fresh returns are
+    # rate-limited. No command survives a pause. Before using the history
+    # require 100 ms of close returns and a new exact timed request match.
+    history = self.persistent_lane
+    observe_bias = (conditional and enabled and active and fresh and clearance_allowed and consistent
+                    and not (override or choosing or blinker or lane_change or turning or target or self.wide.side or geometry.wide)
+                    and driver_time is not None and 5. <= speed <= 35. and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
+                    and self.feedback.fresh_return)
+    persistent = history.update(geometry, frame, model_time, now, observe_bias, self.feedback.can_keep_observation)
+    persistent_ready = (persistent and strong_allowed and not limited and matched_output and geometry.strong_corridor
+                        and 0. <= now-model_time <= .05 and self.feedback.previous_exact
+                        and (history.last_command_frame != frame or self.recovery.confirmed))
     trim, state = self.recovery.update(Observation(
       now=now, model_time=model_time, frame=frame, speed=speed, curvature=curvature,
       lane_offset=geometry.lane_offset-target, path_bias=bias, wide_target_left_m=target,
@@ -748,10 +822,13 @@ class ModelPathRecovery:
       active=active and (not (limited or tracking_gap) or paused),
       override=override or choosing, evidence_only=paused,
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
-      early_allowed=clearance_allowed and matched_output, strong_confirmed=strong_confirmed or rechecked,
+      early_allowed=clearance_allowed and matched_output, strong_confirmed=strong_confirmed or rechecked or persistent_ready,
+      verified_frame=persistent_ready,
       keep_early_measurement=strong_allowed and tracking_gap and paused,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
+    if self.recovery.confirmed:
+      history.last_command_frame = frame
     # Mutually exclusive. A single marking never supplies a lane midpoint
     # or inherits confirmation or command history from two-line centering.
     wide_clearance = self.boundary is not None and self.boundary.wide_span is not None
@@ -770,6 +847,9 @@ class ModelPathRecovery:
         self.paired_ticks += 1
         if margin > 0.:
           self.outside_ticks += 1
+        if (persistent_ready and not (strong_confirmed or rechecked)
+            and model_time-self.recovery.evidence_time < PathRecovery.CONFIRM_SECONDS):
+          self.persistent_ticks += 1
         if rechecked and not strong_confirmed and model_time-self.recovery.evidence_time < PathRecovery.CONFIRM_SECONDS:
           self.observed_ticks += 1
         if strong_confirmed and model_time-self.recovery.evidence_time < PathRecovery.EARLY_SECONDS:
@@ -798,12 +878,13 @@ class ModelPathRecovery:
                    'centering_evidence_frames': self.recovery.early_frames,
                    'path_recovery_version': PathRecovery.VERSION,
                    'lane_confidence_pct': self.confidence_pct, 'visible_line_check': self.line_check,
-                   'wide_lane_cue': self.wide.cue, 'wide_lane_ready': self.wide.opened is not None,
+                   'wide_lane_last_end': self.wide.last_end, 'wide_lane_cue': self.wide.cue, 'wide_lane_ready': self.wide.opened is not None,
                    'wide_lane_request_ticks': self.wide_ticks,
                    'wide_lane_opening': bool(geometry.wide and geometry.wide.opening),
                    'wide_lane_side': {1: 'left', -1: 'right'}.get(self.wide.side),
                    'wide_lane_source': 'tug' if self.wide.selected else None,
                    'wide_lane_target_left_m': target, 'wide_lane_min_gap_m': self.wide.minimum_gap if target else None,
+                   'persistent_lane_ticks': self.persistent_ticks, 'persistent_lane_frames': self.persistent_lane.frames,
                    'outside_bend_ticks': self.outside_ticks, 'outside_bend_margin': margin,
                    'strong_lane_early_ticks': self.strong_ticks, 'retained_lane_ticks': self.observed_ticks,
                    'one_line_request_ticks': self.single_ticks, 'two_line_request_ticks': self.paired_ticks,
