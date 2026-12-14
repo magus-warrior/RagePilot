@@ -194,18 +194,25 @@ class Lead:
 
 
 def radar_approach_headway(base, previous, lead, speed, blend, delay, dt):
-  """StarPilot get_dynamic_t_follow for a radar approach, in seconds."""
+  """Ease in the Camry's existing headway allowance before reaching the selected gap."""
   target = base
   closing = max(0., speed - lead.vLead)
   braking = max(0., -lead.aLeadK)
   if closing >= .75 or braking >= .2:
     room = lead.dRel - desired_follow_distance(speed, lead.vLead, base)
-    if room <= max(6., .35 * speed):
-      projected = closing + .5 * braking * max(delay, dt)
+    near = max(6., .35 * speed)
+    projected = closing + .5 * braking * max(delay, dt)
+    # Outside the normal window, phase in only for a closing, moving radar
+    # lead. Keep the near response and the full traffic profile unchanged.
+    weight = 1. if room <= near else 0.
+    if room > near and lead.vLead >= 1. and closing > 1.5:
+      preview = min(25., 4. * closing)
+      weight = clip((near + preview - room) / preview, 0., 1.) * clip((closing - 1.5) / 1.5, 0., 1.)
+    if weight > 0.:
       time_to_gap = max(0., room) / max(.1, projected)
       urgency = .55 * clip((4.5 - time_to_gap) / 3., 0., 1.)
       urgency += .25 * min(1., closing / 6.) + .20 * min(1., braking / 2.5)
-      target += .162 * urgency * (1. - blend)
+      target += .162 * urgency * weight * (1. - blend)
 
   # Approach at 1 s/s and release at 0.6 s/s, never undercut the profile.
   if previous is None:
@@ -437,8 +444,9 @@ class LongitudinalPlanner:
       model.meta.laneChangeState == 'off' and model.action.longitudinalValid and not model.action.shouldStop and
       math.isfinite(model.action.desiredAcceleration)
     )
-    # Replace the normal-mode forecast braking bias with StarPilot radar
-    # headway. Full Traffic Mode and overrides immediately use the profile.
+    # At road speed, ease out of the predicted positive acceleration as
+    # the closing gap reaches the existing radar headway window. The MPC
+    # still selects braking and retains every measured obstacle.
     lead = self.lead_one
     if (rolling_follow and v_ego > 8.0 and traffic_blend < 1.0 and
         lead.status and lead.radar and lead.radarTrackId >= 0 and lead.modelProb >= .95 and
@@ -449,6 +457,16 @@ class LongitudinalPlanner:
     else:
       self.approach_headway = None
     mpc_headway = fp.tFollow if self.approach_headway is None else self.approach_headway
+
+    if self.approach_headway is not None and self.a_desired > 0. and lead.vLead >= 1.:
+      closing = v_ego - lead.vLead
+      room = lead.dRel - desired_follow_distance(v_ego, lead.vLead, fp.tFollow)
+      if closing > 1.5 and 0. < room < max(6., .35 * v_ego) + min(25., 4. * closing):
+        approach = clip((self.approach_headway - fp.tFollow) / .162, 0., 1.)
+        taper = clip((closing - 1.5) / 1.5, 0., 1.) * approach
+        # Keep the initial condition and all deceleration history intact.
+        history = self.mpc.prev_a
+        self.mpc.prev_a = history - .30 * taper * np.clip(T_IDXS_MPC / .6, 0., 1.) * np.maximum(history, 0.)
 
     traffic_braking_target = 0.0
     immediate_target = 0.0

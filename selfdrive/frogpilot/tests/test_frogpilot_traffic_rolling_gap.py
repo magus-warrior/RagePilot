@@ -272,3 +272,52 @@ def test_rolling_brake_recovery_rechecks_all_leads_and_driver_each_frame(tmp_pat
     assert planner.mpc.params[-1, 3] == pytest.approx(0.)
   else:
     np.testing.assert_allclose(planner.mpc.params[:, 3], -.9)
+
+
+@pytest.mark.parametrize('reason', ['clear', 'far', 'steady', 'unmatched', 'off_lane', 'low_confidence',
+                                    'driver', 'stop', 'indicator', 'traffic', 'stale', 'stationary', 'model'])
+def test_early_radar_approach_eases_only_positive_forecast(tmp_path, reason):
+  p, sm, toggles = moving_radar_case(tmp_path, 20., 15., 70., -.5, 0.)
+  cs, lead, fp = sm['carState'], sm['radarState'].leadOne, sm['frogpilotPlan']
+  fp.tFollow = 1.
+  if reason == 'far': lead.dRel = 95.
+  if reason == 'steady': lead.vLead, lead.aLeadK = 20., 0.
+  if reason == 'unmatched': lead.radar = False
+  if reason == 'off_lane': lead.yRel = 1.1
+  if reason == 'low_confidence': lead.modelProb = .94
+  if reason == 'driver': cs.brakePressed = True
+  if reason == 'stop': fp.redLight = True
+  if reason == 'indicator': cs.leftBlinker = True
+  if reason == 'traffic': fp.trafficModeBlend = 1.
+  if reason == 'stale': sm.logMonoTime['radarState'] -= 250_000_000
+  if reason == 'stationary': lead.vLead, lead.dRel = 0., 120.
+  if reason == 'model': sm['modelV2'].action.shouldStop = True
+  p.a_desired = .6
+  prev = np.linspace(.6, -.3, len(p.mpc.prev_a))
+  p.mpc.prev_a[:] = prev
+  p.update(False, sm, toggles)
+  assert p.mpc.solution_status == 0
+  if reason == 'clear':
+    assert 1. < p.approach_headway <= 1.05
+    ref = p.mpc.params[:, 3]
+    assert ref[0] == prev[0] and np.any(ref < prev)
+    np.testing.assert_array_equal(ref[prev <= 0.], prev[prev <= 0.])
+    assert np.all(ref[prev > 0.] >= .70 * prev[prev > 0.])
+  else:
+    assert p.approach_headway is None or p.approach_headway == 1.
+    np.testing.assert_array_equal(p.mpc.params[:, 3], prev)
+
+
+def test_radar_preview_is_bounded_and_fades_with_traffic():
+  from types import SimpleNamespace
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import radar_approach_headway
+  lead = SimpleNamespace(vLead=15., dRel=70., aLeadK=-.5)
+  values = [radar_approach_headway(1., 1.1, lead, 20., b, .3, .05) for b in (0., .5, 1.)]
+  assert 1.162 >= values[0] > values[1] >= values[2] >= 1.
+  for gap in (0., 10., 20., 65., 72., 80., 95.):
+    lead.dRel = gap
+    previous = 1.
+    for _ in range(10):
+      value = radar_approach_headway(1., previous, lead, 20., 0., .3, .05)
+      assert 1. <= value <= 1.1620001 and -.030001 <= value - previous <= .050001
+      previous = value

@@ -12,14 +12,6 @@
       display: flex;
       align-items: center;
     }
-    .navbar-brand img {
-      width: 210px;
-      height: 70px;
-      object-fit: contain;
-      background: white;
-      border-radius: 8px;
-      padding: 6px;
-    }
   </style>
     <!-- UIkit CSS -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uikit@3.9.2/dist/css/uikit.min.css" />
@@ -44,15 +36,17 @@
     text-align: center;
   }
 </style>
-  <title>RagePilot: {% block title %}{% endblock %}</title>
-  <link rel="stylesheet" href="/static/toad-neon.css?v=rainbow-road-1">
+  <title>RAGE PILOT · {% block title %}{% endblock %}</title>
+  <link rel="stylesheet" href="/static/toad-neon.css?v=rage-pilot-2">
 </head>
 <body>
-  <nav class="navbar navbar-fixed-top navbar-expand-sm navbar-dark bg-dark">
+  <nav class="navbar navbar-fixed-top navbar-expand-xl navbar-dark bg-dark">
     <div class="container">
       <a href="/" class="navbar-brand mb-0 h1">
-        <img class="d-inline-block align-top mr-2" src="/static/abrasax-logo.png" alt="Abrasax Technologies" /> RagePilot </a>
-      <button type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" class="navbar-toggler" aria-controls="navbarNav" aria-expanded="false" arial-label="Toggle navigation">
+        <span class="abrasax-emblem" aria-hidden="true"></span>
+        <span class="rage-wordmark"><strong>RAGE</strong> PILOT<small>by Abrasax Technologies</small></span>
+      </a>
+      <button type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" class="navbar-toggler" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
         <span class="navbar-toggler-icon"></span>
       </button>
       <div class="collapse navbar-collapse ml-auto" id="navbarNav">

@@ -1,10 +1,74 @@
-# RagePilot
+# RAGE PILOT
 
-**Built and tuned for the 2022 Toyota Camry Hybrid.** RagePilot is a personal fork of [FrogPilot](https://github.com/FrogAi/FrogPilot) and [openpilot](https://github.com/commaai/openpilot), built for drivers who want responsive, predictable control and a choice of driving models.
+**by Abrasax Technologies**
 
-## Conditional lane centering
+RAGE PILOT is a highly aggressive, experimental driver-assistance fork for the **2022 Toyota Camry Hybrid**. It builds on the work of [FrogPilot](https://github.com/FrogAi/FrogPilot) and [StarPilot](https://github.com/StarPilotHQ/StarPilot), with [openpilot](https://github.com/commaai/openpilot) at its foundation. Both lateral control (steering) and longitudinal control (acceleration and braking) are experimental.
 
-On the Camry, open **Settings → FrogPilot → Driving Controls → Steering → Lane confidence**. Drag the slider from 70% to 90% in one-point steps, or tap **Reset to 90%**. Releasing the slider saves the percentage. The controller starts a fresh confirmation period when it picks up a change. Missing or invalid settings fall back to 90%.
+![RAGE PILOT dashboard showing the active model, Camry, Rainbow Road artwork and driving controls](docs/assets/ragepilot/dashboard.png)
+
+*Offroad dashboard with example trip data.*
+
+## What changes behind the wheel
+
+- **Lane centering** compares the model’s predicted path with the lane markings. When both indicate that the Camry is riding left or right, the steering controller can apply a small correction toward center. With only one trusted marking it can add clearance away from the paint.
+- **Wide lanes** let you favor the left or right side of a single lane. The camera has to see two steady, nearly parallel markings at the car and ahead. The choice resets when the lane changes.
+- **Gas and braking** use the FrogPilot longitudinal planner with Camry-specific following, approach braking, stop finishing and restart behavior. A confirmed moving radar lead can prompt an earlier lift as the gap closes. Sudden stops can still produce hard braking.
+- **Navigation** gives direction at a routed fork or exit. The driver steers through the split. Route cues and wide-lane preferences cannot initiate a lane change.
+- **A redesigned interface** pairs Rainbow Road with the Abrasax compass and red and yellow accents. The dashboard puts the active driving model, **Gas / Brake** and **Driving controls** up front. The [driving display](#driving-icons) shows when the controller is checking the lane, correcting or paused.
+
+## Choosing a side in a wide lane
+
+When **Wide lane · Tug left or right** appears, briefly press the wheel in the direction you prefer and release within the three-second choice window. **Left selected** or **Right selected** acknowledges your choice. With no tug, the midpoint stays the reference. A stronger marking alone cannot choose a side.
+
+The prompt requires five consecutive camera frames spanning at least 0.20 seconds. Width must stay between **3.7 and 4.2 m** across the sampled lane, with no more than 15 cm of variation. Both markings must meet the configured confidence threshold and reach at least 85%. Lines fanning out toward an exit do not qualify.
+
+The controller waits for 13 steady frames and a persistent offset before requesting a correction. It can move the reference up to 30 cm from center or retain a closer position when clearance permits. Losing either line, braking, signaling, steering override or a reported junction clears the preference. The acknowledgment confirms the input. Steering still depends on the measured offset.
+
+A fresh route can show **Route left** or **Route right** without waiting for a turn signal. Merges get a traffic reminder. A local map match alone can block a side preference but no longer displays a split. A tug acknowledgment at a fork only confirms that the display detected driver input.
+
+## Toyota diagnostics and parked controls
+
+Open **`http://<device-IP>:8082/tools`** on the same network. **Trip diagnostics** shows the steering and speed-control history recorded by this build. **Windows and moonroof** opens the [vehicle controls](selfdrive/frogpilot/fleetmanager/templates/vehicle_controls.html) at `/vehicle-controls`.
+
+On the development Camry, the experimental Toyota diagnostic service supports all four windows individually, in pairs or together. Each window has open, close and short-step controls. The 25%, 50% and 75% positions are timed estimates that start by closing the window. The moonroof has slide open, open step, close slide, tilt up and lower tilt controls.
+
+The [authenticated service](selfdrive/frogpilot/window_control/server.py) must be installed and running. It requires fresh vehicle data, Park, standstill and inactive driving controls. **Diagnostic motor commands bypass factory jam protection.** Keep openings clear. The interface requires confirmation for closing and percentage moves.
+
+## Hardware and vehicle support
+
+The development setup is a **C3 Lite clone running AGNOS 10.1** with road and wide-road cameras and **no driver-facing camera**. This build runs on that setup without a cabin stream. Camera-based driver monitoring is inactive in this configuration. Other C3 Lite units and clones need compatible camera streams, firmware and model runtimes. Hardware sold under the same name can differ.
+
+| Vehicle | Status |
+| --- | --- |
+| 2022 Toyota Camry Hybrid | Development and test car |
+| 2021–2024 Camry Hybrid | Shared `TOYOTA_CAMRY_TSS2` platform. Verify each vehicle and its steering firmware separately. |
+| Other model years and other Toyota or Lexus vehicles | Outside the verified scope of this build |
+
+This is supervised research software. The driver remains responsible for steering and stopping. See [limitations](docs/LIMITATIONS.md), [vehicle definitions](selfdrive/car/toyota/values.py) and [safety information](docs/SAFETY.md).
+
+## Getting started
+
+1. Use [magus-warrior/ToadPilot, branch RagePilot](https://github.com/magus-warrior/ToadPilot/tree/RagePilot). The checkout, API and stored settings retain the ToadPilot name for compatibility.
+2. Start with a working, compatible device and a backup. Follow the [manual setup guide](docs/TOADPILOT_SETUP.md). Model files, matching runtimes and the parked diagnostic service require separate setup.
+3. Confirm the detected vehicle and installed model. Open **Driving controls → Steering → Lane confidence** to review the 70–90% threshold. Saved settings carry over on update.
+
+## Models
+
+**North Dakota** is the retained legacy fallback. The modern catalog includes these models.
+
+| Model family | Choices |
+| --- | --- |
+| Regret Driven Framework | V4, V5, V6 |
+| Other modern models | Pop Model V2, South Carolina, MacroStiff, Watermelon Indigo V11, Terrific Super Fantastic Do Over, Rebellious Hope, Deep RL 3 V2 |
+
+The selector lists installed models. Each modern model needs its exact model file and matching runtime. Follow the [model installation guide](selfdrive/toad_modeld/README.md). Random selection excludes modern models. Select them explicitly. North Dakota remains available when its fallback file is installed.
+
+## How centering works
+
+<details>
+<summary>Confidence, confirmation timing and clearance checks</summary>
+
+On the Camry, open **Settings → RAGE PILOT → Driving Controls → Steering → Lane confidence**. Drag the slider from 70% to 90% in one-point steps, or tap **Reset to 90%**. Releasing the slider saves the percentage. The controller starts a fresh confirmation period when it picks up a change. Missing or invalid settings fall back to 90%.
 
 The threshold applies to each reliable marking in both one-line and two-line correction. Lower values admit more estimates, including potential false markings. The road-edge, width, driver-input and steering-limit checks still apply. The driving display uses the controller's reported percentage.
 
@@ -12,9 +76,9 @@ The Camry uses FrogPilot torque steering. With two reliable markings in an ordin
 
 With two steady markings at 5 m/s or faster, the Camry normally checks for a vehicle offset over 10 cm lasting one second. On straight roads and gentle bends, a prediction that stays on the same side can move closer to center without restarting that timer. The correction tapers with the predicted offset and the vehicle's heading. A prediction within 3 cm of center or a vehicle offset within 5 cm ends the correction. The controller uses the same limits in both directions.
 
-For larger offsets on straight roads and gentle bends, correction can start after 0.60 seconds and 13 consecutive model frames. Both markings must meet the configured threshold and reach at least 85% confidence. The vehicle and predicted path must be on the same side, at least 15 cm and 10 cm from center respectively. The lane must stay between 2.7 and 3.6 m wide with no more than 15 cm of variation. Early correction also requires matched steering feedback, valid localization, a clear junction report and no blind spot indication. The same steering limits and correction ramp apply.
+For larger offsets on straight roads and gentle bends, correction can start after 0.60 seconds and 13 consecutive model frames. Both markings must meet the configured threshold and reach at least 85% confidence. The vehicle and predicted path must be on the same side, at least 15 cm and 10 cm from center respectively. The near width must be between 2.7 and 3.6 m and stay within a 15 cm range over the confirmation window. Early correction also requires matched steering feedback, valid localization, a clear junction report and no blind spot indication. The same steering limits and correction ramp apply.
 
-When the lane is especially clear, correction can start after **0.35 seconds and eight consecutive model frames**. The path must stay at least 10 cm off center at all three sampled distances, with both line uncertainties at most 25 cm. The width checks apply throughout the sampled path. A lateral change over 8 cm, a return of 6 cm toward the midpoint or a skipped frame restarts the shorter timer. The 0.60-second and one-second checks remain available when their own conditions hold.
+When the lane is especially clear, correction can start after **0.35 seconds and eight consecutive model frames**. The path must stay at least 10 cm off center at all three sampled distances, with both line uncertainties at most 25 cm. The near width must be at most 3.6 m. All sampled widths must be at least 2.7 m and below 3.7 m, with a total spread of at most 15 cm. This lets a few centimeters of variation in the distant markings pass without restarting confirmation. A lateral change over 8 cm, a return of 6 cm toward the midpoint or a skipped frame restarts the shorter timer. The 0.60-second and one-second checks remain available when their own conditions hold.
 
 A brief steering mismatch cancels the extra command. If the current steering return is fresh and within 3% of the requested command on the full steering scale, the controller can keep the visual measurements for less than 50 ms. The faster check then requires 100 ms of paired feedback within the usual 1% tolerance and a fresh unrestricted model frame. Missing or stale vehicle data cancels confirmation. Diagnostics record the number of control cycles with an extra correction from the shorter window in `strong_early_ticks`.
 
@@ -24,17 +88,11 @@ The one-line check runs from 5 to 35 m/s. The car and its predicted path must bo
 
 Weak markings can flag an apparent widening, but only stable two-line observations can teach a new width. A span over 4.2 m blocks one-line recovery. With a recent measured width, the check also flags spans over 3.6 m that exceed that measurement by more than 50 cm. After a flagged widening, clearance can resume only with matched steering returns, at least 85% confidence in the primary line and a fresh second of consistent evidence. The wider span must stay between 3.7 and 4.2 m and vary no more than 15 cm across the sampled path and over time. The opposite line can veto a correction. It cannot authorize movement toward the primary line. Diagnostics separate the reference from the car center and the estimated body-to-line gap. The one-line and two-line counters count control cycles with a requested correction between process startup and the latest status update.
 
-### Wide lanes and openings
+For a wide-lane choice, the controller checks for a neutral start, two same-direction input samples at least 30 ms apart, then a neutral release 90–450 ms after the press began. It checks the chosen marking at 5 m, 10 m and the speed-dependent lookahead. The reference gap from the car’s center is half the learned ordinary lane width with a minimum of 1.545 m. Extra lateral acceleration is capped at 0.06 m/s². A requested correction does not establish physical clearance.
 
-When both lane markings meet the confidence setting and reach at least 85%, the Camry can offer a side choice in a wide lane or while the lines are separating ahead. The controller checks five consecutive model frames over at least 0.20 seconds and uses a three-second input window. The display shows **Tug left or right** or **Tug for side**. A short steering press and release selects that side. It requires a neutral sample first, at least two same-direction samples 30 ms apart at 60 driver torque units or more, and a return to neutral within 90–450 ms of the start. The display acknowledges the selection for 1.5 seconds.
+</details>
 
-Without a selection, a marking with at least a five-point confidence advantage in 10 of 13 consecutive frames becomes the reference. A tie preserves the previous side. An initial tie keeps the midpoint. The choice is temporary and only applies to the current continuous pair of markings. Losing a marking, a steering override after selection, braking, signaling, a reported junction or a break in the required inputs clears the choice.
-
-A widening can collect a preference early. It cannot authorize steering through a split. A side correction requires 13 consecutive frames of parallel markings between 3.7 and 4.2 m apart, with at most 15 cm of width variation. The controller checks the selected line at 5 m, 10 m and the lookahead, then needs a full second of persistent error. The reference gap from the center of the car is half the learned ordinary lane width with a minimum reference of 1.545 m. The controller can move its reference up to 30 cm from the midpoint. It can keep a closer existing position if the gap permits. The additional acceleration is capped at 0.06 m/s². These are model-based references. They cannot guarantee a physical clearance.
-
-A single trusted line can request extra clearance away from the line. Lane changes, merges and freeway exits remain separate from the side preference.
-
-### Display and diagnostics
+## Steering feedback and stop-and-go
 
 The driving display reports the latest centering state. The controller checks two consecutive Toyota steering returns against the corresponding requests. A brief timing mismatch counts as resolved only when both returns match exactly and the latest request is within 1% of the returned command. A repeated fresh return can preserve lane observations briefly while correction pauses. Stale feedback, an unresolved steering limit, or loss of steering authority blocks correction.
 
@@ -42,11 +100,7 @@ On the Camry, Traffic Mode blends back toward the selected driving headway betwe
 
 With responsive takeoff and improved stop-and-go enabled, a confirmed Camry restart can suppress residual braking bias in the Toyota controller for up to one second at standstill. The correction follows the rate-limited request and ends on motion, cancellation or driver input. In Traffic Mode, if wheel motion precedes the model clearing its stop, the planner can retry the transition from creep for up to 0.20 seconds from the last stopped radar sample. It updates the solver once, only after the stop clears and the same lead is still pulling away with sufficient room.
 
-The driving display shows a direction for fresh route instructions at forks and exits, and a traffic reminder at merges. Without route guidance it can flag a possible split after two consistent matches to local one-way map geometry. Nearby parallel roads, missing tiles or stale location data can suppress hints. The map describes road connections without identifying the current lane. The driver chooses and steers through the branch. While a fork or exit hint is visible, a brief steering press and release can show “Left tug detected” or “Right tug detected” for 1.5 seconds. A green check marks the acknowledgment. On this Camry, the display also recognizes lighter pulses of at least 60 driver torque units. It requires neutral input before and after the pulse, at least two samples in the same direction and a duration of 90–450 ms. The steering controller's driver override threshold is unchanged. The acknowledgment confirms an input only. The driver still steers through the split.
-
 Trip diagnostics record junction source, distance, direction and camera evidence alongside steering input and the reason for withholding correction. The optional `RAGEPILOT_SHADOW=1` recorder is off by default and is independent of the active controller.
-
-The repository, storage keys and API retain the ToadPilot name for compatibility.
 
 ## Live diagnostics
 
@@ -71,61 +125,11 @@ The [driving display](docs/assets/ragepilot/drive-display.jpg) shows a pair of i
 
 The blue dial means automatic speed control is active. A blue car with two bars means the radar service also reports a lead. The two bars have a fixed size regardless of following distance. A gray slash means speed control is off. A question mark means current control data is unavailable.
 
-## Which Camrys?
-
-| Vehicle | Status |
-| --- | --- |
-| **2022 Camry Hybrid** | Primary development and testing vehicle |
-| **2021–2024 Camry Hybrid** | Related years using the same `TOYOTA_CAMRY_TSS2` platform; each vehicle still needs verification |
-| 2018–2020 Camry Hybrid, 2025+ Camry, other Toyota/Lexus models | Outside this build's validated scope |
-
-The reference device is a **comma C3 Lite running AGNOS 10.1**. Sharing a vehicle fingerprint does not prove that another year's steering firmware or behavior matches. This fork also contains steering research tied to specific EPS and Panda firmware; those settings are not a general upgrade for every Camry. See the [vehicle definitions](selfdrive/car/toyota/values.py) and [safety information](docs/SAFETY.md).
-
-## What you get
-
-- **Smoother braking:** releases mild braking gradually to reduce abrupt changes. Stronger requested braking takes effect immediately.
-- **Smoother stop finish:** softens the last part of a gentle stop while preserving the stop request and standstill hold.
-- **Stop-and-go improvements:** responsive takeoff, restart handling, and optional automatic Traffic Mode.
-- **Optional research controls:** steering-delay learning, longitudinal coordination, accelerator-override learning, hill compensation, and camera timing checks.
-- **Model choices:** North Dakota as the legacy fallback, plus ten integrated modern models.
-- **Rainbow Road styling:** vivid rainbow accents, dark purple surfaces, and a matching web interface. Rainbow Path is a separate display option.
-
-## Getting started
-
-This is a device-specific research branch, not a fully packaged clean-device installer. **Start with a working, compatible comma installation and keep a backup.** Model downloads and their matching runtimes are separate from the Git checkout.
-
-1. Use repository **`magus-warrior/ToadPilot`**, branch **`RagePilot`**. The original `frogpilot.download` URL installs upstream FrogPilot, not this fork.
-2. Follow the [manual setup guide](docs/TOADPILOT_SETUP.md). Keep the car off while installing or changing models.
-3. Confirm that the device correctly recognizes your Camry. Do not force a fingerprint to bypass a mismatch.
-4. On the same Wi-Fi network, open **`http://<device-IP>:8082/tools`** on your phone or computer. Find the device IP in its network settings.
-5. Review the RagePilot controls there. Keep unfamiliar research settings off until you understand them. Change one setting or model at a time.
-
-Existing installations keep their saved driving settings. A new user's defaults can differ from the development car's settings.
-
-## Models
-
-**North Dakota** is the retained legacy fallback. The modern choices are:
-
-| Model family | Choices |
-| --- | --- |
-| Regret Driven Framework | V4, V5, V6 |
-| Other modern models | Pop Model V2, South Carolina, MacroStiff, Watermelon Indigo V11, Terrific Super Fantastic Do Over, Rebellious Hope, Deep RL 3 V2 |
-
-Only installed modern models appear in the selector. Each needs its exact model file and matching runtime; copying a `.pkl` into `/data/models` is not enough. Follow the [model installation guide](selfdrive/toad_modeld/README.md). Select modern models explicitly; they are excluded from random selection. North Dakota remains available when its fallback file is installed.
-
-The catalog excludes older model downloads. On the development car, **South Carolina** is currently selected. This is a comparison starting point, not a claim that it is best for every driver.
-
-## Testing and limits
-
-The seven latest model additions passed synthetic inference, message serialization, and offroad camera checks on the reference device. The relevant model/control tests passed **60 tests**, and the web interface passed **41 tests**. Short camera runs do not establish road quality or sustained driving performance.
-
-This software assists a responsible, attentive driver. It does not make the car autonomous. Experimental Mode can still slow unexpectedly, and the driver must be ready to take over. Read the [limitations](docs/LIMITATIONS.md) before use.
-
 ## Help, credits, and license
 
 Report problems in [this repository's issues](https://github.com/magus-warrior/ToadPilot/issues), including your vehicle year/trim, device, selected model, settings, and relevant logs. Do not post account tokens or private routes.
 
-Thanks to the openpilot, FrogPilot, StarPilot, tinygrad, and contributing communities. The [original FrogPilot README](README.frogpilot.md) preserves upstream information and credits. See [LICENSE](LICENSE) and individual component licenses. This is research software supplied without warranty.
+Credit to [FrogPilot](https://github.com/FrogAi/FrogPilot) for the base fork, torque controller and longitudinal planner, and [StarPilot](https://github.com/StarPilotHQ/StarPilot) for model runtime and driving-control work. Thanks to [comma.ai](https://github.com/commaai/openpilot), tinygrad and the contributing communities. The [original FrogPilot README](README.frogpilot.md) preserves upstream information and credits. See [LICENSE](LICENSE) and individual component licenses. This is research software supplied without warranty.
 
 ## Offline steering experiments
 

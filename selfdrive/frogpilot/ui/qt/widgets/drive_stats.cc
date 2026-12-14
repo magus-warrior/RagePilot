@@ -36,7 +36,7 @@ DriveStats::DriveStats(QWidget *parent) : QFrame(parent) {
   };
   addPeriod(1, tr("All time"), all);
   addPeriod(3, tr("Past week"), week);
-  addPeriod(5, tr("FrogPilot"), frogPilot);
+  addPeriod(5, QStringLiteral("RAGE PILOT"), frogPilot);
   layout->addLayout(table);
   layout->addStretch();
 

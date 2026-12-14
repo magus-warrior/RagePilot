@@ -6,7 +6,6 @@ import math
 
 @dataclass(frozen=True)
 class WideLaneEvidence:
-  advantage: float  # left probability minus right probability
   left: float
   right: float
   opening: bool
@@ -15,7 +14,7 @@ class WideLaneEvidence:
 
 
 class WideLaneChoice:
-  """Remember a side through a continuous opening, without steering through a split."""
+  """Offer a side only inside a stable, already wide lane."""
   MAX_APPROACH_M = .30
   WINDOW_S = 3.
   FRAME_COUNT = 13
@@ -28,13 +27,13 @@ class WideLaneChoice:
     self.frames.clear()
     self.first = self.opened = self.previous = self.neutral = None
     self.start = self.ack_until = self.selected_at = None
-    self.direction = self.automatic = self.selected = 0
+    self.direction = self.selected = 0
     self.sustained = self.ready = False
     self.cue = None
 
   @property
   def side(self):
-    return self.selected or self.automatic
+    return self.selected
 
   def reference(self, geometry, gap):
     """Measure the path from the selected paint, retaining the gap along the whole horizon."""
@@ -65,25 +64,21 @@ class WideLaneChoice:
     if self.first is None:
       self.first = stamp
     self.frames.append((frame, stamp, evidence))
-    # Prompt early, including while the far boundaries diverge. Steering
-    # needs a separate, longer run of parallel boundaries after the opening.
+    # All frames must describe an already wide lane at the car and ahead.
+    # The longer steering interval remains independent of the choice prompt.
+    widths = [row.right-row.left for _, _, row in self.frames]
+    if max(widths)-min(widths) > .15:
+      return False
     if self.opened is None and len(self.frames) >= 5 and stamp-self.first >= .20-1e-6:
       self.opened = self.previous
-    widths = [row.right-row.left for _, _, row in self.frames]
-    self.ready = (len(self.frames) == self.FRAME_COUNT and stamp-self.frames[0][1] >= .55
-                  and max(widths)-min(widths) <= .15 and not any(row.opening for _, _, row in self.frames))
-    # A short confidence reversal cannot swap sides. Keep the previous
-    # reference through a tie, starting at the midpoint on an initial tie.
-    if len(self.frames) == self.FRAME_COUNT:
-      for side in (1, -1):
-        if sum(side * row.advantage >= .05 for _, _, row in self.frames) >= 10:
-          self.automatic = side
-          break
+    self.ready = len(self.frames) == self.FRAME_COUNT and stamp-self.frames[0][1] >= .55
     return True
 
   def update(self, geometry, frame, stamp, now, driver_time, torque, pressed, allowed):
     evidence = geometry.wide
-    if (not allowed or evidence is None or driver_time is None or not math.isfinite(torque)
+    if (not allowed or evidence is None or evidence.opening or not geometry.valid
+        or not 3.7 <= geometry.lane_width <= 4.2
+        or driver_time is None or not math.isfinite(torque)
         or not 0. <= now - driver_time <= .05 or not 0. <= now - stamp <= .15
         or (self.previous is not None and not .001 <= driver_time - self.previous <= .05)):
       self.reset()

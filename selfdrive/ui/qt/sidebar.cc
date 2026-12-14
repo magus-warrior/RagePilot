@@ -102,11 +102,26 @@ void Sidebar::updateIcon(QLabel *&label, QMovie *&gif, const QString &gifPath, c
       home_img.fill(Qt::transparent);
       QPainter logoPainter(&home_img);
       logoPainter.setRenderHint(QPainter::Antialiasing);
-      logoPainter.setPen(Qt::NoPen);
-      logoPainter.setBrush(Qt::white);
-      logoPainter.drawRoundedRect(home_img.rect().adjusted(0, 40, 0, -40), 12, 12);
-      auto logo = loadPixmap(pngPath, QSize(160, 80));
-      logoPainter.drawPixmap((180 - logo.width()) / 2, (180 - logo.height()) / 2, logo);
+      // Keep the compass and its lower arc from the shared 2172 x 724 Abrasax wordmark.
+      logoPainter.setRenderHint(QPainter::SmoothPixmapTransform);
+      QRadialGradient glow(90, 72, 89);
+      glow.setColorAt(0, QColor(122, 92, 220, 135));
+      glow.setColorAt(1, Qt::transparent);
+      logoPainter.fillRect(home_img.rect(), glow);
+      logoPainter.save();
+      logoPainter.translate(4, 0);
+      logoPainter.scale(.2, .2);
+      QPainterPath emblem;
+      emblem.addRect(0, 0, 750, 524);
+      emblem.addRect(0, 524, 860, 160);
+      logoPainter.setClipPath(emblem);
+      logoPainter.drawImage(QPointF(0, 0), QImage(pngPath));
+      logoPainter.restore();
+      QFont brand = InterFont(22, QFont::Bold);
+      brand.setLetterSpacing(QFont::AbsoluteSpacing, 4);
+      logoPainter.setFont(brand);
+      logoPainter.setPen(QColor("#f4ebff"));
+      logoPainter.drawText(QRect(0, 137, 180, 38), Qt::AlignCenter, "ABRASAX");
     } else {
       settings_img = loadPixmap(pngPath, btnRect.size(), Qt::IgnoreAspectRatio);
     }

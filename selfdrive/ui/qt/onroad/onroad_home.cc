@@ -139,7 +139,12 @@ void OnroadWindow::updateState(const UIState &s) {
         age >= 0. && age < 1.5 && health.value("onroad").toBool() && health.value("junction_inputs_valid").toBool() &&
         health.value("junction").isNull()) {
       const auto probs = sm["modelV2"].getModelV2().getLaneLineProbs();
-      if (probs.size() >= 3) hint = wideLaneHint(steering, steeringAge, probs[1], probs[2]);
+      const auto lines = sm["modelV2"].getModelV2().getLaneLines();
+      if (probs.size() >= 3 && lines.size() >= 3 && lines[1].getY().size() && lines[2].getY().size() &&
+          lines[1].getX().size() && lines[2].getX().size() &&
+          std::abs(lines[1].getX()[0]) <= .01f && std::abs(lines[2].getX()[0]) <= .01f) {
+        hint = wideLaneHint(steering, steeringAge, probs[1], probs[2], lines[2].getY()[0] - lines[1].getY()[0]);
+      }
       acknowledged = !hint.isEmpty() && steering.value("wide_lane_cue").toString() != "choose";
     }
     const auto icons = drive_status::icons(lane, speed, size, hint, acknowledged);

@@ -804,7 +804,13 @@ class Controls:
     now_monotonic = time.monotonic()
     heartbeat = self.sm.frame % int(1.0 / DT_CTRL) == 0
     important_transition = transition and state in ("eps_temporary_fault", "eps_cooldown")
-    cue = self.starpilot_path_recovery.status.get('wide_lane_cue')
+    lane_status = self.starpilot_path_recovery.status
+    cue = lane_status.get('wide_lane_cue')
+    # Refresh live side prompts and report changes to the lane tile between
+    # heartbeats. Coalesce fast feedback transitions to the display cadence.
+    lane_state = (lane_status.get('centering_condition'), lane_status.get('path_recovery_state'))
+    lane_due = (cue or lane_state != getattr(self, 'last_lane_status', None)) and (
+      now_monotonic - self.toadpilot_steering_last_publish_monotonic >= .20)
     if cue != getattr(self, 'last_wide_lane_cue', None):
       self.last_wide_lane_cue = cue
       self.toadpilot_steering_publish_pending = True
@@ -812,8 +818,9 @@ class Controls:
                       (important_transition or
                        now_monotonic - self.toadpilot_steering_last_publish_monotonic >=
                        TOADPILOT_STATUS_TRANSITION_MIN_INTERVAL))
-    if not heartbeat and not transition_due:
+    if not heartbeat and not transition_due and not lane_due:
       return
+    self.last_lane_status = lane_state
     transition_publish = self.toadpilot_steering_publish_pending
     self.toadpilot_steering_publish_pending = False
     self.toadpilot_steering_last_publish_monotonic = now_monotonic

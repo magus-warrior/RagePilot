@@ -369,7 +369,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 11
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 12
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -879,3 +879,27 @@ def test_feedback_break_never_keeps_a_command_and_requires_verified_recovery(cas
       assert 0 < value <= .01*PathRecovery.LAT_ACCEL_RATE/15**2+1e-12
     if case != 'short' and i >= 45:
       assert value == 0.
+
+
+@pytest.mark.parametrize('sign', [-1., 1.])
+@pytest.mark.parametrize('case', ['stable', 'diverge', 'wide_near', 'weak', 'conflict', 'feedback'])
+def test_stable_corridor_tolerates_only_small_far_width_variation(sign, case):
+  r = ModelPathRecovery()
+  values = []
+  for tick in range(58):
+    m = model(offset=sign*.25, path_bias=-sign*.18)
+    for index, side in [(1, -1), (2, 1)]:
+      near = 3.63 if case == 'wide_near' else 3.53
+      far = 3.72 if case == 'diverge' else near + (.10 if tick//5 % 2 else .02)
+      m.laneLines[index].y = [y + .5*side*(near-3.3+(far-near)*min(1., x/12.))
+                              for x, y in zip(m.laneLines[index].x, m.laneLines[index].y)]
+    if case == 'weak':
+      m.laneLineProbs[1] = .84
+    if case == 'conflict':
+      m.position.y[4] += sign*.30
+    values.append(strong_step(r, m, tick, matched_output=case != 'feedback', limited=case == 'feedback'))
+  assert not any(values[:35])
+  if case == 'stable':
+    assert all(0. < sign*v <= .12/15.**2 for v in values[35:])
+  else:
+    assert not any(values)

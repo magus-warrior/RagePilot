@@ -11,7 +11,7 @@ inline QString junctionHint(const QJsonObject &health, double age) {
   const auto cue = health.value("junction").toObject();
   const auto kind = cue.value("kind").toString();
   const auto source = cue.value("source").toString();
-  if (source == "offline" && kind == "fork") return QObject::tr("Possible split · Choose your lane");
+  // An offline graph fork still vetoes side selection. It says nothing about the current lane.
   if (source != "route") return {};
   if (kind == "merge") return QObject::tr("Merge ahead · Check traffic");
   if (kind != "fork" && kind != "exit") return {};
@@ -23,18 +23,14 @@ inline QString junctionHint(const QJsonObject &health, double age) {
 
 // The controller owns the choice window and validates steering samples.
 // A route hint takes priority, even if the controller heartbeat is older.
-inline QString wideLaneHint(const QJsonObject &status, double age, float left, float right) {
+inline QString wideLaneHint(const QJsonObject &status, double age, float left, float right, float width) {
   const int pct = status.value("lane_confidence_pct").toInt(90);
   const float floor = (pct >= 70 && pct <= 90 ? std::max(pct, 85) : 90) / 100.f;
-  if (!(age >= 0. && age <= 1.2 && status.value("path_recovery_enabled").toBool() &&
+  if (!(age >= 0. && age <= .4 && width >= 3.7f && width <= 4.2f &&
+        status.value("wide_lane_ready").toBool() && !status.value("wide_lane_opening").toBool() &&
+        status.value("path_recovery_enabled").toBool() &&
         left >= floor && left <= 1.f && right >= floor && right <= 1.f)) return {};
   const auto cue = status.value("wide_lane_cue").toString();
-  if (status.value("wide_lane_opening").toBool()) {
-    if (cue == "choose") return QObject::tr("Lane opening · Tug for side");
-    if (cue == "left") return QObject::tr("Left noted · Steer manually");
-    if (cue == "right") return QObject::tr("Right noted · Steer manually");
-    return {};
-  }
   if (cue == "choose") return QObject::tr("Wide lane · Tug left or right");
   if (cue == "left") return QObject::tr("Wide lane · Left selected");
   if (cue == "right") return QObject::tr("Wide lane · Right selected");

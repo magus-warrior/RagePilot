@@ -130,6 +130,47 @@ void HomeWindow::mouseDoubleClickEvent(QMouseEvent* e) {
 // OffroadHome: the offroad home page
 
 namespace {
+class RagePilotTitle : public QWidget {
+public:
+  explicit RagePilotTitle(QWidget *parent) : QWidget(parent) {
+    setFixedSize(830, 64);
+    setAccessibleName("RAGE PILOT by Abrasax Technologies");
+  }
+
+protected:
+  void paintEvent(QPaintEvent *) override {
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.save();
+    p.translate(0, 54);
+    p.shear(-.21, 0);
+    for (const char *color : {"#ff384e", "#ff8227", "#ffda45"}) {
+      p.fillRect(0, -44, 10, 44, QColor(color));
+      p.translate(16, 0);
+    }
+    QFont title = InterFont(60, QFont::Black);
+    title.setLetterSpacing(QFont::AbsoluteSpacing, -2);
+    QPainterPath rage;
+    rage.setFillRule(Qt::WindingFill);
+    rage.addText(5, 0, title, "RAGE");
+    QLinearGradient fire(0, -44, 0, 0);
+    fire.setColorAt(0, QColor("#fff17b"));
+    fire.setColorAt(.46, QColor("#ffad32"));
+    fire.setColorAt(1, QColor("#ff3943"));
+    p.fillPath(rage, fire);
+    QPainterPath pilot;
+    pilot.setFillRule(Qt::WindingFill);
+    pilot.addText(rage.boundingRect().right() + 12, 0, title, "PILOT");
+    p.fillPath(pilot, QColor("#faf7ff"));
+    const int divider = qRound(p.transform().map(pilot.boundingRect().topRight()).x()) + 24;
+    p.restore();
+    p.fillRect(divider, 12, 2, 40, QColor("#544864"));
+    p.setFont(InterFont(26, QFont::Medium));
+    p.setPen(QColor("#ddd5ed"));
+    p.drawText(rect().adjusted(divider + 24, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, "by Abrasax Technologies");
+  }
+};
+
 class DashboardBanner : public QFrame {
 public:
   explicit DashboardBanner(QWidget *parent) : QFrame(parent) {
@@ -187,9 +228,7 @@ OffroadHome::OffroadHome(QWidget* parent) : QFrame(parent) {
   header_layout->setContentsMargins(0, 0, 0, 0);
   header_layout->setSpacing(16);
 
-  auto *heading = new QLabel(tr("Dashboard"), this);
-  heading->setObjectName("dashboardTitle");
-  header_layout->addWidget(heading);
+  header_layout->addWidget(new RagePilotTitle(this));
   header_layout->addStretch();
   update_notif = new QPushButton(tr("UPDATE"));
   update_notif->setVisible(false);
@@ -310,15 +349,15 @@ OffroadHome::OffroadHome(QWidget* parent) : QFrame(parent) {
       color: white;
     }
     OffroadHome { background-color: #0c0a1a; }
-    QLabel#dashboardTitle { font-size: 52px; font-weight: 650; color: #f9f6ff; }
     QLabel#dashboardDate { font-size: 30px; color: #c4bbda; }
-    QLabel#modelCaption { font-size: 29px; color: #8cfff1; font-weight: 600; }
+    QLabel#modelCaption { font-size: 29px; color: #ffca55; font-weight: 600; }
     QLabel#modelDisplayName { font-size: 70px; color: white; font-weight: 700; }
     QLabel#vehicleName { font-size: 25px; color: #d4cde8; }
     QPushButton#dashboardGasBrake, QPushButton#dashboardDriving {
       padding: 14px 26px; min-height: 46px; border-radius: 14px; font-size: 32px; font-weight: 600;
     }
-    QPushButton#dashboardGasBrake { background: #8df5ec; color: #101529; border: 2px solid #b2fff6; }
+    QPushButton#dashboardGasBrake { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffdf62, stop:.6 #ffac47, stop:1 #ff7152);
+      color: #190d21; border: 2px solid #ffc765; }
     QPushButton#dashboardDriving { background: #221a39; color: #f6eeff; border: 2px solid #81719d; }
     QPushButton#dashboardGasBrake:pressed, QPushButton#dashboardDriving:pressed { color: #130c24; background: #d9b0ff; }
     OffroadHome > QPushButton { padding: 12px 24px; border-radius: 12px; font-size: 32px; font-weight: 600; }
@@ -342,6 +381,8 @@ void OffroadHome::hideEvent(QHideEvent *event) {
 
 void OffroadHome::refresh() {
   QString model = processModelName(uiState()->scene.model_name);
+  const QString suffix = " (ToadPilot)";
+  if (model.endsWith(suffix)) model.chop(suffix.size());
 
   date->setText(QLocale(uiState()->language.mid(5)).toString(QDateTime::currentDateTime(), "dddd, MMMM d"));
   modelName->setText(model.isEmpty() ? tr("Loading model…") : model);

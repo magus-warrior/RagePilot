@@ -34,4 +34,23 @@ html.dark-mode {
 #htmlElement.dark-mode :focus-visible { outline:3px solid #ffe23f; outline-offset:4px; }
 #htmlElement.dark-mode .uk-table { color:#f0ebff; }
 #htmlElement.dark-mode .uk-table-striped tbody tr:nth-of-type(odd) { background:#1d1533; }
-@media (max-width:600px) { #htmlElement.dark-mode .navbar-brand img { width:150px; height:50px; } }
+
+/* The compass fills the left end of the shared Abrasax logo. */
+.abrasax-emblem {
+  width:64px;
+  height:54px;
+  background:url('/static/abrasax-logo.png') left center / auto 100% no-repeat;
+  clip-path:polygon(0 0, 87% 0, 87% 72%, 100% 72%, 100% 100%, 0 100%);
+  margin-right:10px;
+}
+.rage-wordmark { font:italic 900 22px/1.1 system-ui,sans-serif; letter-spacing:-.02em; }
+.rage-wordmark strong { color:#ffb73d; font-weight:inherit; }
+@supports (background-clip:text) or (-webkit-background-clip:text) {
+  .rage-wordmark strong {
+    background:linear-gradient(#fff17b 10%,#ffad32 47%,#ff3943 90%);
+    -webkit-background-clip:text;
+    background-clip:text;
+    color:transparent;
+  }
+}
+.rage-wordmark small { display:block; font:500 11px/1.6 system-ui,sans-serif; letter-spacing:.02em; }
