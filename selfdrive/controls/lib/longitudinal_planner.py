@@ -13,7 +13,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, STOP_DISTANCE, desired_follow_distance
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, STOP_DISTANCE, MAX_MOVING_COMFORT_REDUCTION, desired_follow_distance
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC, LEAD_ACCEL_TAU
 from openpilot.selfdrive.controls.lib.drive_helpers import V_CRUISE_MAX, V_CRUISE_UNSET, CONTROL_N, get_speed_error, toyota_sign_controls_max
 from openpilot.common.swaglog import cloudlog
@@ -323,6 +323,26 @@ def freeway_opening_weight(leads, speed):
   return weight
 
 
+def freeway_excess_gap(leads, speed):
+  """Excess over the existing equal-speed moving reference, accounting for closure."""
+  if not 22. < speed <= 35. or not leads[0].status:
+    return 0.
+  extra = 4.
+  for lead in leads:
+    if not lead.status:
+      continue
+    if not (freeway_radar_track(lead) is not None and 0. <= lead.aLeadK <= .3 and
+            -.4 <= lead.vRel <= .4 and abs(lead.vLead - speed) <= .4 and
+            abs(lead.vRel - (lead.vLead - speed)) <= .2):
+      return 0.
+    # Use the more conservative of the measured and filtered closing rates.
+    closing = max(0., -lead.vRel, speed - lead.vLead)
+    room = lead.dRel - (speed + STOP_DISTANCE - MAX_MOVING_COMFORT_REDUCTION)
+    # Leave four seconds of current closure and a quarter metre for noise.
+    extra = min(extra, room - 4. * closing)
+  return max(0., extra - .25) * interp(speed, [22., 25., 34., 35.], [0., 1., 1., 0.])
+
+
 class StandstillRelease:
   """Debounce a switch from a model stop to free cruise while stationary."""
   def __init__(self):
@@ -627,7 +647,7 @@ class LongitudinalPlanner:
       model_release = interp(model.action.desiredAcceleration, [-.55, -.25], [0., 1.])
       release_weight = traffic_blend * model_release * opening_lead_relief((self.lead_one, self.lead_two), v_ego, fp.tFollow, STOP_DISTANCE)
 
-    opening_weight = 0.
+    opening_weight = surplus = 0.
     previous = self.freeway_radar
     self.freeway_radar = None
     if (radar_follow and v_ego > 22. and fp.trafficModeBlend == 0. and mpc_headway == 1.
@@ -641,7 +661,7 @@ class LongitudinalPlanner:
       # Preserve the full standstill allowance before considering a change.
       # A new track, stale frame or veto resets the opening confirmation.
       tracking_speed = max(v_ego, self.v_desired_filter.x)
-      opening = 0.
+      opening = extra = 0.
       now = time.monotonic_ns()
       if (self.allow_throttle and 0. <= self.a_desired < self.model_accel_limits[1] and model.action.desiredAcceleration >= 0.
           and abs(model.action.desiredCurvature) * tracking_speed**2 < .5 and not cs.steeringPressed
@@ -650,16 +670,27 @@ class LongitudinalPlanner:
           and v_cruise > tracking_speed + .5 and self.model_accel_limits[1] > 0.
           and not sm['frogpilotCarState'].forceCoast and model.meta.turnDirection == 'none'):
         opening = freeway_opening_weight(leads, tracking_speed)
-      self.freeway_radar = radar_time, tracks, slowing, opening
+        if -.15 <= cs.aEgo <= .50 and controls.longControlState == LongCtrlState.pid:
+          extra = freeway_excess_gap(leads, tracking_speed)
+      self.freeway_radar = radar_time, tracks, slowing, opening, extra
       if (previous and tracks[0] is not None and previous[1] == tracks
           and 0 < radar_time - previous[0] <= 100_000_000):
         opening_weight = min(previous[3], opening)
+        surplus = min(previous[4], extra)
         # Only unwind mild residual braking. Never request propulsion here.
         release = (self.allow_throttle and -.25 <= self.a_desired < 0. and model.action.desiredAcceleration >= -.1
                    and v_cruise > v_ego + .5 and self.model_accel_limits[1] > 0. and not sm['frogpilotCarState'].forceCoast)
         traffic_braking_target, release_weight = freeway_follow_history(
           leads, previous[2], tracking_speed, mpc_headway, fp.minAcceleration, release)
     ramp_fraction = 1.0 - immediate_target / traffic_braking_target if traffic_braking_target < 0.0 else 0.0
+    if surplus > 0. and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
+      # Only ease lag in an existing positive plan. Do not change the
+      # headway, obstacle or acceleration limits. Leave node zero intact.
+      history = self.mpc.prev_a
+      # At most 0.015 m/s² per update, fading out as the surplus closes.
+      increment = np.clip(.05 * surplus - history, 0., .004 * surplus)
+      ramp = np.interp(T_IDXS_MPC, [0., .4, 1., 2.], [0., 1., 1., 0.])
+      self.mpc.prev_a = history + np.where(history > 0., ramp * increment, 0.)
     if opening_weight > 0. and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
       # Advance only an existing rising acceleration plan by at most one
       # extra model tick. Leave the current state and braking plans intact.

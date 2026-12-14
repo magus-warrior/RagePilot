@@ -90,12 +90,14 @@ def recovery_snapshot(params_memory, now):
   return None
 
 
-def radar_leads(sm, now):
+def radar_leads(sm, now, speed=None):
   radar_time = sm.logMonoTime.get('radarState', 0) * 1e-9
   if not (sm.alive.get('radarState') and sm.valid['radarState'] and radar_time > 0 and 0 <= now - radar_time <= .2):
     return None
   radar = sm['radarState']
   return [dict(slot=slot, model_ns=radar.mdMonoTime, track=lead.radarTrackId, radar=lead.radar, gap=finite(lead.dRel),
+               time_gap_s=(finite(lead.dRel / speed) if lead.radar and speed is not None and
+                           math.isfinite(speed) and speed > 1. and lead.dRel > 0. else None),
                lateral=finite(lead.yRel), relative_speed=finite(lead.vRel), speed=finite(lead.vLead), accel=finite(lead.aLeadK),
                tau=finite(lead.aLeadTau), probability=finite(lead.modelProb))
           for slot, lead in enumerate((radar.leadOne, radar.leadTwo)) if lead.status]
@@ -147,7 +149,7 @@ def driving_sample(sm, now, cs=None, confidence_pct=90):
     requested_accel=finite(cc.actuators.accel), output_accel=finite(output.accel),
     planner_accel=finite(plan.accels[0]) if len(plan.accels) else None,
     planner_source=str(plan.longitudinalPlanSource), gas_pressed=bool(cs.gasPressed),
-    radar_leads=radar_leads(sm, now), vision_leads=vision_leads(sm, now),
+    radar_leads=radar_leads(sm, now, cs.vEgo if cs.canValid else None), vision_leads=vision_leads(sm, now),
     left_blindspot=bool(cs.leftBlindspot), right_blindspot=bool(cs.rightBlindspot),
     traffic_blend=finite(fp_plan.trafficModeBlend) if fp_plan is not None else None,
     personality=str(controls.personality),
