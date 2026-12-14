@@ -148,11 +148,11 @@ class FrogPilotPlanner:
       self.starpilot_controls = None
       self.cem = ConditionalExperimentalMode(self)
 
-    if controlsState.enabled:
-      self.frogpilot_acceleration.update(frogpilotCarState, v_ego, frogpilot_toggles)
-    else:
+    if not controlsState.enabled:
       self.frogpilot_acceleration.max_accel = 0
       self.frogpilot_acceleration.min_accel = 0
+    elif not starpilot_active:
+      self.frogpilot_acceleration.update(frogpilotCarState, v_ego, frogpilot_toggles)
 
     if starpilot_active:
       self.starpilot_controls.update_mode(v_ego, v_cruise, controlsState.enabled)
@@ -208,6 +208,11 @@ class FrogPilotPlanner:
       frogpilot_toggles, navigation_age_s=navigation_age_s, navigation_valid=navigation_valid, now=now,
       dashboard_limit_valid=dashboard_limit_valid,
     )
+    # On the Camry the acceleration taper must see the same sign, curve
+    # and stop target that we publish with these limits.
+    if starpilot_active and controlsState.enabled:
+      self.frogpilot_acceleration.update(frogpilotCarState, v_ego, frogpilot_toggles)
+
     self.update_navigation_trial(carState, controlsState, frogpilotCarState, frogpilotNavigation, carControl,
                                  frogpilot_toggles, navigation_age_s, navigation_valid, navigation_service_alive,
                                  navigation_service_valid, navigation_updated, bool(liveLocationKalman.gpsOK),

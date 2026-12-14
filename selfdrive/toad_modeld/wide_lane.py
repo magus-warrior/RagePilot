@@ -29,6 +29,7 @@ class WideLaneChoice:
     self.ordinary = deque(maxlen=self.FRAME_COUNT)
     self.offer_start = None
     self.ordinary_width = 0.
+    self.ordinary_stamp = None
     self.reset()
 
   def reset(self):
@@ -81,6 +82,7 @@ class WideLaneChoice:
       widths = [width for _, _, width in self.ordinary]
       if max(widths)-min(widths) <= .15:
         self.ordinary_width = sum(widths)/len(widths)
+        self.ordinary_stamp = stamp
         if max(widths) <= 3.6:
           self.offer_start = None
 
@@ -130,6 +132,11 @@ class WideLaneChoice:
       return
     # The learned ordinary width expires after ten seconds. Its expiry
     # must never move a live side reference closer to the marking.
+    # The prompt learns a stable ordinary lane in 13 frames. The separate
+    # clearance estimate needs 20 and excludes lanes over 3.60 m. Respect
+    # both recent measurements when setting the reference after widening.
+    if self.ordinary_stamp is not None and 0. <= stamp-self.ordinary_stamp <= 10.:
+      minimum_gap = max(minimum_gap, self.ordinary_width * .5)
     self.minimum_gap = max(self.minimum_gap, minimum_gap)
     self.cue = None
     if self.opened is None:

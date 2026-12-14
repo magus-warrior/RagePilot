@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 15
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 16
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1048,3 +1048,40 @@ def test_mixed_feedback_pause_has_two_independent_deadlines(side, case):
     assert strong_step(r, m, 129) == 0.  # Wait for a new camera frame.
     assert strong_step(r, m, 130)*side == pytest.approx(.01*PathRecovery.LAT_ACCEL_RATE/15.**2)
     assert r.pause_start is None and r.tracking_gap_start is None
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('gap_tick', [49, 50, 53, 57])
+def test_clear_lane_measurements_survive_brief_feedback_loss_without_carrying_steering(side, gap_tick):
+  r = ModelPathRecovery()
+  # The lane is consistent for 13 frames, but the offset moved too much
+  # for the eight-frame shortcut. Interrupt feedback for one control tick.
+  for i in range(76):
+    offset = .20 if i < 35 else .30
+    m = model(offset=side*offset, path_bias=-side*.20)
+    r.feedback.can_keep_observation = True
+    gap = i == gap_tick
+    trim = strong_step(r, m, i, limited=gap, matched_output=not gap)
+    if gap:
+      assert r.status['path_recovery_state'] == 'paused'
+      assert r.recovery.trim == 0.
+    first = max(60, ((gap_tick + 11 + 4)//5)*5)
+    if i < first:
+      assert trim == 0.
+    if i == first:
+      assert side*trim == pytest.approx(.01*PathRecovery.LAT_ACCEL_RATE/15.**2)
+
+
+@pytest.mark.parametrize('reason', ['expired', 'large', 'driver', 'junction', 'weak', 'crossing', 'blinker', 'brake'])
+def test_no_early_resume_after_invalid_feedback_or_corridor(reason):
+  r, m = ModelPathRecovery(), model()
+  for i in range(70):
+    gap = 51 <= i < (58 if reason == 'expired' else 53)
+    r.feedback.can_keep_observation = reason != 'large'
+    args = dict(limited=gap, matched_output=not gap, clearance_allowed=not (gap and reason == 'junction'),
+                override=gap and reason == 'driver', blinker=gap and reason == 'blinker', active=not (gap and reason == 'brake'))
+    frame = model(path_bias=.25) if reason == 'crossing' and 50 <= i < 55 else m
+    frame.laneLineProbs[1] = .60 if reason == 'weak' and 50 <= i < 55 else .96
+    value = strong_step(r, frame, i, **args)
+    if i >= 51:
+      assert value == 0.

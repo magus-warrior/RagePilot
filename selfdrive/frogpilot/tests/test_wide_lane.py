@@ -291,3 +291,16 @@ def test_maneuver_cannot_rearm_expired_choice(veto):
   for i in range(470, 600):
     step(r, m, i, 75. if 550 <= i < 565 else 0.)
     assert r.status['wide_lane_cue'] is None and r.status['wide_lane_side'] is None
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('ordinary,wide,frames', [(3.5, 3.8, 13), (3.5, 3.8, 19), (3.65, 4., 24)])
+def test_wide_reference_honors_the_ordinary_width_used_to_detect_the_transition(side, ordinary, wide, frames):
+  r, normal, expanded = ModelPathRecovery(), scene(width=ordinary), scene(width=wide)
+  for tick in range(frames*5):
+    step(r, normal, tick)
+  for tick in range(230):
+    step(r, expanded, frames*5+tick, side*75. if 30 <= tick < 45 else 0.)
+  assert r.status['wide_lane_side'] == ('left' if side > 0 else 'right')
+  assert r.status['wide_lane_min_gap_m'] == pytest.approx(ordinary*.5)
+  assert r.status['wide_lane_target_left_m'] == pytest.approx(side*(wide-ordinary)*.5)

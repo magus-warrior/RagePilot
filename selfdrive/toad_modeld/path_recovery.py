@@ -46,10 +46,11 @@ class Observation:
   early_allowed: bool = False
   wide_target_left_m: float = 0.
   strong_confirmed: bool = False
+  keep_early_measurement: bool = False
 
 
 class PathRecovery:
-  VERSION = 15
+  VERSION = 16
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -73,7 +74,7 @@ class PathRecovery:
     self.reset()
 
   def reset(self):
-    self.early_start = None
+    self.early_start = self.early_paired_since = None
     self.early_frames = 0
     self.early_min_width = self.early_max_width = 0.
     self.evidence_time = None
@@ -83,12 +84,20 @@ class PathRecovery:
 
   def _early_confirmation(self, obs, fresh_frame, skipped):
     """Advance the same ramp only for a large bias in a steady two-line lane."""
-    eligible = (obs.early_allowed and obs.track_lane and obs.speed >= 5. and
+    # A verified short mismatch can interrupt a 100 Hz steering tick
+    # between consecutive good 20 Hz camera frames. Keep only the visual
+    # history, and require 100 ms of paired feedback after that interruption.
+    measuring = obs.keep_early_measurement and obs.evidence_only
+    eligible = ((obs.early_allowed or measuring) and obs.track_lane and obs.speed >= 5. and
                 2.7 <= obs.lane_width <= 3.6 and obs.confidence >= .85 and
                 abs(obs.lane_offset) >= .15 and abs(obs.path_bias) >= .10)
     if not eligible or skipped:
-      self.early_start = None
+      self.early_start = self.early_paired_since = None
       self.early_frames = 0
+    if measuring:
+      self.early_paired_since = None
+    elif eligible and self.early_paired_since is None:
+      self.early_paired_since = obs.now
     if eligible and fresh_frame:
       # Also reject gradual widening across frames, even if each frame's
       # individual corridor appears parallel.
@@ -101,7 +110,8 @@ class PathRecovery:
       self.early_max_width = max(self.early_max_width, obs.lane_width)
       self.early_frames += 1
     return (self.early_start is not None and self.early_frames >= self.EARLY_FRAMES and
-            obs.model_time - self.early_start >= self.EARLY_SECONDS)
+            self.early_paired_since is not None and obs.now-self.early_paired_since >= .10-1e-6 and
+            obs.model_time - self.early_start >= self.EARLY_SECONDS-1e-6)
 
   def update(self, obs):
     values = (obs.now, obs.model_time, obs.speed, obs.curvature, obs.lane_offset,
@@ -594,7 +604,7 @@ class ModelPathRecovery:
                       and not (override or choosing or blinker or lane_change or turning or target)
                       and 5. <= speed <= 35. and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
                       and driver_time is not None
-                      and (not limited or paused or not matched_output))
+                      and (not limited or paused))
     strong_confirmed = self.strong_lane.update(geometry, frame, model_time, now, strong_allowed,
                                              matched_output, self.feedback.can_keep_observation)
     trim, state = self.recovery.update(Observation(
@@ -606,6 +616,7 @@ class ModelPathRecovery:
       override=override or choosing, evidence_only=paused,
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
       early_allowed=clearance_allowed and matched_output, strong_confirmed=strong_confirmed,
+      keep_early_measurement=strong_allowed and tracking_gap and paused,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
     # Mutually exclusive. A single marking never supplies a lane midpoint
