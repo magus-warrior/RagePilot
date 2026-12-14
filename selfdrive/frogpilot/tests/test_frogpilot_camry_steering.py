@@ -50,3 +50,33 @@ def test_active_camry_command_serializes(curvature):
     True, state, vm, params, False, curvature, False, .22, None, None, None)
   with car.CarControl.from_bytes(command.to_bytes()) as decoded:
     assert decoded.actuators.steer == pytest.approx(command.actuators.steer)
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('residual', [0., 44., 78.])
+def test_opposing_return_keeps_hold_and_limits_first_request(side, residual):
+  ctrl = controller()
+  cs = State(vEgo=31., steeringPressed=True, steeringTorque=side*150.)
+  command = lambda v: ctrl.yield_to_driver(v*side, True, cs, .25)*side
+  assert command(-.35) == 0.
+  cs.steeringPressed, cs.steeringTorque = False, residual*side
+  assert [command(-.35) for _ in range(25)] == [0.]*25
+  assert [command(-.35) for _ in range(10)] == pytest.approx([-.01*i for i in range(1, 11)])
+  assert command(-.04) == pytest.approx(-.04)
+  assert ctrl.return_limit is None
+
+
+@pytest.mark.parametrize('action', ['inactive', 'agree', 'pressed', 'slow', 'zero'])
+def test_return_cannot_retain_or_add_torque(action):
+  ctrl = controller()
+  cs = State(vEgo=31., steeringPressed=True, steeringTorque=150.)
+  assert ctrl.yield_to_driver(-.5, True, cs, .01) == 0.
+  cs.steeringPressed = False
+  assert ctrl.yield_to_driver(-.5, True, cs, .01) == 0.
+  assert ctrl.yield_to_driver(-.5, True, cs, .01) == -.01
+  cs.steeringPressed = action == 'pressed'
+  cs.vEgo = 4. if action == 'slow' else 31.
+  wanted = {'agree': .2, 'zero': 0.}.get(action, -.5)
+  result = ctrl.yield_to_driver(wanted, action != 'inactive', cs, .01)
+  assert result == (0. if action in ('inactive', 'pressed') else wanted)
+  assert ctrl.return_limit is None

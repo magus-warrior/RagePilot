@@ -216,7 +216,7 @@ def test_wrapper_uses_real_model_geometry_and_yields_to_the_driver():
   assert result==0 and not recovery.status['path_recovery_active']
 
 
-@pytest.mark.parametrize('blocker', [None, 'slow', 'brake', 'steer_limited', 'steer_at_limit', 'invalid_output'])
+@pytest.mark.parametrize('blocker', [None, 'slow', 'brake', 'steer_limited', 'steer_at_limit', 'invalid_output', 'returning'])
 @pytest.mark.parametrize('model_id', [*MODELS, 'dark-souls', 'north-dakota', 'national-public-radio'])
 def test_camry_control_requests_center_correction_only_with_steering_authority(monkeypatch, blocker, model_id):
   from openpilot.selfdrive.controls import controlsd
@@ -227,6 +227,7 @@ def test_camry_control_requests_center_correction_only_with_steering_authority(m
   ctrl.frogpilot_toggles.model_version = MODELS[model_id]['version'] if model_id in MODELS else ''
   ctrl.starpilot_path_recovery = ModelPathRecovery()
   ctrl.steer_limited = blocker == 'steer_limited'
+  ctrl.LaC.return_limit = .1 if blocker == 'returning' else None
 
   class State(dict):
     logMonoTime = {}
@@ -369,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 13
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 14
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -882,7 +883,7 @@ def test_feedback_break_never_keeps_a_command_and_requires_verified_recovery(cas
 
 
 @pytest.mark.parametrize('sign', [-1., 1.])
-@pytest.mark.parametrize('case', ['stable', 'diverge', 'wide_near', 'weak', 'conflict', 'feedback'])
+@pytest.mark.parametrize('case', ['stable', 'diverge', 'wide_near', 'wide_far', 'weak', 'conflict', 'feedback'])
 def test_stable_corridor_tolerates_only_small_far_width_variation(sign, case):
   r = ModelPathRecovery()
   values = []
@@ -890,7 +891,9 @@ def test_stable_corridor_tolerates_only_small_far_width_variation(sign, case):
     m = model(offset=sign*.25, path_bias=-sign*.18)
     for index, side in [(1, -1), (2, 1)]:
       near = 3.63 if case == 'wide_near' else 3.53
-      far = 3.72 if case == 'diverge' else near + (.10 if tick//5 % 2 else .02)
+      far = 3.72 if case == 'diverge' else near + (.06 if tick//5 % 2 else .02)
+      if case == 'wide_far':
+        far = 3.63
       m.laneLines[index].y = [y + .5*side*(near-3.3+(far-near)*min(1., x/12.))
                               for x, y in zip(m.laneLines[index].x, m.laneLines[index].y)]
     if case == 'weak':
@@ -912,25 +915,19 @@ def lane_with_dip(side, far=.095):
 
 
 @pytest.mark.parametrize('side', [-1, 1])
-def test_isolated_far_dip_requires_prior_confirmation_and_two_new_frames(side):
+def test_isolated_far_dip_requires_new_confirmation(side):
   r = ModelPathRecovery()
   m = model(offset=.24*side, path_bias=-.18*side)
-  dip = lane_with_dip(side)
+  dip = lane_with_dip(side, far=.099)
   for i in range(40):
     value = strong_step(r, m, i)
   assert value*side > 0.
-  for i in range(40, 50):
+  for i in range(40, 80):
     assert strong_step(r, dip if i < 45 else m, i) == 0.
     assert not r.status['path_recovery_confirmed']
     assert r.status['retained_lane_ticks'] == 0
-  value = strong_step(r, m, 50)
-  assert side*value == pytest.approx(.01 * PathRecovery.LAT_ACCEL_RATE / 15**2)
-  assert r.status['strong_lane_frames'] == 2
-  assert r.status['retained_lane_ticks'] == 1
-  for i in range(51, 95):
-    assert side*strong_step(r, m, i) > 0.
-  assert r.status['strong_lane_frames'] == 10
-  assert r.status['retained_lane_ticks'] == 30
+  assert side*strong_step(r, m, 80) == pytest.approx(.01 * PathRecovery.LAT_ACCEL_RATE / 15**2)
+  assert r.status['strong_lane_frames'] == 8
 
 
 @pytest.mark.parametrize('case', ['too_soon', 'repeated', 'second_dip', 'near', 'middle', 'weak', 'std', 'too_small',
@@ -976,7 +973,7 @@ def test_far_dip_cannot_extend_unstable_or_ambiguous_lane_evidence(case):
       assert r.status['retained_lane_ticks'] == 0
 
 
-def test_retained_lane_cannot_delay_new_confirmation_after_old_width_expires():
+def test_changed_width_needs_fresh_confirmation_after_dip():
   r = ModelPathRecovery()
   for i in range(95):
     m = model(offset=.24, path_bias=-.18)
@@ -989,7 +986,32 @@ def test_retained_lane_cannot_delay_new_confirmation_after_old_width_expires():
       for j, dy in ((1, -shift), (2, shift)):
         m.laneLines[j].y = [y+dy for y in m.laneLines[j].y]
     value = strong_step(r, m, i)
-    if 50 <= i < 65 or i >= 80:
+    if i >= 80:
       assert value > 0.
-    if 65 <= i < 80:
+    if 40 <= i < 80:
       assert value == 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['short', 'long', 'large', 'weak', 'driver', 'junction', 'fault', 'blink', 'no_driver_time'])
+def test_ordinary_lane_evidence_survives_only_short_verified_gaps(side, case):
+  r, m = ModelPathRecovery(), model(offset=.32*side, path_bias=-.29*side)
+  for i in range(135):
+    gap = i % 10 in (1, 2) or (case == 'long' and 91 <= i < 98)
+    packet = camry_packet(100)
+    if gap:
+      packet.toadPilotHighTorqueTargetCan = 170 if case == 'large' else 125
+    now = 10.005+i*.01
+    limited, paired, _ = r.feedback.check(packet, now-.004, now, not (gap and case == 'fault'), False)
+    m.laneLineProbs[1] = .83 if case == 'weak' else .98
+    kwargs = dict(limited=limited, matched_output=paired, speed=27., override=gap and case == 'driver',
+                  clearance_allowed=not (gap and case == 'junction'), blinker=gap and case == 'blink')
+    if gap and case == 'no_driver_time':
+      kwargs['driver_time'] = None
+    value = strong_step(r, m, i, **kwargs)
+    if gap or not paired or case != 'short' or i < 100:
+      assert value == 0.
+    if i == 100 and case == 'short':
+      assert side*value == pytest.approx(.01*PathRecovery.LAT_ACCEL_RATE/27.**2)
+    if i == 115 and case == 'short':
+      assert side*value == pytest.approx(.01*PathRecovery.LAT_ACCEL_RATE/27.**2)

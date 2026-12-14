@@ -885,6 +885,11 @@ class Controls:
     fault = getattr(CS, 'steerFaultTemporary', False) or getattr(CS, 'steerFaultPermanent', False)
     limited, paired, aligned = self.starpilot_path_recovery.feedback.check(
       output, self.sm.logMonoTime.get('carOutput', 0) * 1e-9, now, valid and not fault, self.steer_limited)
+    # Matching a deliberately paced return is not evidence that extra
+    # centering is available. Resume with fresh observations after release.
+    if getattr(self.LaC, 'return_limit', None) is not None:
+      limited, paired, aligned = True, False, False
+      self.starpilot_path_recovery.feedback.can_keep_observation = False
     clearance_allowed = (valid and lateral_active and not fault and now < getattr(self, 'no_junction_until', 0.) and
                          CS.gearShifter == 'drive' and not (CS.leftBlindspot or CS.rightBlindspot) and
                          localizer_ready(self.sm, now))

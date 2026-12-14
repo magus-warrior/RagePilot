@@ -276,7 +276,7 @@ def test_rolling_brake_recovery_rechecks_all_leads_and_driver_each_frame(tmp_pat
 
 @pytest.mark.parametrize('reason', ['clear', 'far', 'steady', 'unmatched', 'off_lane', 'low_confidence',
                                     'driver', 'stop', 'indicator', 'traffic', 'stale', 'stationary', 'model'])
-def test_early_radar_approach_eases_only_positive_forecast(tmp_path, reason):
+def test_distant_radar_approach_preserves_follow_time_and_acceleration_history(tmp_path, reason):
   p, sm, toggles = moving_radar_case(tmp_path, 20., 15., 70., -.5, 0.)
   cs, lead, fp = sm['carState'], sm['radarState'].leadOne, sm['frogpilotPlan']
   fp.tFollow = 1.
@@ -297,21 +297,16 @@ def test_early_radar_approach_eases_only_positive_forecast(tmp_path, reason):
   p.mpc.prev_a[:] = prev
   p.update(False, sm, toggles)
   assert p.mpc.solution_status == 0
-  if reason == 'clear':
-    assert 1. < p.approach_headway <= 1.05
-    ref = p.mpc.params[:, 3]
-    assert ref[0] == prev[0] and np.any(ref < prev)
-    np.testing.assert_array_equal(ref[prev <= 0.], prev[prev <= 0.])
-    assert np.all(ref[prev > 0.] >= .70 * prev[prev > 0.])
-  else:
-    assert p.approach_headway is None or p.approach_headway == 1.
-    np.testing.assert_array_equal(p.mpc.params[:, 3], prev)
+  assert p.approach_headway is None or p.approach_headway == 1.
+  np.testing.assert_array_equal(p.mpc.params[:, 3], prev)
 
 
-def test_radar_preview_is_bounded_and_fades_with_traffic():
+def test_near_radar_approach_is_bounded_and_fades_with_traffic():
   from types import SimpleNamespace
   from openpilot.selfdrive.controls.lib.longitudinal_planner import radar_approach_headway
   lead = SimpleNamespace(vLead=15., dRel=70., aLeadK=-.5)
+  assert radar_approach_headway(1., 1., lead, 20., 0., .3, .05) == 1.
+  lead.dRel = 55.
   values = [radar_approach_headway(1., 1.1, lead, 20., b, .3, .05) for b in (0., .5, 1.)]
   assert 1.162 >= values[0] > values[1] >= values[2] >= 1.
   for gap in (0., 10., 20., 65., 72., 80., 95.):

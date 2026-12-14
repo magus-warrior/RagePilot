@@ -37,6 +37,7 @@ class FrogPilotCamryTorque(LatControl):
     self.pid = PIDController(self.torque_params.kp, 0.3, rate=1/self.dt)
     self.driver_hold_frames = 0
     self.driver_direction = 0.
+    self.return_limit = None
     self.stock_delay = CP.steerActuatorDelay + 0.2
     self.stock_factor = self.torque_params.latAccelFactor
     self.stock_friction = self.torque_params.friction
@@ -81,8 +82,11 @@ class FrogPilotCamryTorque(LatControl):
     # Retain ToadPilot's Toyota driver-override direction and release hold.
     if not active:
       self.driver_hold_frames = 0
+      self.return_limit = None
+      self.driver_direction = 0.
       return 0.
     if CS.steeringPressed:
+      self.return_limit = None
       self.driver_direction = np.sign(CS.steeringTorque) if math.isfinite(CS.steeringTorque) else 0.
       self.driver_hold_frames = max(1, min(self.LATACCEL_REQUEST_BUFFER_NUM_FRAMES, int(delay / self.dt)))
     if self.driver_hold_frames:
@@ -90,7 +94,17 @@ class FrogPilotCamryTorque(LatControl):
         self.driver_hold_frames -= 1
       if steer * self.driver_direction <= 0.:
         self.pid.i = 0.
+        if not self.driver_hold_frames and self.driver_direction and CS.vEgo >= 5.:
+          self.return_limit = 0.
         return 0.
+    if self.return_limit is not None:
+      # Only ramp an opposing request following an actual zero hold.
+      # Match Toyota's 15/1500 per control tick without extending the hold.
+      if steer * self.driver_direction < 0. and CS.vEgo >= 5.:
+        self.return_limit += self.dt
+        if abs(steer) > self.return_limit:
+          return math.copysign(self.return_limit, steer)
+      self.return_limit = None
     return steer
 
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles):
@@ -129,7 +143,7 @@ class FrogPilotCamryTorque(LatControl):
       # TODO jerk is weighted by lat_delay for legacy reasons, but should be made independent of it
       ff += get_friction(error, lateral_accel_deadzone, FRICTION_THRESHOLD, self.torque_params, True) * self.torque_params.latAccelFactor
 
-      freeze_integrator = steer_limited_by_safety or CS.steeringPressed or CS.vEgo < 5
+      freeze_integrator = steer_limited_by_safety or CS.steeringPressed or self.return_limit is not None or CS.vEgo < 5
       output_lataccel = self.pid.update(pid_log.error,
                                        -measurement_rate,
                                         feedforward=ff,

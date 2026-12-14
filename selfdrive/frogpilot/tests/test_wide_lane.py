@@ -248,3 +248,46 @@ def test_far_width_instability_clears_a_live_choice_and_requires_another_tug():
     assert r.status['wide_lane_side'] is None
     if i == 280:
       assert r.status['wide_lane_cue'] == 'choose'
+
+
+@pytest.mark.parametrize('loss', ['feedback', 'weak', 'width'])
+def test_interrupted_prompt_cannot_renew_its_deadline(loss):
+  r, m = ModelPathRecovery(), scene()
+  prompted = []
+  for i in range(650):
+    hit = i % 70 < 5
+    current = scene(width=3.55) if loss == 'width' and hit else m
+    current.laneLineProbs[1] = .55 if hit and loss == 'weak' else .98
+    assert not step(r, current, i, 72. if 455 <= i < 475 else 0., matched_output=not (hit and loss == 'feedback'))
+    if r.status['wide_lane_cue'] == 'choose':
+      prompted.append(i)
+    assert r.status['wide_lane_side'] is None
+  assert prompted and max(prompted)-min(prompted) <= 300
+  for i in range(650, 740):
+    step(r, scene(width=3.4), i)
+  for i in range(740, 810):
+    step(r, m, i)
+  assert r.status['wide_lane_cue'] == 'choose'
+
+
+@pytest.mark.parametrize('normal,new,expected', [(3.59, 3.8, False), (3.68, 3.82, False), (3.44, 3.8, True)])
+def test_choice_requires_meaningful_widening_from_measured_lane(normal, new, expected):
+  r = ModelPathRecovery()
+  for i in range(130):
+    step(r, scene(width=normal), i)
+  for i in range(130, 200):
+    step(r, scene(width=new), i)
+  assert (r.status['wide_lane_cue'] == 'choose') == expected
+
+
+@pytest.mark.parametrize('veto', [dict(blinker=True), dict(active=False), dict(clearance_allowed=False),
+                                  dict(model_valid=False), dict(override=True)])
+def test_maneuver_cannot_rearm_expired_choice(veto):
+  r, m = ModelPathRecovery(), scene()
+  for i in range(365):
+    step(r, m, i)
+  for i in range(365, 470):
+    step(r, scene(width=3.35), i, **veto)
+  for i in range(470, 600):
+    step(r, m, i, 75. if 550 <= i < 565 else 0.)
+    assert r.status['wide_lane_cue'] is None and r.status['wide_lane_side'] is None

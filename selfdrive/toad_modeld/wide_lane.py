@@ -20,9 +20,15 @@ class WideLaneChoice:
   MAX_APPROACH_M = .30
   WINDOW_S = 3.
   FRAME_COUNT = 13
+  MIN_WIDENING_M = .30
 
   def __init__(self):
     self.frames = deque(maxlen=self.FRAME_COUNT)
+    # Only the prompt deadline and ordinary lane measurements survive a
+    # veto. A side, gesture or steering reference may never survive one.
+    self.ordinary = deque(maxlen=self.FRAME_COUNT)
+    self.offer_start = None
+    self.ordinary_width = 0.
     self.reset()
 
   def reset(self):
@@ -56,6 +62,28 @@ class WideLaneChoice:
     bias = min(shifted, key=abs)
     return target, bias, all(b*bias > 0. for b in shifted)
 
+  def observe_ordinary(self, geometry, frame, stamp, now):
+    # Hysteresis around 3.7 m prevents small fluctuations and signal
+    # dropouts from looking like the start of a different wide lane.
+    if (not geometry.valid or geometry.confidence < .85 or geometry.wide is not None
+        or geometry.condition not in ('consistent', 'path_crossing')
+        or not 2.7 <= geometry.lane_width < 3.7 or not 0. <= now-stamp <= .15):
+      self.ordinary.clear()
+      return
+    if self.ordinary:
+      last_frame, last_stamp, _ = self.ordinary[-1]
+      if (frame, stamp) == (last_frame, last_stamp):
+        return
+      if frame != last_frame+1 or not .01 <= stamp-last_stamp <= .10:
+        self.ordinary.clear()
+    self.ordinary.append((frame, stamp, geometry.lane_width))
+    if len(self.ordinary) == self.FRAME_COUNT and stamp-self.ordinary[0][1] >= .55:
+      widths = [width for _, _, width in self.ordinary]
+      if max(widths)-min(widths) <= .15:
+        self.ordinary_width = sum(widths)/len(widths)
+        if max(widths) <= 3.6:
+          self.offer_start = None
+
   def observe(self, frame, stamp, evidence):
     if self.frames:
       last_frame, last_stamp, old = self.frames[-1]
@@ -75,14 +103,22 @@ class WideLaneChoice:
     if widest - narrowest > .15:
       return False
     if self.opened is None and len(self.frames) >= 5 and stamp-self.first >= .20-1e-6:
-      self.opened = self.previous
+      if self.offer_start is None:
+        self.offer_start = self.previous
+      if 0. <= self.previous-self.offer_start <= self.WINDOW_S:
+        self.opened = self.offer_start
     self.ready = len(self.frames) == self.FRAME_COUNT and stamp-self.frames[0][1] >= .55
     return True
 
-  def update(self, geometry, frame, stamp, now, driver_time, torque, pressed, allowed, minimum_gap):
+  def update(self, geometry, frame, stamp, now, driver_time, torque, pressed, allowed, minimum_gap, *, observe_width=True):
+    if observe_width:
+      self.observe_ordinary(geometry, frame, stamp, now)
+    else:
+      self.ordinary.clear()
     evidence = geometry.wide
     if (not allowed or evidence is None or evidence.opening or not geometry.valid
         or not 3.7 <= geometry.lane_width <= 4.2
+        or evidence.min_width < self.ordinary_width + self.MIN_WIDENING_M - 1e-6
         or driver_time is None or not math.isfinite(torque)
         or not 0. <= now - driver_time <= .05 or not 0. <= now - stamp <= .15
         or (self.previous is not None and not .001 <= driver_time - self.previous <= .05)):
@@ -112,6 +148,7 @@ class WideLaneChoice:
     if not pressed and abs(torque) <= 25.:
       if self.direction and self.sustained and .09-1e-6 <= driver_time-self.start <= .45+1e-6:
         self.selected = self.direction
+        self.offer_start = None
         self.selected_at = driver_time
         self.ack_until = driver_time+1.5
         self.cue = 'left' if self.selected > 0 else 'right'
