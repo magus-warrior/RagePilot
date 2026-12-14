@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 14
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 15
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1015,3 +1015,36 @@ def test_ordinary_lane_evidence_survives_only_short_verified_gaps(side, case):
       assert side*value == pytest.approx(.01*PathRecovery.LAT_ACCEL_RATE/27.**2)
     if i == 115 and case == 'short':
       assert side*value == pytest.approx(.01*PathRecovery.LAT_ACCEL_RATE/27.**2)
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['matched_first', 'alternating', 'five_unpaired_intervals', 'ten_total_intervals', 'clipped'])
+def test_mixed_feedback_pause_has_two_independent_deadlines(side, case):
+  r, m = ModelPathRecovery(), model(offset=.30*side, path_bias=-.24*side)
+  for i in range(120):
+    value = strong_step(r, m, i)
+  assert value*side > 0.
+  start = r.recovery.evidence_time
+
+  # The first 60 ms are limited with matching feedback. A short mismatch
+  # at 60 ms cannot inherit the time already spent with good feedback.
+  stop = {'ten_total_intervals': 10, 'five_unpaired_intervals': 8}.get(case, 8)
+  for j in range(stop+1):
+    if case == 'five_unpaired_intervals':
+      unpaired = j >= 3
+    elif case in ('alternating', 'ten_total_intervals'):
+      unpaired = j % 3 != 0
+    else:
+      unpaired = j >= 6
+    r.feedback.can_keep_observation = case != 'clipped' or not unpaired
+    assert strong_step(r, m, 120+j, limited=True, matched_output=not unpaired) == 0.
+    assert not r.recovery.confirmed and not r.recovery.trim
+    if (case == 'clipped' and j >= 6) or (case in ('five_unpaired_intervals', 'ten_total_intervals') and j == stop):
+      assert r.recovery.evidence_time is None
+    else:
+      assert r.recovery.evidence_time == start
+
+  if case in ('matched_first', 'alternating'):
+    assert strong_step(r, m, 129) == 0.  # Wait for a new camera frame.
+    assert strong_step(r, m, 130)*side == pytest.approx(.01*PathRecovery.LAT_ACCEL_RATE/15.**2)
+    assert r.pause_start is None and r.tracking_gap_start is None

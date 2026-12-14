@@ -49,7 +49,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 14
+  VERSION = 15
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -455,7 +455,7 @@ class ModelPathRecovery:
     self.frame = None
     self.geometry = LaneGeometry()
     self.status = {}
-    self.pause_start = None
+    self.pause_start = self.tracking_gap_start = None
     self.previous_stamp = None
     self.previous_width = None
     self.corridor_condition = 'unavailable'
@@ -474,7 +474,8 @@ class ModelPathRecovery:
       self.wide_target = 0.
       self.clearance.reset()
       self.lane_width = LaneWidth()
-      self.frame = self.previous_stamp = self.previous_width = self.pause_start = None
+      self.frame = self.previous_stamp = self.previous_width = None
+      self.pause_start = self.tracking_gap_start = None
     try:
       frame = int(model.frameId)
       lane_change = str(model.meta.laneChangeState) != 'off'
@@ -542,14 +543,21 @@ class ModelPathRecovery:
                     and geometry.strong_corridor and clearance_allowed and driver_time is not None
                     and not self.wide.side and not self.wide.direction and not self.wide_target
                     and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE and speed >= 5.)
+    # A matched return while limited can precede an unpaired one.
+    # Count only consecutive unpaired time against 50 ms, and keep a
+    # separate 100 ms ceiling on the whole uninterrupted pause.
     if (conditional and active and self.corridor_condition == 'consistent'
         and ((limited and matched_output) or tracking_gap)):
       if self.pause_start is None:
         self.pause_start = now
+      if not tracking_gap:
+        self.tracking_gap_start = None
+      elif self.tracking_gap_start is None:
+        self.tracking_gap_start = now
     else:
-      self.pause_start = None
-    pause_limit = .05 if tracking_gap else .10
-    paused = self.pause_start is not None and 0. <= now - self.pause_start < pause_limit-1e-6
+      self.pause_start = self.tracking_gap_start = None
+    paused = (self.pause_start is not None and 0. <= now-self.pause_start < .10-1e-6
+              and (self.tracking_gap_start is None or 0. <= now-self.tracking_gap_start < .05-1e-6))
     allowed = (conditional and enabled and fresh and active and clearance_allowed and matched_output
                and (not limited or paused) and not (blinker or lane_change or turning)
                and (self.corridor_condition == 'consistent' or
