@@ -78,6 +78,8 @@ class DiagnosticsTests(unittest.TestCase):
     params = {'ToadPilotSteeringStatus': json.dumps(status)}
     self.assertEqual(recovery_snapshot(params, 100.5)['age_s'], .5)
     self.assertIsNone(recovery_snapshot(params, 100.5)['gate'])
+    self.assertIsNone(recovery_snapshot(params, 100.5)['last_reset'])
+    status['centering_last_reset'] = dict(count=8, mono=25., reason='steering_feedback', measured_s=.95, paired=False, limited=True)
     status.update(path_recovery_gate='lane_offset', centering_evidence_frames=0, visible_line_check='edge_margin', one_line_request_ticks=9, two_line_request_ticks=21, strong_lane_early_ticks=5,
                   retained_lane_ticks=4,
                   wide_lane_side='right', wide_lane_source='tug', wide_lane_opening=False, wide_lane_target_left_m=-.30,
@@ -85,6 +87,7 @@ class DiagnosticsTests(unittest.TestCase):
     params['ToadPilotSteeringStatus'] = json.dumps(status)
     snapshot = recovery_snapshot(params, 100.5)
     self.assertEqual((snapshot['gate'], snapshot['early_frames']), ('lane_offset', 0))
+    self.assertEqual(snapshot['last_reset'], status['centering_last_reset'])
     self.assertEqual(snapshot['strong_early_ticks'], 5)
     self.assertEqual(snapshot['retained_ticks'], 4)
     self.assertEqual((snapshot['line_check'], snapshot['one_line_ticks'], snapshot['two_line_ticks']), ('edge_margin', 9, 21))

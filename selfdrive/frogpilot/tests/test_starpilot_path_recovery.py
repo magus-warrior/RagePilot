@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 17
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 18
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1136,3 +1136,53 @@ def test_centering_reports_exact_gate_in_consistent_lane(offset, bias, speed, re
   assert r.status['path_recovery_gate'] == reason
   strong_step(r, model(), 5)
   assert r.status['path_recovery_gate'] is None
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['brief', 'low', 'double', 'prior', 'jump', 'spread', 'driver', 'junction',
+                                   'large', 'skipped', 'exit', 'limit', 'blind', 'timing', 'unpaired', 'long'])
+def test_moderate_bend_checks_adjacent_frames_before_resuming(side, case):
+  r = ModelPathRecovery()
+  for i in range(126):
+    tick = i + (5 if case == 'skipped' and i >= 105 else 0)
+    dip = 100 <= i < 105
+    gap = 100 <= i < (107 if case == 'long' else 102)
+    after = 105 <= i < 110
+    k = side * (.0012 if after and case == 'exit' else .00312)
+    offset = .22 + .01 * (i // 5)
+    if case == 'jump' and dip:
+      offset -= .10
+    m = model(offset=-side*offset, path_bias=side*.35)
+    for line in [*m.laneLines, m.position]:
+      line.y = [y + .5*k*x*x for x, y in zip(line.x, line.y)]
+    if dip or (case == 'prior' and 95 <= i < 100) or (case == 'double' and after):
+      m.laneLineProbs[1] = .69 if case == 'low' else .79
+    if case == 'spread' and dip:
+      m.laneLines[2].y[4] += .17
+    r.feedback.can_keep_observation = case != 'large'
+    args = dict(speed=16.75, curvature=k, limited=gap or (case == 'limit' and after),
+                matched_output=not (gap or (case == 'unpaired' and after)),
+                override=case == 'driver' and dip,
+                clearance_allowed=not ((dip and case == 'junction') or (after and case == 'blind')))
+    if after and case == 'timing':
+      args['driver_time'] = 9.
+    result = strong_step(r, m, tick, **args)
+    if i < 105 or case != 'brief':
+      assert result == k
+    else:
+      assert 0. < result*side < abs(k)
+      assert abs(result-k)*16.75**2 <= (i-104)*.01*PathRecovery.LAT_ACCEL_RATE+1.e-12
+
+
+def test_timer_reset_survives_a_restart_between_status_updates():
+  r = ModelPathRecovery()
+  for tick in range(70):
+    lost = tick == 47
+    strong_step(r, model(), tick, limited=lost, matched_output=not lost)
+  assert r.status['path_recovery_state'] == 'confirming'
+  assert r.status['path_recovery_gate'] is None
+  assert r.status['centering_last_reset'] == dict(count=1, reason='steering_feedback', measured_s=.45,
+                                                   mono=10.475, paired=False, limited=True)
+  strong_step(r, model(), 70, override=True)
+  assert r.status['centering_last_reset']['count'] == 2
+  assert r.status['centering_last_reset']['reason'] == 'driver'

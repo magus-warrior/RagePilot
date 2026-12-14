@@ -5,6 +5,7 @@ import numpy as np
 from openpilot.common.numpy_fast import clip, interp
 
 import cereal.messaging as messaging
+from cereal import log
 from openpilot.common.conversions import Conversions as CV
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.simple_kalman import KF1D
@@ -213,6 +214,48 @@ def radar_approach_headway(base, previous, lead, speed, blend, delay, dt):
   return max(base, clip(target, previous - .60 * dt, previous + dt))
 
 
+def freeway_radar_track(lead):
+  if (lead.status and lead.radar and lead.radarTrackId >= 0 and .95 <= lead.modelProb <= 1.
+      and all(math.isfinite(v) for v in (lead.vLead, lead.aLeadK, lead.dRel, lead.yRel))
+      and abs(lead.yRel) <= 1. and lead.dRel > 0. and lead.vLead >= 1.):
+    return lead.radarTrackId
+  return None
+
+
+def freeway_follow_history(leads, previous_speeds, speed, follow_time, min_accel, allow_release):
+  """Update the planner's acceleration history without moving either obstacle."""
+  if not (22. <= speed <= 35. and follow_time == 1. and math.isfinite(min_accel) and min_accel < 0.):
+    return 0., 0.
+  braking, release = 0., float(allow_release)
+  seen = False
+  for lead, last_speed in zip(leads, previous_speeds):
+    if not lead.status:
+      continue
+    seen = True
+    if freeway_radar_track(lead) is None:
+      release = 0.
+      continue
+    # Use the entire standstill allowance here, even if the moving cost has
+    # already discounted some of it. Every observed lead must be opening.
+    room = lead.dRel - (follow_time * speed + STOP_DISTANCE)
+    opening = lead.vLead - speed
+    if room <= 0. or opening <= 0. or lead.aLeadK < 0.:
+      release = 0.
+    else:
+      release = min(release, clip(room / .4, 0., 1.) * clip((opening + .5 * lead.aLeadK) / .15, 0., 1.))
+    # When a close radar lead brakes hard, stale positive acceleration
+    # must also yield. Feed the existing ramp, leaving the current node,
+    # headway, acceleration limits and stopping constraints intact.
+    if last_speed is not None and lead.aLeadK < -1.5 and lead.vLead < last_speed:
+      # Ramp over the first 1.4 m/s of closing speed projected 100 ms ahead.
+      closing = clip((-.1 * lead.aLeadK - opening) / 1.4, 0., 1.)
+      near = interp(room, [2., 5.], [1., 0.])
+      severity = interp(-lead.aLeadK, [1.5, 3.5], [0., 1.])
+      braking = min(braking, max(min_accel, -2.4) * closing * near * severity)
+  scale = interp(speed, [22., 25.], [0., 1.])
+  return (braking * scale, release * scale) if seen else (0., 0.)
+
+
 class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL):
     self.CP = CP
@@ -224,6 +267,7 @@ class LongitudinalPlanner:
     self.traffic_lead_departure = TrafficLeadDeparture()
     self.departure_reference = None
     self.approach_headway = None
+    self.freeway_radar = None
     self.planned_cruise_speed = 0.0
 
     self.coordinator = LongitudinalCoordinator()
@@ -429,14 +473,15 @@ class LongitudinalPlanner:
     self.mpc.set_cur_state(self.v_desired_filter.x, initial_accel)
     traffic_gap_blend = traffic_blend if 0.0 < v_ego < TRAFFIC_GAP_SPEED_RANGE[1] else 0.0
     cs, model = sm['carState'], sm['modelV2']
-    rolling_follow = (
-      use_moving_profile_gap and not self.fcw and 4.0 <= v_ego < 22.0 and
+    radar_follow = (
+      use_moving_profile_gap and not self.fcw and 4.0 <= v_ego <= 35.0 and
       sm.all_checks(['carState', 'carControl', 'controlsState', 'modelV2']) and
       cs.canValid and cs.gearShifter == 'drive' and not cs.standstill and
       not (cs.gasPressed or cs.brakePressed or cs.brakeHoldActive or cs.parkingBrake or cs.leftBlinker or cs.rightBlinker) and
       model.meta.laneChangeState == 'off' and model.action.longitudinalValid and not model.action.shouldStop and
       math.isfinite(model.action.desiredAcceleration)
     )
+    rolling_follow = radar_follow and v_ego < 22.0
     # Replace the normal-mode forecast braking bias with StarPilot radar
     # headway. Full Traffic Mode and overrides immediately use the profile.
     lead = self.lead_one
@@ -466,6 +511,25 @@ class LongitudinalPlanner:
     if rolling_follow and traffic_blend > 0.0 and self.allow_throttle and self.a_desired < 0.0 and traffic_braking_target == 0.0:
       model_release = interp(model.action.desiredAcceleration, [-.55, -.25], [0., 1.])
       release_weight = traffic_blend * model_release * opening_lead_relief((self.lead_one, self.lead_two), v_ego, fp.tFollow, STOP_DISTANCE)
+
+    previous = self.freeway_radar
+    self.freeway_radar = None
+    if (radar_follow and v_ego > 22. and fp.trafficModeBlend == 0. and mpc_headway == 1.
+        and controls.enabled and controls.personality == log.LongitudinalPersonality.aggressive
+        and sm.all_checks(['frogpilotCarState']) and not sm['frogpilotCarState'].trafficMode
+        and abs(sm.logMonoTime['modelV2'] - radar_time) <= 100_000_000):
+      leads = (self.lead_one, self.lead_two)
+      tracks = tuple(freeway_radar_track(lead) for lead in leads)
+      # A single acceleration spike must not trigger the early braking ramp.
+      slowing = tuple(lead.vLead if lead.status and lead.aLeadK < -1.5 else None for lead in leads)
+      self.freeway_radar = radar_time, tracks, slowing
+      if (previous and tracks[0] is not None and previous[1] == tracks
+          and 0 < radar_time - previous[0] <= 100_000_000):
+        # Only unwind mild residual braking. Never request propulsion here.
+        release = (self.allow_throttle and -.25 <= self.a_desired < 0. and model.action.desiredAcceleration >= -.1
+                   and v_cruise > v_ego + .5 and self.model_accel_limits[1] > 0. and not sm['frogpilotCarState'].forceCoast)
+        traffic_braking_target, release_weight = freeway_follow_history(
+          leads, previous[2], max(v_ego, self.v_desired_filter.x), mpc_headway, fp.minAcceleration, release)
     ramp_fraction = 1.0 - immediate_target / traffic_braking_target if traffic_braking_target < 0.0 else 0.0
     self.mpc.update(self.lead_one, self.lead_two, v_cruise, x, v, a, j, radarless_model, mpc_headway,
                     sm['frogpilotCarState'].trafficMode, personality=controls.personality,

@@ -51,7 +51,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 17
+  VERSION = 18
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -255,6 +255,7 @@ class LaneGeometry:
   condition: str = "geometry_unavailable"
   wide: WideLaneEvidence | None = None
   strong_corridor: bool = False
+  stable_shape: bool = False
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -342,9 +343,9 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     if wide and (abs(offset) > .50 or (offset*bias > 0. and min(abs(offset), abs(bias)) > .03)):
       wide = None
     # The nearer path samples must independently support earlier centering.
-    strong_corridor = (strong and condition == 'consistent' and min(widths) >= 2.7 and max(widths) <= 3.6
-                       and spread <= .15 and all(abs(b) >= .10 for b in biases))
-    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide, strong_corridor)
+    stable_shape = (max(uncertainty) <= .25 and condition == 'consistent' and min(widths) >= 2.7 and max(widths) <= 3.6
+                    and spread <= .15 and all(abs(b) >= .10 for b in biases))
+    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide, strong and stable_shape, stable_shape)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -488,7 +489,10 @@ class ModelPathRecovery:
     self.lane_width = LaneWidth()
     self.boundary = self.line_check = None
     self.single_ticks = self.paired_ticks = 0
+    self.reset_count = 0
+    self.last_reset = None
     self.frame = None
+    self.bend_continuous = self.bend_recheck = self.inside_bend = False
     self.geometry = LaneGeometry()
     self.status = {}
     self.pause_start = self.tracking_gap_start = None
@@ -499,10 +503,14 @@ class ModelPathRecovery:
   def update(self, model, *, speed, curvature, now, model_time, model_valid,
              enabled, active, override, blinker, limited=False, conditional=False, matched_output=False, clearance_allowed=False,
              confidence_pct=90, driver_time=None, driver_torque=0.):
+    started = self.recovery.evidence_time
+    prior_frame_time = self.previous_stamp
+    reset_reason = None
     pct = confidence_percent(confidence_pct) if conditional else 90
     if pct != self.confidence_pct:
       # Never carry a trim or a learned width across different acceptance rules.
       # Preserve the separate steering feedback history and diagnostic counters.
+      reset_reason = "confidence_setting"
       self.confidence_pct = pct
       self.recovery = PathRecovery(pct)
       self.strong_lane.reset()
@@ -523,12 +531,31 @@ class ModelPathRecovery:
              and (driver_time is None or 0. <= now-driver_time <= .05))
     if not enabled or not fresh:
       self.frame = None
+      self.bend_continuous = self.bend_recheck = self.inside_bend = False
       self.geometry = LaneGeometry()
       self.boundary = self.line_check = None
       self.previous_stamp = self.previous_width = None
       self.corridor_condition = 'unavailable'
     elif frame != self.frame:
+      previous = self.geometry
       self.geometry = lane_geometry(model, speed, confidence_floor=self.recovery.confidence_floor)
+      # A dip below 85% can still meet the configured one-second check.
+      # Only keep that check across one camera frame bracketed by strong
+      # observations of the same inside bend. Never carry a steering trim.
+      g = self.geometry
+      bend = (conditional and active and clearance_allowed and driver_time is not None and not limited
+              and matched_output and abs(curvature) > PathRecovery.MAX_BASE_CURVATURE
+              and PathRecovery.turn_allowed(curvature, speed, g.lane_offset, g.lane_curvature))
+      adjacent = (self.frame is not None and frame == self.frame + 1 and self.previous_stamp is not None
+                  and .01 <= model_time - self.previous_stamp <= .10 and previous.stable_shape and g.stable_shape
+                  and g.lane_offset * previous.lane_offset > 0. and abs(g.lane_offset - previous.lane_offset) <= .08
+                  and abs(g.lane_width - previous.lane_width) <= .15)
+      if self.bend_recheck and not (adjacent and bend and g.strong_corridor):
+        reset_reason = "bend_recheck"
+        self.recovery.reset()
+      self.bend_continuous = adjacent and self.inside_bend
+      self.inside_bend = bend and g.strong_corridor
+      self.bend_recheck = False
       if clearance_allowed and active and not (override or blinker or turning or lane_change):
         self.lane_width.update(model_time, self.geometry.lane_width if self.geometry.condition == 'consistent' else None)
       else:
@@ -576,8 +603,10 @@ class ModelPathRecovery:
     # same brief tracking error as the eight-frame check. No command
     # survives a pause. Longer gaps and invalid returns reset the clock.
     turn_allowed = PathRecovery.turn_allowed(curvature, speed, geometry.lane_offset, geometry.lane_curvature)
+    bend_measurement = (self.bend_continuous and abs(curvature) > PathRecovery.MAX_BASE_CURVATURE
+                        and self.recovery.evidence_time is not None and not geometry.strong_corridor)
     tracking_gap = (conditional and not matched_output and self.feedback.can_keep_observation
-                    and geometry.strong_corridor and clearance_allowed and driver_time is not None
+                    and (geometry.strong_corridor or bend_measurement) and clearance_allowed and driver_time is not None
                     and not self.wide.side and not self.wide.direction and not self.wide_target
                     and turn_allowed and speed >= 5.)
     # A matched return while limited can precede an unpaired one.
@@ -595,6 +624,8 @@ class ModelPathRecovery:
       self.pause_start = self.tracking_gap_start = None
     paused = (self.pause_start is not None and 0. <= now-self.pause_start < .10-1e-6
               and (self.tracking_gap_start is None or 0. <= now-self.tracking_gap_start < .05-1e-6))
+    if tracking_gap and paused and bend_measurement:
+      self.bend_recheck = True
     allowed = (conditional and enabled and fresh and active and clearance_allowed and matched_output
                and (not limited or paused) and not (blinker or lane_change or turning)
                and (self.corridor_condition == 'consistent' or
@@ -625,6 +656,7 @@ class ModelPathRecovery:
       if condition == 'consistent':
         condition = 'changing_width'
     if bool(target) != bool(self.wide_target) or target*self.wide_target < 0.:
+      reset_reason = "reference_change"
       self.recovery.reset()
     self.wide_target = target
     strong_allowed = (conditional and enabled and active and fresh and clearance_allowed and consistent
@@ -675,7 +707,16 @@ class ModelPathRecovery:
       gate = 'feedback_timeout' if self.pause_start is not None else 'steering_feedback'
     elif state == 'paused':
       gate = 'unpaired_feedback' if tracking_gap else 'limited_feedback'
-    self.status = {'path_recovery_gate': gate,
+    # The status heartbeat can miss a complete reset and restart. Preserve
+    # the last timer loss even if the next sample already says confirming.
+    if started is not None and started != self.recovery.evidence_time:
+      self.reset_count += 1
+      elapsed = max(0., prior_frame_time - started) if prior_frame_time is not None else None
+      reason = reset_reason or gate or ('direction_change' if self.recovery.evidence_time is not None else state)
+      self.last_reset = dict(count=self.reset_count, reason=reason, mono=round(now, 3) if math.isfinite(now) else None,
+                             measured_s=round(elapsed, 3) if elapsed is not None and math.isfinite(elapsed) else None,
+                             paired=bool(matched_output), limited=bool(limited))
+    self.status = {'path_recovery_gate': gate, 'centering_last_reset': self.last_reset,
                    'centering_evidence_frames': self.recovery.early_frames,
                    'path_recovery_version': PathRecovery.VERSION,
                    'lane_confidence_pct': self.confidence_pct, 'visible_line_check': self.line_check,
