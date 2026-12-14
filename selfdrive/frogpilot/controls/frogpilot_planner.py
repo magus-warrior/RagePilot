@@ -81,7 +81,7 @@ class FrogPilotPlanner:
   def update(self, carState, controlsState, frogpilotCarState, frogpilotNavigation, liveLocationKalman, modelData,
              radarless_model, radarState, frogpilot_toggles, *, navigation_age_s=float("inf"), navigation_valid=False,
              navigation_service_alive=False, navigation_service_valid=False, navigation_updated=False, carControl=None,
-             dashboard_limit_valid=False, location_valid=False):
+             dashboard_limit_valid=False, location_valid=False, cruise_inputs_valid=False):
     if radarless_model:
       model_leads = list(modelData.leadsV3)
       if len(model_leads) > 0:
@@ -211,7 +211,23 @@ class FrogPilotPlanner:
     # On the Camry the acceleration taper must see the same sign, curve
     # and stop target that we publish with these limits.
     if starpilot_active and controlsState.enabled:
-      self.frogpilot_acceleration.update(frogpilotCarState, v_ego, frogpilot_toggles)
+      # Restrict the later Sport taper to unobstructed, normal Aggressive cruise.
+      # Curve, sign and stop controllers have already resolved the target.
+      clear_cruise = (cruise_inputs_valid and not radarless_model and carControl is not None and carControl.longActive
+                      and controlsState.personality == log.LongitudinalPersonality.aggressive
+                      and not (controlsState.experimentalMode or controlsState.forceDecel or self.cem.experimental_mode
+                               or self.cem.stop_light_detected or self.frogpilot_vcruise.forcing_stop or self.model_stopped)
+                      and carState.canValid and carState.gearShifter == 'drive' and not carState.standstill
+                      and not (carState.gasPressed or carState.brakePressed or carState.brakeHoldActive or carState.parkingBrake
+                               or carState.leftBlinker or carState.rightBlinker or frogpilotCarState.forceCoast)
+                      and not (radarState.leadOne.status or radarState.leadTwo.status or self.tracking_lead
+                               or self.frogpilot_following.following_lead or self.frogpilot_following.traffic_mode_blend
+                               or frogpilotCarState.trafficMode or self.road_curvature_detected)
+                      and modelData.meta.laneChangeState == 'off' and modelData.action.longitudinalValid
+                      and not modelData.action.shouldStop and math.isfinite(modelData.action.desiredAcceleration)
+                      and modelData.action.desiredAcceleration >= 0. and 10. <= v_ego < self.v_cruise <= 35.
+                      and abs(self.v_cruise - v_cruise) < .01)
+      self.frogpilot_acceleration.update(frogpilotCarState, v_ego, frogpilot_toggles, clear_cruise=clear_cruise)
 
     self.update_navigation_trial(carState, controlsState, frogpilotCarState, frogpilotNavigation, carControl,
                                  frogpilot_toggles, navigation_age_s, navigation_valid, navigation_service_alive,

@@ -48,10 +48,11 @@ class Observation:
   wide_target_left_m: float = 0.
   strong_confirmed: bool = False
   keep_early_measurement: bool = False
+  outside_margin: float = 0.
 
 
 class PathRecovery:
-  VERSION = 18
+  VERSION = 19
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -60,8 +61,8 @@ class PathRecovery:
   EARLY_FRAMES = 13  # 12 intervals at 20 Hz
   MAX_CURVATURE = .0015
   MAX_BASE_CURVATURE = .0015
-  # In a moderate bend only trim an inside bias, with both lane lines
-  # supporting the model turn. Retain the ordinary bound for tightening.
+  # Unwinding an inside bias is permitted on a wider range of bends.
+  # Tightening needs independent support from each boundary.
   MAX_UNWIND_CURVATURE = .004
   MAX_UNWIND_LAT_ACCEL = 1.5
   MAX_LAT_ACCEL = .12
@@ -87,6 +88,9 @@ class PathRecovery:
     self.early_min_width = self.early_max_width = 0.
     self.evidence_time = None
     self.evidence_direction = 0
+    self.outside = False
+    self.outside_frames = 0
+    self.outside_stamp = None
     self.confirmed = False
     self.trim = 0.
 
@@ -123,7 +127,7 @@ class PathRecovery:
 
   def update(self, obs):
     values = (obs.now, obs.model_time, obs.speed, obs.curvature, obs.lane_offset,
-              obs.path_bias, obs.lane_width, obs.confidence, obs.lane_slope, obs.lane_curvature, obs.wide_target_left_m)
+              obs.path_bias, obs.lane_width, obs.confidence, obs.lane_slope, obs.lane_curvature, obs.wide_target_left_m, obs.outside_margin)
     dt = 0. if self.previous_time is None else obs.now - self.previous_time
     self.previous_time = obs.now
     self.gate = None
@@ -142,7 +146,7 @@ class PathRecovery:
       self.gate = 'timing'
     elif not 2.6 <= obs.lane_width <= 4.2 or obs.confidence < self.confidence_floor:
       self.gate = 'lane_quality'
-    elif not self.turn_allowed(obs.curvature, obs.speed, obs.lane_offset, obs.lane_curvature):
+    elif not self.turn_allowed(obs.curvature, obs.speed, obs.lane_offset, obs.lane_curvature) and not obs.outside_margin > 0.:
       self.gate = 'turn'
     elif abs(obs.lane_offset) > .5:
       self.gate = 'lane_offset'
@@ -175,11 +179,18 @@ class PathRecovery:
       self.reset()
       return 0., 'centered_or_recovering'
     direction = 1 if obs.lane_offset > 0 else -1
-    if self.evidence_direction != direction:
+    outside = obs.outside_margin > 0.
+    missing_measurement = (outside and self.outside_stamp is not None and
+                           (skipped or (fresh_frame and not .01 <= obs.model_time-self.outside_stamp <= .10)))
+    if self.evidence_direction != direction or self.outside != outside or missing_measurement:
       self.reset()
       self.evidence_direction = direction
+      self.outside = outside
       self.evidence_time = obs.model_time
-    regular = obs.model_time - self.evidence_time >= self.CONFIRM_SECONDS
+    if outside and fresh_frame:
+      self.outside_frames += 1
+      self.outside_stamp = obs.model_time
+    regular = obs.model_time - self.evidence_time >= self.CONFIRM_SECONDS and (not outside or self.outside_frames >= 21)
     early_ready = self._early_confirmation(obs, fresh_frame, skipped)
     if (obs.strong_confirmed and obs.early_allowed and obs.track_lane and not skipped
         and .15 <= abs(obs.lane_offset) and .10 <= abs(obs.path_bias) and obs.confidence >= .85
@@ -218,6 +229,10 @@ class PathRecovery:
         bias = max(bias, min(lane_error, residual) * support)
     accel_cap = .06 if obs.wide_target_left_m else self.MAX_LAT_ACCEL
     bound = min(self.MAX_CURVATURE, accel_cap / obs.speed**2)
+    if outside:
+      # Never request more curvature than either measured boundary, nor
+      # more than half the ordinary lateral acceleration allowance.
+      bound = min(bound, obs.outside_margin, .06 / obs.speed**2)
     response_distance = max(12., min(45., obs.speed * 1.25))
     target = direction * min(bound, 2 * bias / response_distance**2)
     step = min(self.CURVATURE_RATE, self.LAT_ACCEL_RATE / obs.speed**2) * dt
@@ -256,6 +271,7 @@ class LaneGeometry:
   wide: WideLaneEvidence | None = None
   strong_corridor: bool = False
   stable_shape: bool = False
+  boundary_curvatures: tuple[float, float] = (0., 0.)
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -345,7 +361,17 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     # The nearer path samples must independently support earlier centering.
     stable_shape = (max(uncertainty) <= .25 and condition == 'consistent' and min(widths) >= 2.7 and max(widths) <= 3.6
                     and spread <= .15 and all(abs(b) >= .10 for b in biases))
-    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide, strong and stable_shape, stable_shape)
+    curves = (0., 0.)
+    if strong and stable_shape:
+      # Use the same 0–10 m fit independently on each boundary.
+      def boundary_curvature(side):
+        ys = [pair[side] for pair in boundaries[:5]]
+        q = sum(w*y for w, y in zip(quadratic_basis, ys)) / 546.875
+        tangent = sum((x-5.)*y for x, y in zip(near, ys)) / 62.5 - 10.*q
+        return 2.*q / math.hypot(1., tangent)**3
+      curves = (boundary_curvature(0), boundary_curvature(1))
+    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
+                        strong and stable_shape, stable_shape, curves)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -421,8 +447,8 @@ class CamryCenteringFeedback:
 
 class StrongLaneConfirmation:
   """Keep measured lane history separate from the steering command and ramp."""
-  def __init__(self):
-    self.samples = deque(maxlen=16)
+  def __init__(self, capacity=16):
+    self.samples = deque(maxlen=capacity)
     self.reset()
 
   def reset(self):
@@ -474,6 +500,19 @@ class StrongLaneConfirmation:
     return (self.frames >= 8 and stamp-self.samples[0][0] >= .35-1e-6 and paired and now-self.matched_since >= .10-1e-6)
 
 
+def outside_bend_margin(g, curvature, speed):
+  """Room to follow both measured boundaries on a moderate outside drift."""
+  if not (g.strong_corridor and PathRecovery.MAX_BASE_CURVATURE < abs(curvature) <= .0025
+          and 5. <= speed <= 35. and abs(curvature) * speed**2 <= 1.
+          and .15 <= abs(g.lane_offset) <= .5 and g.lane_offset * curvature > 0.
+          and g.path_bias * curvature < 0. and abs(g.path_bias) <= .5):
+    return 0.
+  ratios = [v / curvature for v in g.boundary_curvatures]
+  if not all(1. < ratio <= 1.5 for ratio in ratios):
+    return 0.
+  return abs(curvature) * (min(ratios) - 1.)
+
+
 class ModelPathRecovery:
   """20 Hz geometry and persistent evidence, with a 100 Hz correction ramp."""
   def __init__(self):
@@ -481,6 +520,10 @@ class ModelPathRecovery:
     self.recovery = PathRecovery()
     self.feedback = CamryCenteringFeedback()
     self.strong_lane = StrongLaneConfirmation()
+    self.observed_lane = StrongLaneConfirmation(24)
+    self.observation_pause = None
+    self.clear_since = None
+    self.observed_ticks = self.outside_ticks = 0
     self.strong_ticks = 0
     self.clearance = LineClearance()
     self.wide = WideLaneChoice()
@@ -514,6 +557,9 @@ class ModelPathRecovery:
       self.confidence_pct = pct
       self.recovery = PathRecovery(pct)
       self.strong_lane.reset()
+      self.observed_lane.reset()
+      self.observation_pause = None
+      self.clear_since = None
       self.wide = WideLaneChoice()
       self.wide_target = 0.
       self.clearance.reset()
@@ -603,6 +649,11 @@ class ModelPathRecovery:
     # same brief tracking error as the eight-frame check. No command
     # survives a pause. Longer gaps and invalid returns reset the clock.
     turn_allowed = PathRecovery.turn_allowed(curvature, speed, geometry.lane_offset, geometry.lane_curvature)
+    margin = (outside_bend_margin(geometry, curvature, speed)
+              if conditional and enabled and active and clearance_allowed and fresh and driver_time is not None
+              and not (self.wide.side or self.wide.direction or self.wide_target or blinker or lane_change or turning or override)
+              and matched_output and not limited else 0.)
+    turn_allowed |= margin > 0.
     bend_measurement = (self.bend_continuous and abs(curvature) > PathRecovery.MAX_BASE_CURVATURE
                         and self.recovery.evidence_time is not None and not geometry.strong_corridor)
     tracking_gap = (conditional and not matched_output and self.feedback.can_keep_observation
@@ -666,15 +717,38 @@ class ModelPathRecovery:
                       and (not limited or paused))
     strong_confirmed = self.strong_lane.update(geometry, frame, model_time, now, strong_allowed,
                                              matched_output, self.feedback.can_keep_observation)
+    # A blind spot or a fork can clear while a measured two-line bias
+    # persists. No command or early confirmation is carried through it.
+    # Keep only a full second of strictly consistent camera observations.
+    # Recheck clearance, timing and paired feedback on fresh frames before
+    # using the ordinary correction ramp. This history never selects a side.
+    if not limited:
+      self.observation_pause = None
+    elif self.observation_pause is None:
+      self.observation_pause = now
+    observe = (conditional and enabled and fresh and active and consistent and driver_time is not None
+               and not (override or choosing or blinker or lane_change or turning or target or self.wide.side)
+               and 5. <= speed <= 35. and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
+               and self.feedback.can_keep_observation and (matched_output or limited)
+               and (self.observation_pause is None or 0. <= now-self.observation_pause < .10-1e-6))
+    seen = self.observed_lane.update(geometry, frame, model_time, now, observe,
+                                     matched_output, self.feedback.can_keep_observation)
+    if not (observe and clearance_allowed and matched_output and geometry.strong_corridor):
+      self.clear_since = None
+    elif self.clear_since is None:
+      self.clear_since = model_time
+    rechecked = (seen and strong_allowed and not limited and matched_output and self.clear_since is not None
+                 and model_time - self.clear_since >= .10-1e-6 and self.observed_lane.frames >= 21
+                 and model_time - self.observed_lane.samples[0][0] >= PathRecovery.CONFIRM_SECONDS-1e-6)
     trim, state = self.recovery.update(Observation(
       now=now, model_time=model_time, frame=frame, speed=speed, curvature=curvature,
       lane_offset=geometry.lane_offset-target, path_bias=bias, wide_target_left_m=target,
-      lane_width=geometry.lane_width, confidence=geometry.confidence,
+      lane_width=geometry.lane_width, confidence=geometry.confidence, outside_margin=margin if not target else 0.,
       geometry_valid=geometry.valid and fresh and enabled and (not conditional or consistent),
       active=active and (not (limited or tracking_gap) or paused),
       override=override or choosing, evidence_only=paused,
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
-      early_allowed=clearance_allowed and matched_output, strong_confirmed=strong_confirmed,
+      early_allowed=clearance_allowed and matched_output, strong_confirmed=strong_confirmed or rechecked,
       keep_early_measurement=strong_allowed and tracking_gap and paused,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
@@ -694,6 +768,10 @@ class ModelPathRecovery:
         self.single_ticks += 1
       else:
         self.paired_ticks += 1
+        if margin > 0.:
+          self.outside_ticks += 1
+        if rechecked and not strong_confirmed and model_time-self.recovery.evidence_time < PathRecovery.CONFIRM_SECONDS:
+          self.observed_ticks += 1
         if strong_confirmed and model_time-self.recovery.evidence_time < PathRecovery.EARLY_SECONDS:
           self.strong_ticks += 1
         if target:
@@ -726,7 +804,8 @@ class ModelPathRecovery:
                    'wide_lane_side': {1: 'left', -1: 'right'}.get(self.wide.side),
                    'wide_lane_source': 'tug' if self.wide.selected else None,
                    'wide_lane_target_left_m': target, 'wide_lane_min_gap_m': self.wide.minimum_gap if target else None,
-                   'strong_lane_early_ticks': self.strong_ticks, 'retained_lane_ticks': 0,
+                   'outside_bend_ticks': self.outside_ticks, 'outside_bend_margin': margin,
+                   'strong_lane_early_ticks': self.strong_ticks, 'retained_lane_ticks': self.observed_ticks,
                    'one_line_request_ticks': self.single_ticks, 'two_line_request_ticks': self.paired_ticks,
                    'visible_line_target_m': (minimum_gap if wide_clearance else self.lane_width.width * .5) if single else None,
                    'visible_line_gap_m': self.boundary.distance - HALF_BODY_M if single else None,

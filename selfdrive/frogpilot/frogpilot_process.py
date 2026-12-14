@@ -167,6 +167,10 @@ def frogpilot_thread():
       navigation_service_alive = bool(sm.alive["frogpilotNavigation"])
       navigation_service_valid = bool(sm.valid["frogpilotNavigation"])
       navigation_valid = navigation_service_valid and navigation_service_alive and navigation_age_s >= 0
+      cruise_services = ["carState", "carControl", "controlsState", "frogpilotCarState", "modelV2", "radarState"]
+      now_ns = time.monotonic_ns()
+      cruise_inputs_valid = sm.all_checks(cruise_services) and all(
+        0 <= now_ns - sm.logMonoTime[service] <= 100_000_000 for service in cruise_services)
       frogpilot_planner.update(sm["carState"], sm["controlsState"], sm["frogpilotCarState"], sm["frogpilotNavigation"],
                                sm["liveLocationKalman"], sm["modelV2"], radarless_model, sm["radarState"], frogpilot_toggles,
                                navigation_age_s=navigation_age_s, navigation_valid=navigation_valid,
@@ -174,6 +178,7 @@ def frogpilot_thread():
                                navigation_service_valid=navigation_service_valid,
                                navigation_updated=bool(sm.updated["frogpilotNavigation"]),
                                carControl=sm["carControl"],
+                               cruise_inputs_valid=cruise_inputs_valid,
                                dashboard_limit_valid=sm.all_checks(["frogpilotCarState", "carState"]) and sm["carState"].canValid,
                                location_valid=sm.all_checks(["liveLocationKalman"]))
       frogpilot_planner.publish(sm, pm, toggles_updated)

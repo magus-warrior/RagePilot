@@ -76,7 +76,8 @@ def recovery_snapshot(params_memory, now):
                   confidence_pct=status.get('lane_confidence_pct', 90),
                   line_check=status.get('visible_line_check'), one_line_ticks=status.get('one_line_request_ticks'),
                   two_line_ticks=status.get('two_line_request_ticks'), strong_early_ticks=status.get('strong_lane_early_ticks'),
-                  retained_ticks=status.get('retained_lane_ticks'),
+                  retained_ticks=status.get('retained_lane_ticks'), outside_ticks=status.get('outside_bend_ticks'),
+                  outside_margin=status.get('outside_bend_margin'),
                   wide_side=status.get('wide_lane_side'), wide_cue=status.get('wide_lane_cue'),
                   paired=status.get('centering_paired'), strong_frames=status.get('strong_lane_frames'),
                   wide_source=status.get('wide_lane_source'), wide_opening=status.get('wide_lane_opening'),
@@ -92,10 +93,27 @@ def radar_leads(sm, now):
   if not (sm.alive.get('radarState') and sm.valid['radarState'] and radar_time > 0 and 0 <= now - radar_time <= .2):
     return None
   radar = sm['radarState']
-  return [dict(slot=slot, track=lead.radarTrackId, radar=lead.radar, gap=finite(lead.dRel),
+  return [dict(slot=slot, model_ns=radar.mdMonoTime, track=lead.radarTrackId, radar=lead.radar, gap=finite(lead.dRel),
                lateral=finite(lead.yRel), speed=finite(lead.vLead), accel=finite(lead.aLeadK),
                tau=finite(lead.aLeadTau), probability=finite(lead.modelProb))
           for slot, lead in enumerate((radar.leadOne, radar.leadTwo)) if lead.status]
+
+
+def vision_leads(sm, now):
+  """Keep the model's unassociated lead hypotheses beside the fused output."""
+  stamp = sm.logMonoTime.get('modelV2', 0) * 1e-9
+  if not (stamp > 0 and 0 <= now - stamp <= .2 and sm.alive['modelV2'] and sm.valid['modelV2']):
+    return None
+  model = sm['modelV2']
+  results = []
+  for slot, lead in enumerate(model.leadsV3):
+    if slot >= 2:
+      break
+    if lead.prob >= .2 and len(lead.x) and len(lead.y) and len(lead.v) and len(model.velocity.x):
+      results.append(dict(slot=slot, frame=model.frameId, model_ns=sm.logMonoTime['modelV2'],
+                          probability=finite(lead.prob), camera_x=finite(lead.x[0]),
+                          camera_y=finite(lead.y[0]), relative_speed=finite(lead.v[0] - model.velocity.x[0])))
+  return results
 
 
 def driving_sample(sm, now, cs=None, confidence_pct=90):
@@ -116,7 +134,8 @@ def driving_sample(sm, now, cs=None, confidence_pct=90):
     requested_accel=finite(cc.actuators.accel), output_accel=finite(output.accel),
     planner_accel=finite(plan.accels[0]) if len(plan.accels) else None,
     planner_source=str(plan.longitudinalPlanSource), gas_pressed=bool(cs.gasPressed),
-    radar_leads=radar_leads(sm, now),
+    radar_leads=radar_leads(sm, now), vision_leads=vision_leads(sm, now),
+    left_blindspot=bool(cs.leftBlindspot), right_blindspot=bool(cs.rightBlindspot),
     traffic_blend=finite(fp_plan.trafficModeBlend) if fp_plan is not None else None,
     personality=str(controls.personality),
     # FrogPilot publishes the whole-metre reference before MPC adjustments.

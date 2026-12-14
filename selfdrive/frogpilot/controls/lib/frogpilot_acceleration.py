@@ -27,8 +27,13 @@ def get_max_accel_sport_plus(v_ego):
 def get_max_accel_low_speeds(max_accel, v_cruise):
   return float(np.interp(v_cruise, [0., CITY_SPEED_LIMIT / 2, CITY_SPEED_LIMIT], [max_accel / 4, max_accel / 2, max_accel]))
 
-def get_max_accel_ramp_off(max_accel, v_cruise, v_ego):
-  return float(np.interp(v_cruise - v_ego, [0., 1., 5., 10.], [0., 0.5, 1.0, max_accel]))
+def get_max_accel_ramp_off(max_accel, v_cruise, v_ego, *, clear_sport=False):
+  # Reach the profile ceiling sooner while keeping the last 0.5 m/s
+  # unchanged. The ceiling and zero at the target are shared by both curves.
+  error = v_cruise - v_ego
+  if clear_sport:
+    error += .35 * max(0., error - .5)
+  return float(np.interp(error, [0., 1., 5., 10.], [0., 0.5, 1.0, max_accel]))
 
 def get_max_allowed_accel(v_ego):
   return float(np.interp(v_ego, [0., 5., 20.], [4.0, 4.0, 2.0]))  # ISO 15622:2018
@@ -40,7 +45,7 @@ class FrogPilotAcceleration:
     self.max_accel = 0
     self.min_accel = 0
 
-  def update(self, frogpilotCarState, v_ego, frogpilot_toggles):
+  def update(self, frogpilotCarState, v_ego, frogpilot_toggles, *, clear_cruise=False):
     eco_gear = frogpilotCarState.ecoGear
     sport_gear = frogpilotCarState.sportGear
 
@@ -70,7 +75,8 @@ class FrogPilotAcceleration:
                                          get_max_allowed_accel(v_ego)))
       normal_max_accel = min(get_max_accel_low_speeds(normal_max_accel, self.frogpilot_planner.v_cruise),
                              normal_max_accel)
-      normal_max_accel = min(get_max_accel_ramp_off(normal_max_accel, self.frogpilot_planner.v_cruise, v_ego),
+      clear_sport = clear_cruise and frogpilot_toggles.acceleration_profile == 2 and not frogpilot_toggles.map_acceleration
+      normal_max_accel = min(get_max_accel_ramp_off(normal_max_accel, self.frogpilot_planner.v_cruise, v_ego, clear_sport=clear_sport),
                              normal_max_accel)
       traffic_max_accel = min(get_max_accel_low_speeds(traffic_max_accel, self.frogpilot_planner.v_cruise),
                               traffic_max_accel)

@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 18
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 19
   assert recovery.status['path_recovery_confirmed'] is True
 
 

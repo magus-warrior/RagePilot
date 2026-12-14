@@ -256,6 +256,49 @@ def freeway_follow_history(leads, previous_speeds, speed, follow_time, min_accel
   return (braking * scale, release * scale) if seen else (0., 0.)
 
 
+class StandstillRelease:
+  """Debounce a switch from a model stop to free cruise while stationary."""
+  def __init__(self):
+    self.held = False
+    self.previous = 0
+    self.clear_since = None
+    self.clear_frames = 0
+
+  def update(self, *, active, valid, stamp, model_stop, should_stop, cruise):
+    if not active:
+      self.__init__()
+      return False
+    if not valid or stamp <= 0:
+      self.previous = 0
+      self.clear_since = None
+      return self.held
+    if stamp <= self.previous:
+      self.clear_since = None
+      return self.held
+    if stamp - self.previous > 100_000_000:
+      self.clear_since = None
+    self.previous = stamp
+    if should_stop:
+      self.held |= model_stop
+      self.clear_since = None
+      return False
+    if not self.held:
+      return False
+    if not cruise:
+      self.clear_since = None
+      return True
+    # Require three distinct 20 Hz plans spanning at least 100 ms.
+    if self.clear_since is None:
+      self.clear_since = stamp
+      self.clear_frames = 0
+    self.clear_frames += 1
+    if self.clear_frames < 3 or stamp - self.clear_since < 100_000_000:
+      return True
+    self.held = False
+    self.clear_since = None
+    return False
+
+
 class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL):
     self.CP = CP
@@ -265,6 +308,7 @@ class LongitudinalPlanner:
     self.allow_throttle = True
     self.throttle_permission = ThrottlePermission()
     self.traffic_lead_departure = TrafficLeadDeparture()
+    self.stop_release = StandstillRelease()
     self.departure_reference = None
     self.approach_headway = None
     self.freeway_radar = None
@@ -655,7 +699,25 @@ class LongitudinalPlanner:
     else:
       self.departure_reference = None
 
+    # A short-lived switch to cruise can otherwise release a stationary
+    # hold even when the next model plan requests stopping again.
+    controls = sm['controlsState']
+    stationary = (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and
+                  self.CP.openpilotLongitudinalControl and getattr(frogpilot_toggles, 'conditional_experimental_mode', False) and
+                  controls.enabled and sm['carControl'].longActive and cs.standstill and cs.gearShifter == 'drive' and
+                  not (cs.gasPressed or cs.brakePressed or cs.parkingBrake or cs.brakeHoldActive) and
+                  creep_accel is None and not (self.lead_one.status or self.lead_two.status))
+    stamp = longitudinalPlan.modelMonoTime
+    holding = self.stop_release.update(
+      active=stationary, valid=plan_send.valid and cs.canValid and 0 <= plan_send.logMonoTime - stamp <= 150_000_000,
+      stamp=stamp, model_stop=controls.experimentalMode, should_stop=longitudinalPlan.shouldStop,
+      cruise=not (controls.forceDecel or fp.forcingStop or fp.mapStopActive or fp.stopSignConfirmed)
+      and math.isfinite(longitudinalPlan.aTarget) and longitudinalPlan.aTarget > 0.)
+    if holding:
+      longitudinalPlan.shouldStop = True
+      longitudinalPlan.aTarget = min(0., longitudinalPlan.aTarget)
+
     longitudinalPlan.allowBrake = True
-    longitudinalPlan.allowThrottle = self.allow_throttle
+    longitudinalPlan.allowThrottle = self.allow_throttle and not holding
 
     pm.send('longitudinalPlan', plan_send)
