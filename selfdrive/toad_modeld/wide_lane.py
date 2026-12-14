@@ -20,7 +20,9 @@ class WideLaneChoice:
   MAX_APPROACH_M = .30
   WINDOW_S = 3.
   FRAME_COUNT = 13
-  MIN_WIDENING_M = .30
+  MIN_WIDTH_M = 4.
+  MIN_WIDENING_M = .60
+  MAX_BASELINE_AGE_S = 10.
 
   def __init__(self):
     self.frames = deque(maxlen=self.FRAME_COUNT)
@@ -117,9 +119,15 @@ class WideLaneChoice:
       self.observe_ordinary(geometry, frame, stamp, now)
     else:
       self.ordinary.clear()
+      # A driver tug may begin during the prompt. A lane change, braking
+      # or a loss of localization invalidates the previous lane instead.
+      if not (pressed and allowed and self.opened is not None):
+        self.ordinary_stamp = None
     evidence = geometry.wide
+    recent = self.ordinary_stamp is not None and 0. <= stamp-self.ordinary_stamp <= self.MAX_BASELINE_AGE_S
     if (not allowed or evidence is None or evidence.opening or not geometry.valid
-        or not 3.7 <= geometry.lane_width <= 4.2
+        or (not self.selected and not recent)
+        or not self.MIN_WIDTH_M <= evidence.min_width <= evidence.max_width <= 4.2
         or evidence.min_width < self.ordinary_width + self.MIN_WIDENING_M - 1e-6
         or driver_time is None or not math.isfinite(torque)
         or not 0. <= now - driver_time <= .05 or not 0. <= now - stamp <= .15
@@ -135,7 +143,7 @@ class WideLaneChoice:
     # The prompt learns a stable ordinary lane in 13 frames. The separate
     # clearance estimate needs 20 and excludes lanes over 3.60 m. Respect
     # both recent measurements when setting the reference after widening.
-    if self.ordinary_stamp is not None and 0. <= stamp-self.ordinary_stamp <= 10.:
+    if recent:
       minimum_gap = max(minimum_gap, self.ordinary_width * .5)
     self.minimum_gap = max(self.minimum_gap, minimum_gap)
     self.cue = None

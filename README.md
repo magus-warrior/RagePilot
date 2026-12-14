@@ -20,7 +20,7 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork for the *
 
 When **Wide lane · Tug left or right** appears, briefly press the wheel in the direction you prefer and release within the three-second choice window. **Left selected** or **Right selected** acknowledges your choice. With no tug, the midpoint stays the reference. A stronger marking alone cannot choose a side.
 
-The prompt requires five consecutive camera frames spanning at least 0.20 seconds. Width must stay between **3.7 and 4.2 m** at the car and ahead. Across all six distances and all frames in the current window, the widest and narrowest measurements must be within 15 cm of each other. Both markings must meet the configured confidence threshold and reach at least 85%. Lines fanning out toward an exit do not qualify. When a stable ordinary width has been measured over 13 frames, the lane must also be at least 30 cm wider at every sampled distance.
+The camera first measures the ordinary lane over 13 steady frames. Within the next 10 seconds, the lane must widen by **at least 60 cm** and measure **4.0 to 4.2 m** at the car and at all five points ahead. The prompt requires five consecutive frames spanning at least 0.20 seconds. Width variation across those distances and frames must stay within 15 cm. Both markings must meet the configured confidence threshold and reach at least 85%. Lines fanning out toward an exit do not qualify.
 
 An unanswered prompt has one three-second window. An interruption clears any partial tug and cannot extend the deadline. The next window requires 13 steady frames in an ordinary lane at most 3.6 m wide. A lost selection always requires another tug.
 

@@ -68,6 +68,7 @@ def recovery_snapshot(params_memory, now):
     age = now - status['published_at_unix']
     if 0 <= age <= 1.2:
       return dict(age_s=round(age, 3), state=status['path_recovery_state'],
+                  gate=status.get('path_recovery_gate'), early_frames=status.get('centering_evidence_frames'),
                   confirmed=status['path_recovery_confirmed'], trim=status['path_recovery_curvature_delta'],
                   condition=status.get('centering_condition'), gap_m=status.get('visible_line_gap_m'),
                   center_to_line_target_m=status.get('visible_line_target_m'),
@@ -116,6 +117,11 @@ def driving_sample(sm, now, cs=None, confidence_pct=90):
     planner_source=str(plan.longitudinalPlanSource), gas_pressed=bool(cs.gasPressed),
     radar_leads=radar_leads(sm, now),
     traffic_blend=finite(fp_plan.trafficModeBlend) if fp_plan is not None else None,
+    personality=str(controls.personality),
+    # FrogPilot publishes the whole-metre reference before MPC adjustments.
+    # Equal follow times can belong to profiles with different jerk weights.
+    base_follow_m=int(fp_plan.desiredFollowDistance) if fp_plan is not None else None,
+    accel_limit=finite(fp_plan.maxAcceleration) if fp_plan is not None else None,
     follow_time=finite(fp_plan.tFollow) if fp_plan is not None else None,
     should_stop=bool(plan.shouldStop),
     planner_target=finite(plan.aTarget), experimental_mode=bool(controls.experimentalMode),

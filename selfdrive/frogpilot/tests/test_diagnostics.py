@@ -32,9 +32,15 @@ class DiagnosticsTests(unittest.TestCase):
     snapshot['frogpilotPlan'].mapStopState = 'armed'
     snapshot['frogpilotPlan'].mapStopDistance = 13.
     snapshot['frogpilotPlan'].vCruise = 6.
+    snapshot['controlsState'].personality = 'aggressive'
+    snapshot['frogpilotPlan'].desiredFollowDistance = 16
+    snapshot['frogpilotPlan'].maxAcceleration = .75
     snapshot['frogpilotCarState'].trafficMode = True
     sample = driving_sample(snapshot, 10.)
     self.assertEqual(sample['speed'], 10.)
+    self.assertEqual((sample['personality'], sample['base_follow_m'], sample['accel_limit']), ('aggressive', 16, .75))
+    snapshot['controlsState'].personality = 'standard'
+    self.assertEqual(driving_sample(snapshot, 10.)['personality'], 'standard')
     self.assertEqual(sample['radar_leads'][0]['slot'], 1)
     self.assertEqual(sample['radar_leads'][0]['gap'], 15.)
     self.assertEqual(sample['radar_leads'][0]['accel'], -.75)
@@ -47,6 +53,8 @@ class DiagnosticsTests(unittest.TestCase):
     self.assertEqual(sample['planned_cruise_speed_mps'], 6.)
     snapshot.alive['frogpilotCarState'] = False
     snapshot.alive['frogpilotPlan'] = False
+    self.assertIsNone(driving_sample(snapshot, 11.)['base_follow_m'])
+    self.assertIsNone(driving_sample(snapshot, 11.)['accel_limit'])
     self.assertIsNone(driving_sample(snapshot, 11.)['traffic_mode'])
     self.assertIsNone(driving_sample(snapshot, 11.)['map_stop_active'])
 
@@ -69,12 +77,14 @@ class DiagnosticsTests(unittest.TestCase):
                   path_recovery_curvature_delta=0.)
     params = {'ToadPilotSteeringStatus': json.dumps(status)}
     self.assertEqual(recovery_snapshot(params, 100.5)['age_s'], .5)
-    status.update(visible_line_check='edge_margin', one_line_request_ticks=9, two_line_request_ticks=21, strong_lane_early_ticks=5,
+    self.assertIsNone(recovery_snapshot(params, 100.5)['gate'])
+    status.update(path_recovery_gate='lane_offset', centering_evidence_frames=0, visible_line_check='edge_margin', one_line_request_ticks=9, two_line_request_ticks=21, strong_lane_early_ticks=5,
                   retained_lane_ticks=4,
                   wide_lane_side='right', wide_lane_source='tug', wide_lane_opening=False, wide_lane_target_left_m=-.30,
                   wide_lane_min_gap_m=1.545, wide_lane_request_ticks=7)
     params['ToadPilotSteeringStatus'] = json.dumps(status)
     snapshot = recovery_snapshot(params, 100.5)
+    self.assertEqual((snapshot['gate'], snapshot['early_frames']), ('lane_offset', 0))
     self.assertEqual(snapshot['strong_early_ticks'], 5)
     self.assertEqual(snapshot['retained_ticks'], 4)
     self.assertEqual((snapshot['line_check'], snapshot['one_line_ticks'], snapshot['two_line_ticks']), ('edge_margin', 9, 21))

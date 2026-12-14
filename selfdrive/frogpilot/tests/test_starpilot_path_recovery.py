@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 16
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 17
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -735,13 +735,15 @@ def test_camry_wide_choice_requires_live_vehicle_and_clear_junction(monkeypatch,
           leftBlinker=False, rightBlinker=False, brakePressed=False)
   m = model(offset=0., path_bias=0.)
   m.action = NS(desiredCurvature=0.)
+  ordinary = model(offset=0., path_bias=0.)
+  ordinary.action = m.action
   for i in (1, 2):
-    m.laneLines[i].y = [y+(.25 if i == 2 else -.25) for y in m.laneLines[i].y]
+    m.laneLines[i].y = [y+(.40 if i == 2 else -.40) for y in m.laneLines[i].y]
   monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: now))
-  for tick in range(261):
+  for tick in range(-75, 261):
     now = 30. + tick*.01
-    m.frameId = tick//5
-    ctrl.sm.logMonoTime = dict(modelV2=round((29.995+m.frameId*.05)*1e9), carOutput=round((now-.005)*1e9),
+    ordinary.frameId = m.frameId = 20 + tick//5
+    ctrl.sm.logMonoTime = dict(modelV2=round((28.995+m.frameId*.05)*1e9), carOutput=round((now-.005)*1e9),
                                liveCalibration=round((now-.2)*1e9), liveLocationKalman=round((now-.02)*1e9))
     ctrl.camry_driver_time = now-.006
     cs.steeringTorque = side*75. if 55 <= tick < 70 else 0.
@@ -752,7 +754,7 @@ def test_camry_wide_choice_requires_live_vehicle_and_clear_junction(monkeypatch,
       if veto == 'gear': cs.gearShifter = 'reverse'
       if veto == 'missing_car_state': ctrl.camry_driver_time = None
       if veto == 'signal': cs.rightBlinker = True
-    request = ctrl._camry_path_curvature(cs, m, lateral_active=tick < 260 or veto != 'inactive')
+    request = ctrl._camry_path_curvature(cs, ordinary if tick < 0 else m, lateral_active=tick < 260 or veto != 'inactive')
     if tick == 259:
       assert side*request < 0.
       assert ctrl.starpilot_path_recovery.status['wide_lane_source'] == 'tug'
@@ -1085,3 +1087,52 @@ def test_no_early_resume_after_invalid_feedback_or_corridor(reason):
     value = strong_step(r, frame, i, **args)
     if i >= 51:
       assert value == 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_recent_steady_lane_survives_one_obsolete_measurement(side):
+  r = ModelPathRecovery()
+  # Nine frames. Only the first and last are too far apart. The last
+  # eight still agree within 7 cm, including the two newest frames.
+  for i in range(41):
+    offset = (.20, .23, .24, .25, .26, .265, .27, .28, .30)[i//5]
+    m = model(offset=side*offset, path_bias=-side*.20)
+    value = strong_step(r, m, i)
+    if i < 35:
+      assert value == 0.
+    else:
+      assert 0. < side*value <= (i-34)*.01*PathRecovery.LAT_ACCEL_RATE/15**2+1.e-12
+  assert r.strong_lane.frames == 8
+  assert strong_step(r, model(offset=side*.39, path_bias=-side*.21), 45) == 0.
+  assert r.strong_lane.frames == 1
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('gap', ['brief', 'long', 'driver', 'conflict', 'wrong_side'])
+def test_moderate_bend_requires_a_full_second_and_fresh_feedback(side, gap):
+  r = ModelPathRecovery()
+  k = side*.00312
+  m = model(offset=(-side if gap != 'wrong_side' else side)*.26, path_bias=side*.35)
+  for line in [*m.laneLines, m.position]:
+    line.y = [y+.5*k*x*x for x,y in zip(line.x, line.y)]
+  for tick in range(121):
+    lost = 76 <= tick < (83 if gap == 'long' else 78)
+    r.feedback.can_keep_observation = True
+    v = strong_step(r, m, tick, speed=16.75, curvature=k, limited=lost, matched_output=not lost,
+                    override=lost and gap == 'driver', clearance_allowed=not (lost and gap == 'conflict'))
+    if lost or tick < 100 or gap != 'brief':
+      assert v == k
+    else:
+      assert 0. < v*side < abs(k)
+      assert abs(v-k)*16.75**2 <= (tick-99)*.01*PathRecovery.LAT_ACCEL_RATE+1.e-12
+
+
+@pytest.mark.parametrize('offset,bias,speed,reason', [
+  (-.55,.40,16.75,'lane_offset'), (.44,-.51,30.,'path_bias'), (-.24,.25,35.1,'speed')])
+def test_centering_reports_exact_gate_in_consistent_lane(offset, bias, speed, reason):
+  r = ModelPathRecovery()
+  assert strong_step(r, model(offset=offset, path_bias=bias), 0, speed=speed) == 0.
+  assert r.status['centering_condition'] == 'consistent'
+  assert r.status['path_recovery_gate'] == reason
+  strong_step(r, model(), 5)
+  assert r.status['path_recovery_gate'] is None

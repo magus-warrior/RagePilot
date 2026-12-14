@@ -2,6 +2,7 @@
 Positive offset means the car is left of the lane center; positive curvature
 means a right turn in model coordinates. No fixed directional offset is used.
 """
+from collections import deque
 from dataclasses import dataclass
 import math
 from bisect import bisect_right
@@ -50,7 +51,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 16
+  VERSION = 17
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -66,6 +67,13 @@ class PathRecovery:
   MAX_LAT_ACCEL = .12
   CURVATURE_RATE = .0003
   LAT_ACCEL_RATE = .045
+
+  @classmethod
+  def turn_allowed(cls, curvature, speed, offset, lane_curvature):
+    return (abs(curvature) <= cls.MAX_BASE_CURVATURE or
+            (curvature * offset < 0. and abs(curvature) <= cls.MAX_UNWIND_CURVATURE
+             and abs(curvature) * speed * speed <= cls.MAX_UNWIND_LAT_ACCEL
+             and .5 <= lane_curvature / curvature <= 2.))
 
   def __init__(self, confidence_pct=90):
     self.confidence_floor = confidence_percent(confidence_pct) / 100.
@@ -116,20 +124,31 @@ class PathRecovery:
   def update(self, obs):
     values = (obs.now, obs.model_time, obs.speed, obs.curvature, obs.lane_offset,
               obs.path_bias, obs.lane_width, obs.confidence, obs.lane_slope, obs.lane_curvature, obs.wide_target_left_m)
-    valid = (all(math.isfinite(v) for v in values)
-             and obs.geometry_valid and obs.active and not obs.override
-             and not obs.lane_change and not obs.blinker
-             and .5 <= obs.speed <= 35.
-             and 0 <= obs.now - obs.model_time <= .2
-             and 2.6 <= obs.lane_width <= 4.2 and obs.confidence >= self.confidence_floor
-             and (abs(obs.curvature) <= self.MAX_BASE_CURVATURE or
-                  (obs.curvature * obs.lane_offset < 0. and abs(obs.curvature) <= self.MAX_UNWIND_CURVATURE
-                   and abs(obs.curvature) * obs.speed**2 <= self.MAX_UNWIND_LAT_ACCEL
-                   and .5 <= obs.lane_curvature / obs.curvature <= 2.))
-             and abs(obs.lane_offset) <= .5 and abs(obs.path_bias) <= .5)
     dt = 0. if self.previous_time is None else obs.now - self.previous_time
     self.previous_time = obs.now
-    if not valid or not 0 <= dt <= .2 or (self.previous_frame is not None and obs.frame < self.previous_frame):
+    self.gate = None
+    if not all(math.isfinite(v) for v in values):
+      self.gate = 'invalid_input'
+    elif not obs.geometry_valid:
+      self.gate = 'geometry'
+    elif obs.override or obs.lane_change or obs.blinker:
+      self.gate = 'driver' if obs.override else 'maneuver'
+    elif not obs.active:
+      self.gate = 'inactive'
+    elif not .5 <= obs.speed <= 35.:
+      self.gate = 'speed'
+    elif (not 0 <= obs.now - obs.model_time <= .2 or not 0 <= dt <= .2
+          or (self.previous_frame is not None and obs.frame < self.previous_frame)):
+      self.gate = 'timing'
+    elif not 2.6 <= obs.lane_width <= 4.2 or obs.confidence < self.confidence_floor:
+      self.gate = 'lane_quality'
+    elif not self.turn_allowed(obs.curvature, obs.speed, obs.lane_offset, obs.lane_curvature):
+      self.gate = 'turn'
+    elif abs(obs.lane_offset) > .5:
+      self.gate = 'lane_offset'
+    elif abs(obs.path_bias) > .5:
+      self.gate = 'path_bias'
+    if self.gate:
       self.reset()
       self.previous_frame = obs.frame
       return 0., 'gated'
@@ -402,13 +421,17 @@ class CamryCenteringFeedback:
 class StrongLaneConfirmation:
   """Keep measured lane history separate from the steering command and ramp."""
   def __init__(self):
+    self.samples = deque(maxlen=16)
     self.reset()
 
   def reset(self):
-    self.frame = self.start = self.stamp = self.last = None
-    self.offset = self.min_width = self.max_width = 0.
-    self.frames = 0
+    self.frame = self.stamp = self.last = None
+    self.samples.clear()
     self.unmatched = self.matched_since = None
+
+  @property
+  def frames(self):
+    return len(self.samples)
 
   def update(self, g, frame, stamp, now, allowed, paired, can_keep_observation):
     if (not allowed or not g.strong_corridor or not .15 <= abs(g.lane_offset) <= .50
@@ -433,18 +456,21 @@ class StrongLaneConfirmation:
         self.reset()
         return False
     if self.frame != frame:
-      if (self.frame is None or frame != self.frame+1 or not .01 <= stamp-self.stamp <= .10
-          or abs(g.lane_offset-self.offset) > .08 or abs(g.lane_offset) <= abs(self.offset)-.06
-          or g.lane_width > self.min_width+.15 or g.lane_width < self.max_width-.15):
-        self.frames = 0
-        self.start = stamp
-        self.offset = g.lane_offset
-        self.min_width = self.max_width = g.lane_width
-      self.min_width = min(self.min_width, g.lane_width)
-      self.max_width = max(self.max_width, g.lane_width)
+      if self.frame is None or frame != self.frame+1 or not .01 <= stamp-self.stamp <= .10:
+        self.samples.clear()
+      # A single old measurement must not restart a whole camera window.
+      # Retain only the uninterrupted suffix that still passes every check.
+      # A jump or reversal from the last frame always empties the window.
+      for index in range(len(self.samples)-1, -1, -1):
+        _, offset, width = self.samples[index]
+        if (abs(g.lane_offset-offset) > .08 + 1e-9 or abs(g.lane_offset) <= abs(offset)-.06
+            or abs(g.lane_width-width) > .15 + 1e-9):
+          for _ in range(index+1):
+            self.samples.popleft()
+          break
+      self.samples.append((stamp, g.lane_offset, g.lane_width))
       self.frame, self.stamp = frame, stamp
-      self.frames += 1
-    return (self.frames >= 8 and stamp-self.start >= .35-1e-6 and paired and now-self.matched_since >= .10-1e-6)
+    return (self.frames >= 8 and stamp-self.samples[0][0] >= .35-1e-6 and paired and now-self.matched_since >= .10-1e-6)
 
 
 class ModelPathRecovery:
@@ -549,10 +575,11 @@ class ModelPathRecovery:
     # The one-second check can keep measuring a clear lane through the
     # same brief tracking error as the eight-frame check. No command
     # survives a pause. Longer gaps and invalid returns reset the clock.
+    turn_allowed = PathRecovery.turn_allowed(curvature, speed, geometry.lane_offset, geometry.lane_curvature)
     tracking_gap = (conditional and not matched_output and self.feedback.can_keep_observation
                     and geometry.strong_corridor and clearance_allowed and driver_time is not None
                     and not self.wide.side and not self.wide.direction and not self.wide_target
-                    and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE and speed >= 5.)
+                    and turn_allowed and speed >= 5.)
     # A matched return while limited can precede an unpaired one.
     # Count only consecutive unpaired time against 50 ms, and keep a
     # separate 100 ms ceiling on the whole uninterrupted pause.
@@ -639,7 +666,18 @@ class ModelPathRecovery:
           self.strong_ticks += 1
         if target:
           self.wide_ticks += 1
-    self.status = {'path_recovery_version': PathRecovery.VERSION,
+    gate = self.recovery.gate
+    if single:
+      gate = None
+    elif gate == 'geometry':
+      gate = self.corridor_condition if fresh and enabled else condition
+    elif gate == 'inactive' and active:
+      gate = 'feedback_timeout' if self.pause_start is not None else 'steering_feedback'
+    elif state == 'paused':
+      gate = 'unpaired_feedback' if tracking_gap else 'limited_feedback'
+    self.status = {'path_recovery_gate': gate,
+                   'centering_evidence_frames': self.recovery.early_frames,
+                   'path_recovery_version': PathRecovery.VERSION,
                    'lane_confidence_pct': self.confidence_pct, 'visible_line_check': self.line_check,
                    'wide_lane_cue': self.wide.cue, 'wide_lane_ready': self.wide.opened is not None,
                    'wide_lane_request_ticks': self.wide_ticks,
