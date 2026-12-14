@@ -49,7 +49,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 12
+  VERSION = 13
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -226,6 +226,7 @@ class LaneGeometry:
   condition: str = "geometry_unavailable"
   wide: WideLaneEvidence | None = None
   strong_corridor: bool = False
+  far_bias_dip: bool = False
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -286,7 +287,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
         and (opening or max(map(abs, biases)) <= .03 or all(b*biases[-1] > 0. for b in biases[:2]))
         and not (min(biases) < -1e-6 and max(biases) > 1e-6)):
       wide = WideLaneEvidence(*boundaries[0], opening,
-                              (widths[2], widths[4], widths[5]), biases)
+                              (widths[2], widths[4], widths[5]), biases, min(widths), max(widths))
     if rejected:
       return LaneGeometry(condition='changing_width', wide=wide)
     mean_y = sum(centers[:5])/5
@@ -315,10 +316,10 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     # The nearer path samples must independently support earlier centering.
     # A few cm of far-field width variation must not restart the timer
     # when the near lane is ordinary and the whole fit stays below 3.7 m.
-    strong_corridor = (strong and condition == 'consistent' and min(widths) >= 2.7 and widths[0] <= 3.6
-                       and max(widths) < 3.7
-                       and spread <= .15 and all(abs(b) >= .10 for b in biases))
-    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide, strong_corridor)
+    steady = (strong and condition == 'consistent' and min(widths) >= 2.7 and widths[0] <= 3.6
+              and max(widths) < 3.7 and spread <= .15 and all(abs(b) >= .10 for b in biases[:2]))
+    return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
+                        strong_corridor=steady and abs(bias) >= .10, far_bias_dip=steady and .09 <= abs(bias) < .10)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -392,6 +393,22 @@ class CamryCenteringFeedback:
     return not (advancing and matched) or (limited and not aligned), paired, aligned
 
 
+@dataclass
+class StableLane:
+  """Keep the original offset and the full range of observed near widths."""
+  offset: float
+  min_width: float
+  max_width: float
+
+  def include(self, g):
+    if (abs(g.lane_offset-self.offset) > .08 or abs(g.lane_offset) <= abs(self.offset)-.06
+        or g.lane_width > self.min_width+.15 or g.lane_width < self.max_width-.15):
+      return False
+    self.min_width = min(self.min_width, g.lane_width)
+    self.max_width = max(self.max_width, g.lane_width)
+    return True
+
+
 class StrongLaneConfirmation:
   """Keep measured lane history separate from the steering command and ramp."""
   def __init__(self):
@@ -399,13 +416,17 @@ class StrongLaneConfirmation:
 
   def reset(self):
     self.frame = self.start = self.stamp = self.last = None
-    self.offset = self.min_width = self.max_width = 0.
+    self.lane = self.retained = None
     self.frames = 0
     self.unmatched = self.matched_since = None
 
+  @property
+  def established(self):
+    return self.frames >= 8 and self.stamp-self.start >= .35-1e-6
+
   def update(self, g, frame, stamp, now, allowed, paired, can_keep_observation):
-    if (not allowed or not g.strong_corridor or not .15 <= abs(g.lane_offset) <= .50
-        or not .10 <= abs(g.path_bias) <= .50 or g.lane_offset*g.path_bias >= 0.
+    if (not allowed or not (g.strong_corridor or g.far_bias_dip) or not .15 <= abs(g.lane_offset) <= .50
+        or not .09 <= abs(g.path_bias) <= .50 or g.lane_offset*g.path_bias >= 0.
         or not 0. <= now-stamp <= .10 or (not paired and not can_keep_observation)
         or (self.last is not None and not 0. < now-self.last <= .10)):
       self.reset()
@@ -419,25 +440,38 @@ class StrongLaneConfirmation:
       if self.matched_since is None:
         self.matched_since = now
     else:
-      self.matched_since = None
+      self.retained = self.matched_since = None
       if self.unmatched is None:
         self.unmatched = now
       elif now-self.unmatched >= .05-1e-6:
         self.reset()
         return False
+    feedback_ready = paired and now-self.matched_since >= .10-1e-6
     if self.frame != frame:
       if (self.frame is None or frame != self.frame+1 or not .01 <= stamp-self.stamp <= .10
-          or abs(g.lane_offset-self.offset) > .08 or abs(g.lane_offset) <= abs(self.offset)-.06
-          or g.lane_width > self.min_width+.15 or g.lane_width < self.max_width-.15):
+          or (self.lane is not None and not self.lane.include(g))):
+        self.lane = self.retained = None
         self.frames = 0
-        self.start = stamp
-        self.offset = g.lane_offset
-        self.min_width = self.max_width = g.lane_width
-      self.min_width = min(self.min_width, g.lane_width)
-      self.max_width = max(self.max_width, g.lane_width)
+      if self.retained is not None and not self.retained.include(g):
+        self.retained = None
+      if g.far_bias_dip:
+        # Only a fully established corridor may survive a single 9–10 cm
+        # far sample. The near path and both markings must still qualify.
+        self.retained = self.lane if self.established and feedback_ready else None
+        self.lane = None
+        self.frames = 0
+      else:
+        if self.lane is None:
+          self.lane = StableLane(g.lane_offset, g.lane_width, g.lane_width)
+          self.start = stamp
+        self.frames += 1
       self.frame, self.stamp = frame, stamp
-      self.frames += 1
-    return (self.frames >= 8 and stamp-self.start >= .35-1e-6 and paired and now-self.matched_since >= .10-1e-6)
+      if self.established:
+        self.retained = None
+    # The ordinary eight-frame check runs independently after a dip. The
+    # previous lane can help only after two fresh full-strength frames.
+    ready = self.established or (self.retained is not None and self.frames >= 2)
+    return ready and feedback_ready
 
 
 class ModelPathRecovery:
@@ -447,7 +481,7 @@ class ModelPathRecovery:
     self.recovery = PathRecovery()
     self.feedback = CamryCenteringFeedback()
     self.strong_lane = StrongLaneConfirmation()
-    self.strong_ticks = 0
+    self.strong_ticks = self.retained_ticks = 0
     self.clearance = LineClearance()
     self.wide = WideLaneChoice()
     self.wide_target = 0.
@@ -553,7 +587,8 @@ class ModelPathRecovery:
                     (self.corridor_condition == 'path_crossing' and geometry.wide is not None
                      and max(map(abs, geometry.wide.biases)) <= .03))
                and 5. <= speed <= 35. and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE)
-    self.wide.update(geometry, frame, model_time, now, driver_time, driver_torque, override, allowed)
+    minimum_gap = max(TYPICAL_WIDTH_M, self.lane_width.width) * .5
+    self.wide.update(geometry, frame, model_time, now, driver_time, driver_torque, override, allowed, minimum_gap)
     choosing = bool(self.wide.direction) or (self.wide.selected_at is not None and model_time <= self.wide.selected_at)
     if choosing:
       condition = 'driver'
@@ -561,9 +596,8 @@ class ModelPathRecovery:
     # stable parallel section. A changing or conflicting path gets no trim.
     target, bias = 0., geometry.path_bias
     consistent = self.corridor_condition == 'consistent'
-    minimum_gap = max(TYPICAL_WIDTH_M, self.lane_width.width) * .5
     if self.wide.ready and self.wide.side and not (override or choosing):
-      target, bias, consistent = self.wide.reference(geometry, minimum_gap)
+      target, bias, consistent = self.wide.reference(geometry)
       if abs(geometry.lane_offset-target) > .50 or abs(bias) > .50:
         # A distant reference cannot extend the ordinary correction range.
         target, bias, consistent = 0., geometry.path_bias, self.corridor_condition == 'consistent'
@@ -611,6 +645,9 @@ class ModelPathRecovery:
         self.paired_ticks += 1
         if strong_confirmed and model_time-self.recovery.evidence_time < PathRecovery.EARLY_SECONDS:
           self.strong_ticks += 1
+        if (strong_confirmed and self.strong_lane.retained is not None
+            and model_time-self.recovery.evidence_time < PathRecovery.CONFIRM_SECONDS):
+          self.retained_ticks += 1
         if target:
           self.wide_ticks += 1
     self.status = {'path_recovery_version': PathRecovery.VERSION,
@@ -620,8 +657,8 @@ class ModelPathRecovery:
                    'wide_lane_opening': bool(geometry.wide and geometry.wide.opening),
                    'wide_lane_side': {1: 'left', -1: 'right'}.get(self.wide.side),
                    'wide_lane_source': 'tug' if self.wide.selected else None,
-                   'wide_lane_target_left_m': target, 'wide_lane_min_gap_m': minimum_gap if target else None,
-                   'strong_lane_early_ticks': self.strong_ticks,
+                   'wide_lane_target_left_m': target, 'wide_lane_min_gap_m': self.wide.minimum_gap if target else None,
+                   'strong_lane_early_ticks': self.strong_ticks, 'retained_lane_ticks': self.retained_ticks,
                    'one_line_request_ticks': self.single_ticks, 'two_line_request_ticks': self.paired_ticks,
                    'visible_line_target_m': (minimum_gap if wide_clearance else self.lane_width.width * .5) if single else None,
                    'visible_line_gap_m': self.boundary.distance - HALF_BODY_M if single else None,

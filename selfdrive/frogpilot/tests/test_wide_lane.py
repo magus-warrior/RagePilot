@@ -190,3 +190,61 @@ def test_dominant_single_line_only_enforces_clearance_after_opening(side):
     m.roadEdgeStds[int(side > 0)] = 1.2
     assert not step(r, m, i)
   assert r.lane_width.width == pytest.approx(3.10)
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_learned_gap_does_not_shrink_while_hanging_to_a_side(side):
+  r = ModelPathRecovery()
+  normal = scene(width=3.5)
+  wide = scene(width=3.8)
+  for i in range(125):
+    assert step(r, normal, i) == 0.
+  assert r.lane_width.width == pytest.approx(3.5)
+  for i in range(125, 1350):
+    step(r, wide, i, side*72. if 185 <= i < 205 else 0.)
+    if i >= 210:
+      assert r.status['wide_lane_side'] == ('left' if side > 0 else 'right')
+      assert r.status['wide_lane_min_gap_m'] == pytest.approx(1.75)
+      assert r.status['wide_lane_target_left_m'] == pytest.approx(side*.15)
+  assert r.lane_width.width == pytest.approx(3.09)
+  # No renewed approach when already on the selected reference.
+  settled = scene(width=3.8, offset=.14*side, bias=-.14*side)
+  for i in range(1350, 1500):
+    assert step(r, settled, i) == 0.
+    assert r.status['wide_lane_target_left_m'] == pytest.approx(side*.15)
+  assert not step(r, wide, 1500, blinker=True)
+  assert r.status['wide_lane_side'] is None
+  # A separate choice must not inherit the previous lane's gap.
+  for i in range(1501, 1650):
+    step(r, wide, i, -side*72. if 1565 <= i < 1585 else 0.)
+  assert r.status['wide_lane_min_gap_m'] == pytest.approx(1.545)
+  assert r.status['wide_lane_target_left_m'] == pytest.approx(-side*.30)
+
+
+@pytest.mark.parametrize('index', [1, 2, 3, 4, 5])
+def test_wide_lane_checks_width_at_every_distance_over_time(index):
+  r = ModelPathRecovery()
+  for i in range(180):
+    m = scene(width=3.90)
+    # Each frame individually passes. Only the near width stays steady.
+    change = .11 if i//5 % 2 == 0 else -.11
+    m.laneLines[1].y[index] -= change/2
+    m.laneLines[2].y[index] += change/2
+    assert step(r, m, i, 72. if 55 <= i < 70 else 0.) == 0.
+    assert r.geometry.wide is not None
+    assert r.status['wide_lane_cue'] is None
+    assert r.status['wide_lane_side'] is None
+
+
+def test_far_width_instability_clears_a_live_choice_and_requires_another_tug():
+  r = ModelPathRecovery()
+  m = scene(width=3.9, opening=.09)
+  for i in range(250):
+    value = step(r, m, i, 72. if 45 <= i < 60 else 0.)
+  assert value < 0.
+  m = scene(width=3.9, opening=-.09)
+  for i in range(250, 500):
+    assert not step(r, m, i)
+    assert r.status['wide_lane_side'] is None
+    if i == 280:
+      assert r.status['wide_lane_cue'] == 'choose'

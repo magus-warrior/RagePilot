@@ -74,6 +74,7 @@ def recovery_snapshot(params_memory, now):
                   confidence_pct=status.get('lane_confidence_pct', 90),
                   line_check=status.get('visible_line_check'), one_line_ticks=status.get('one_line_request_ticks'),
                   two_line_ticks=status.get('two_line_request_ticks'), strong_early_ticks=status.get('strong_lane_early_ticks'),
+                  retained_ticks=status.get('retained_lane_ticks'),
                   wide_side=status.get('wide_lane_side'), wide_cue=status.get('wide_lane_cue'),
                   paired=status.get('centering_paired'), strong_frames=status.get('strong_lane_frames'),
                   wide_source=status.get('wide_lane_source'), wide_opening=status.get('wide_lane_opening'),

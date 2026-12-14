@@ -369,7 +369,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 12
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 13
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -903,3 +903,93 @@ def test_stable_corridor_tolerates_only_small_far_width_variation(sign, case):
     assert all(0. < sign*v <= .12/15.**2 for v in values[35:])
   else:
     assert not any(values)
+
+
+def lane_with_dip(side, far=.095):
+  m = model(offset=.24*side, path_bias=-.18*side)
+  m.position.y[5] = .24*side - .04 - far*side
+  return m
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_isolated_far_dip_requires_prior_confirmation_and_two_new_frames(side):
+  r = ModelPathRecovery()
+  m = model(offset=.24*side, path_bias=-.18*side)
+  dip = lane_with_dip(side)
+  for i in range(40):
+    value = strong_step(r, m, i)
+  assert value*side > 0.
+  for i in range(40, 50):
+    assert strong_step(r, dip if i < 45 else m, i) == 0.
+    assert not r.status['path_recovery_confirmed']
+    assert r.status['retained_lane_ticks'] == 0
+  value = strong_step(r, m, 50)
+  assert side*value == pytest.approx(.01 * PathRecovery.LAT_ACCEL_RATE / 15**2)
+  assert r.status['strong_lane_frames'] == 2
+  assert r.status['retained_lane_ticks'] == 1
+  for i in range(51, 95):
+    assert side*strong_step(r, m, i) > 0.
+  assert r.status['strong_lane_frames'] == 10
+  assert r.status['retained_lane_ticks'] == 30
+
+
+@pytest.mark.parametrize('case', ['too_soon', 'repeated', 'second_dip', 'near', 'middle', 'weak', 'std', 'too_small',
+                                  'reversed', 'missing_frame', 'jump', 'closing', 'width', 'unpaired', 'feedback_gap',
+                                  'driver', 'braking', 'signal', 'junction', 'stale', 'uncalibrated', 'lost_before_dip'])
+def test_far_dip_cannot_extend_unstable_or_ambiguous_lane_evidence(case):
+  r = ModelPathRecovery()
+  start = 35 if case == 'too_soon' else 40
+  for i in range(start+35):
+    tick = i + (5 if i >= start+5 and case == 'missing_frame' else 0)
+    m = model(offset=.24, path_bias=-.18)
+    options = {}
+    if start <= i < start+5:
+      m = lane_with_dip(1, {'too_small': .089, 'reversed': -.095}.get(case, .095))
+      if case in ('near', 'middle'): m.position.y[2 if case == 'near' else 4] = m.position.y[5]
+      if case == 'weak': m.laneLineProbs[1] = .84
+      if case == 'std': m.laneLineStds[2] = .26
+      if case == 'unpaired': options.update(matched_output=False, limited=True)
+    if i == start-4 and case == 'lost_before_dip':
+      r.feedback.can_keep_observation = True
+      options.update(matched_output=False, limited=True)
+    if start+5 <= i < start+10:
+      if case == 'repeated': m = lane_with_dip(1)
+      if case == 'jump': m = model(offset=.33, path_bias=-.21)
+      if case == 'closing': m = model(offset=.17, path_bias=-.16)
+      if case == 'width':
+        for j, shift in ((1, -.10), (2, .10)):
+          m.laneLines[j].y = [v+shift for v in m.laneLines[j].y]
+      if case == 'feedback_gap':
+        r.feedback.can_keep_observation = True
+        options.update(matched_output=False, limited=True)
+      if case == 'driver': options['override'] = True
+      if case == 'braking': options['active'] = False
+      if case == 'signal': options['blinker'] = True
+      if case == 'junction': options['clearance_allowed'] = False
+      if case == 'stale': options['driver_time'] = 9.
+      if case == 'uncalibrated': options['model_valid'] = False
+    if case == 'second_dip' and start+10 <= i < start+15:
+      m = lane_with_dip(1)
+    value = strong_step(r, m, tick, **options)
+    if i >= start:
+      assert not value
+      assert r.status['retained_lane_ticks'] == 0
+
+
+def test_retained_lane_cannot_delay_new_confirmation_after_old_width_expires():
+  r = ModelPathRecovery()
+  for i in range(95):
+    m = model(offset=.24, path_bias=-.18)
+    if 40 <= i < 45:
+      m = lane_with_dip(1)
+    if i >= 45:
+      # The new frames agree with each other. Their width eventually
+      # drifts out of the original range, invalidating only the old lane.
+      shift = .05 if i < 65 else .09
+      for j, dy in ((1, -shift), (2, shift)):
+        m.laneLines[j].y = [y+dy for y in m.laneLines[j].y]
+    value = strong_step(r, m, i)
+    if 50 <= i < 65 or i >= 80:
+      assert value > 0.
+    if 65 <= i < 80:
+      assert value == 0.

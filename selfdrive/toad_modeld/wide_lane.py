@@ -11,6 +11,8 @@ class WideLaneEvidence:
   opening: bool
   widths: tuple[float, float, float]
   biases: tuple[float, float, float]  # model path right of the observed midpoint at 5 m, 10 m and lookahead
+  min_width: float
+  max_width: float
 
 
 class WideLaneChoice:
@@ -25,6 +27,7 @@ class WideLaneChoice:
 
   def reset(self):
     self.frames.clear()
+    self.minimum_gap = 0.
     self.first = self.opened = self.previous = self.neutral = None
     self.start = self.ack_until = self.selected_at = None
     self.direction = self.selected = 0
@@ -35,7 +38,7 @@ class WideLaneChoice:
   def side(self):
     return self.selected
 
-  def reference(self, geometry, gap):
+  def reference(self, geometry):
     """Measure the path from the selected paint, retaining the gap along the whole horizon."""
     side = self.side
     evidence = geometry.wide
@@ -44,7 +47,7 @@ class WideLaneChoice:
     cap = max(self.MAX_APPROACH_M, side*geometry.lane_offset)
 
     def shift(width):
-      return side * min(cap, width*.5 - gap)
+      return side * min(cap, width*.5 - self.minimum_gap)
 
     target = shift(geometry.lane_width)
     shifted = [bias+shift(width) for bias, width in zip(evidence.biases, evidence.widths)]
@@ -66,15 +69,17 @@ class WideLaneChoice:
     self.frames.append((frame, stamp, evidence))
     # All frames must describe an already wide lane at the car and ahead.
     # The longer steering interval remains independent of the choice prompt.
-    widths = [row.right-row.left for _, _, row in self.frames]
-    if max(widths)-min(widths) > .15:
+    # A steady near width can mask a fluctuating or fanning far marking.
+    widest = max(row.max_width for _, _, row in self.frames)
+    narrowest = min(row.min_width for _, _, row in self.frames)
+    if widest - narrowest > .15:
       return False
     if self.opened is None and len(self.frames) >= 5 and stamp-self.first >= .20-1e-6:
       self.opened = self.previous
     self.ready = len(self.frames) == self.FRAME_COUNT and stamp-self.frames[0][1] >= .55
     return True
 
-  def update(self, geometry, frame, stamp, now, driver_time, torque, pressed, allowed):
+  def update(self, geometry, frame, stamp, now, driver_time, torque, pressed, allowed, minimum_gap):
     evidence = geometry.wide
     if (not allowed or evidence is None or evidence.opening or not geometry.valid
         or not 3.7 <= geometry.lane_width <= 4.2
@@ -87,6 +92,9 @@ class WideLaneChoice:
     if not self.observe(frame, stamp, evidence):
       self.reset()
       return
+    # The learned ordinary width expires after ten seconds. Its expiry
+    # must never move a live side reference closer to the marking.
+    self.minimum_gap = max(self.minimum_gap, minimum_gap)
     self.cue = None
     if self.opened is None:
       return
