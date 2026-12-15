@@ -76,7 +76,7 @@ def get_planned_cruise_speed(sm, CP, toggles):
   return min(speed if math.isfinite(speed) else road_speed, ceiling)
 
 
-def camry_pickup_allowance(sm, toggles, speed, cruise, angle, now):
+def camry_pickup_allowance(sm, toggles, speed, cruise, angle, now, *, traffic_opening=False):
   """Additional straight-line acceleration budget for a rolling Sport launch."""
   if not (getattr(toggles, 'toadpilot_responsive_takeoff', False) and
           getattr(toggles, 'toadpilot_takeoff_style', None) == 'planner' and
@@ -91,6 +91,9 @@ def camry_pickup_allowance(sm, toggles, speed, cruise, angle, now):
                                           for k in services):
     return 0.
   cs, controls, model, fp = sm['carState'], sm['controlsState'], sm['modelV2'], sm['frogpilotPlan']
+  # At a crawl a fixed curvature threshold excluded straight departures with
+  # very little lateral acceleration. Keep the wheel angle and combined limit.
+  curvature_limit = interp(speed, [2., 5.], [.005, .002]) if traffic_opening else .002
   if not (controls.enabled and controls.longControlState == LongCtrlState.pid and sm['carControl'].longActive and
           controls.personality == log.LongitudinalPersonality.aggressive and
           not (controls.experimentalMode or controls.forceDecel or fp.forcingStop or fp.redLight or fp.stopSignConfirmed or
@@ -99,7 +102,7 @@ def camry_pickup_allowance(sm, toggles, speed, cruise, angle, now):
           not (cs.gasPressed or cs.brakePressed or cs.brakeHoldActive or cs.parkingBrake or cs.leftBlinker or cs.rightBlinker) and
           .5 < cs.aEgo < 2.5 and model.meta.laneChangeState == 'off' and model.meta.turnDirection == 'none' and
           model.action.longitudinalValid and not model.action.shouldStop and
-          1. < model.action.desiredAcceleration < 5. and abs(model.action.desiredCurvature) < .002 and
+          1. < model.action.desiredAcceleration < 5. and abs(model.action.desiredCurvature) < curvature_limit and
           1.7 < fp.maxAcceleration <= 3. and abs(fp.vCruise - cruise) < .05):
     return 0.
 
@@ -108,7 +111,7 @@ def camry_pickup_allowance(sm, toggles, speed, cruise, angle, now):
   radar = sm['radarState']
   # Taper at the eligibility edges so small changes in the steering angle
   # or predicted path need not remove the entire allowance in one frame.
-  weight = min(1., 6. - abs(angle), (.002 - abs(model.action.desiredCurvature)) / .0005,
+  weight = min(1., 6. - abs(angle), (curvature_limit - abs(model.action.desiredCurvature)) / .0005,
                4. * (model.action.desiredAcceleration - 1.), cruise - speed - 5.)
   for lead in (radar.leadOne, radar.leadTwo):
     if not lead.status:
@@ -120,7 +123,7 @@ def camry_pickup_allowance(sm, toggles, speed, cruise, angle, now):
     weight = min(weight, lead.vLead - speed - 1., lead.dRel - (STOP_DISTANCE + speed + 2.))
   # Recover the portion of the earlier planner's launch budget usable by
   # the Camry actuator. This is a ceiling for the solver, never a floor.
-  return .30 * weight * interp(speed, [2., 4., 9., 11.], [0., 1., 1., 0.])
+  return .30 * weight * interp(speed, [2., 3. if traffic_opening else 4., 9., 11.], [0., 1., 1., 0.])
 
 
 def limit_accel_in_turns(v_ego, angle_steers, a_target, CP, *, pickup=0.):
@@ -343,6 +346,47 @@ def freeway_excess_gap(leads, speed):
   return max(0., extra - .25) * interp(speed, [22., 25., 34., 35.], [0., 1., 1., 0.])
 
 
+def traffic_lead_response(leads, speed, follow, accel, model_accel):
+  """Return a comfort offset in metres and an opening weight for one radar observation."""
+  # The Camry can report the same car twice, one slot without a vision
+  # match. Require agreement and use the more restrictive of the two.
+  if not all(math.isfinite(value) for value in (speed, follow, accel, model_accel)):
+    return 0., 0.
+  if not leads[0].status or not any(lead.status and .95 <= lead.modelProb <= 1. for lead in leads):
+    return 0., 0.
+  margin = STOP_DISTANCE + speed * follow
+  comfort, opening = 1., 1.
+  for lead in leads:
+    if not lead.status:
+      continue
+    if not (lead.radar and lead.radarTrackId >= 0 and 0. <= lead.modelProb <= 1. and
+            abs(lead.yRel) <= 1. and 0. < lead.dRel < 50. and -.1 <= lead.vLead < 20. and
+            -.9 < lead.aLeadK < 3. and abs(lead.vRel - (lead.vLead - speed)) <= .35 and
+            abs(lead.dRel - leads[0].dRel) <= .35 and abs(lead.yRel - leads[0].yRel) <= .25 and
+            abs(lead.vLead - leads[0].vLead) <= .4 and abs(lead.aLeadK - leads[0].aLeadK) <= .4):
+      return 0., 0.
+    delta = min(lead.vRel, lead.vLead - speed)
+    room = lead.dRel - margin
+    # Use the existing stopping-distance term plus half a second of
+    # closure. Taper out near the reference and during lead braking.
+    closing = max(0., -delta)
+    reserve = room + 1. - .5 * closing - max(0., desired_follow_distance(speed, max(lead.vLead, 0.), follow) - margin)
+    if speed < 2.5 and -.95 < model_accel <= 0. and -1.3 < accel <= 0. and lead.vLead < 1.5:
+      weight = interp(speed, [.25, .7, 1.8, 2.5], [0., 1., 1., 0.])
+      weight *= interp(closing, [.6, 1.25], [1., 0.]) * interp(lead.aLeadK, [-.9, -.25], [0., 1.])
+    elif model_accel >= 0. and accel >= -.1 and lead.modelProb >= .95 and lead.aLeadK >= 0.:
+      weight = interp(speed, [3., 5., 10., 12.], [0., 1., 1., 0.])
+      weight *= interp(closing, [0., .25], [1., 0.])
+    else:
+      weight = 0.
+    comfort = min(comfort, weight * clip(reserve, 0., 1.))
+    if lead.aLeadK < 0. or lead.modelProb < .95 or model_accel < 0. or accel < -.1:
+      opening = 0.
+    else:
+      opening = min(opening, clip(room / 1.5, 0., 1.) * interp(delta, [.25, 1., 3., 4.], [0., 1., 1., 0.]))
+  return comfort, opening * interp(speed, [10., 12.], [1., 0.])
+
+
 class StandstillRelease:
   """Debounce a switch from a model stop to free cruise while stationary."""
   def __init__(self):
@@ -399,6 +443,7 @@ class LongitudinalPlanner:
     self.departure_reference = None
     self.approach_headway = None
     self.freeway_radar = None
+    self.traffic_radar = None
     self.planned_cruise_speed = 0.0
 
     self.coordinator = LongitudinalCoordinator()
@@ -415,6 +460,37 @@ class LongitudinalPlanner:
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
     self.solverExecutionTime = 0.0
+
+  def _traffic_response(self, sm, speed, cruise, now):
+    previous = self.traffic_radar
+    self.traffic_radar = None
+    cs, controls, fp, fc, model = (sm[k] for k in ('carState', 'controlsState', 'frogpilotPlan', 'frogpilotCarState', 'modelV2'))
+    if not (fc.trafficMode and fp.trafficModeBlend == 1. and .25 < speed < 12. and .5 <= fp.tFollow <= 1. and
+            controls.personality == log.LongitudinalPersonality.aggressive and controls.enabled and
+            controls.longControlState == LongCtrlState.pid and sm['carControl'].longActive and
+            not (controls.forceDecel or fc.forceCoast or fp.forcingStop or fp.redLight or fp.stopSignConfirmed or fp.mapStopActive) and
+            cs.canValid and cs.gearShifter == 'drive' and not cs.standstill and
+            not (cs.gasPressed or cs.brakePressed or cs.parkingBrake or cs.brakeHoldActive or cs.leftBlinker or cs.rightBlinker or cs.steeringPressed) and
+            model.meta.laneChangeState == 'off' and model.meta.turnDirection == 'none' and
+            model.action.longitudinalValid and not model.action.shouldStop and abs(model.action.desiredCurvature) * speed**2 < .35 and
+            speed + 1. < cruise <= 42. and fp.maxAcceleration > 0.):
+      return 0., 0.
+    services = planner_required_services(False, False)
+    if not sm.all_checks(services) or not all(0 < sm.logMonoTime.get(k, 0) <= now and
+                                            now - sm.logMonoTime[k] <= (1_000_000_000 if k == 'liveParameters' else 100_000_000)
+                                            for k in services):
+      return 0., 0.
+    radar = sm['radarState']
+    if radar.radarErrors:
+      return 0., 0.
+    leads = radar.leadOne, radar.leadTwo
+    stamp = sm.logMonoTime['radarState']
+    tracks = tuple(l.radarTrackId for l in leads if l.status)
+    comfort, opening = traffic_lead_response(leads, speed, fp.tFollow, cs.aEgo, model.action.desiredAcceleration)
+    self.traffic_radar = stamp, tracks, comfort, opening
+    if previous is None or not 0 < stamp - previous[0] <= 100_000_000 or previous[1] != tracks:
+      return 0., 0.
+    return min(previous[2], comfort), min(previous[3], opening)
 
   def _departure_initial_accel(self, sm, radar_time, now, max_accel):
     """Reconcile an already moving Camry with the previous creep command once.
@@ -520,13 +596,21 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
+    traffic_comfort = traffic_opening = 0.
+    if (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl
+        and not (experimental_mode or reset_state or radarless_model or self.fcw)):
+      traffic_comfort, traffic_opening = self._traffic_response(sm, v_ego, v_cruise, time.monotonic_ns())
+    else:
+      self.traffic_radar = None
+
     if not experimental_mode:
       accel_limits = [sm['frogpilotPlan'].minAcceleration, sm['frogpilotPlan'].maxAcceleration]
       steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['liveParameters'].angleOffsetDeg
       pickup = 0.
       if (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl
           and not (reset_state or radarless_model or self.fcw) and self.a_desired > 0.):
-        pickup = camry_pickup_allowance(sm, frogpilot_toggles, v_ego, v_cruise, steer_angle_without_offset, time.monotonic_ns())
+        pickup = camry_pickup_allowance(sm, frogpilot_toggles, v_ego, v_cruise, steer_angle_without_offset, time.monotonic_ns(),
+                                        traffic_opening=traffic_opening > 0.)
       accel_limits_turns = limit_accel_in_turns(v_ego, steer_angle_without_offset, accel_limits, self.CP, pickup=pickup)
     else:
       accel_limits = [ACCEL_MIN, ACCEL_MAX]
@@ -642,12 +726,17 @@ class LongitudinalPlanner:
           room_fraction = clip((lead.dRel - profile_gap) / 2.0, 0.0, 1.0)
           immediate_target = min(immediate_target, target * (1.0 - room_fraction))
           traffic_braking_target = min(traffic_braking_target, target)
+    if traffic_braking_target < 0. or not self.allow_throttle or traffic_blend < 1.:
+      traffic_comfort = traffic_opening = 0.
     release_weight = 0.0
     if rolling_follow and traffic_blend > 0.0 and self.allow_throttle and self.a_desired < 0.0 and traffic_braking_target == 0.0:
       model_release = interp(model.action.desiredAcceleration, [-.55, -.25], [0., 1.])
       release_weight = traffic_blend * model_release * opening_lead_relief((self.lead_one, self.lead_two), v_ego, fp.tFollow, STOP_DISTANCE)
 
     opening_weight = surplus = 0.
+    if (traffic_opening > 0. and self.allow_throttle and 0. < self.a_desired < self.model_accel_limits[1]
+        and traffic_braking_target == 0. and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)):
+      opening_weight = traffic_opening
     previous = self.freeway_radar
     self.freeway_radar = None
     if (radar_follow and v_ego > 22. and fp.trafficModeBlend == 0. and mpc_headway == 1.
@@ -700,7 +789,7 @@ class LongitudinalPlanner:
       self.mpc.prev_a = history + opening_weight * np.where((T_IDXS_MPC > 0.) & (history >= 0.), advance, 0.)
     self.mpc.update(self.lead_one, self.lead_two, v_cruise, x, v, a, j, radarless_model, mpc_headway,
                     sm['frogpilotCarState'].trafficMode, personality=controls.personality,
-                    use_moving_profile_gap=use_moving_profile_gap, traffic_gap_blend=traffic_gap_blend,
+                    use_moving_profile_gap=use_moving_profile_gap, traffic_gap_blend=traffic_gap_blend, traffic_comfort=traffic_comfort,
                     traffic_braking_target=traffic_braking_target, braking_ramp_fraction=ramp_fraction, rolling_release_weight=release_weight)
 
     self.a_desired_trajectory_full = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)

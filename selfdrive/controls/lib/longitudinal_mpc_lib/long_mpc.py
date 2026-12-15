@@ -376,7 +376,7 @@ class LongitudinalMpc:
 
   def update(self, lead_one, lead_two, v_cruise, x, v, a, j, radarless_model, t_follow, trafficMode,
              personality=log.LongitudinalPersonality.standard, *, use_moving_profile_gap=False, traffic_gap_blend=0.0, traffic_braking_target=0.0,
-             braking_ramp_fraction=0.0, rolling_release_weight=0.0):
+             braking_ramp_fraction=0.0, rolling_release_weight=0.0, traffic_comfort=0.0):
     v_ego = self.x0[1]
     self.status = lead_one.status or lead_two.status
 
@@ -417,10 +417,13 @@ class LongitudinalMpc:
         limiting_obstacle = np.argmin(x_obstacles, axis=1)
         self.yref[:,0] = -np.choose(limiting_obstacle, [*lead_offsets, 0.0]) / (v_ego + 10.0)
 
-      if traffic_gap_blend > 0.0:
+      if traffic_gap_blend > 0.0 or traffic_comfort > 0.0:
         limiting_obstacle = np.argmin(x_obstacles, axis=1)
         for index, (lead, trajectory) in enumerate(((lead_one, lead_xv_0), (lead_two, lead_xv_1))):
           offset = traffic_gap_blend * traffic_gap_reduction(lead, trajectory[:, 1], v_ego, STOP_DISTANCE)
+          # Never stack the slow approach allowance with the rolling one.
+          # Keep the measured obstacle and danger constraint unchanged.
+          offset = np.maximum(offset, traffic_comfort)
           self.yref[:,0] += np.where(limiting_obstacle == index,
                                      -offset / (np.maximum(self.v_solution, 0.0) + 10.0), 0.0)
 

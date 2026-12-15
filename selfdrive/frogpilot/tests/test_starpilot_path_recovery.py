@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 20
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 21
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1186,3 +1186,32 @@ def test_timer_reset_survives_a_restart_between_status_updates():
   strong_step(r, model(), 70, override=True)
   assert r.status['centering_last_reset']['count'] == 2
   assert r.status['centering_last_reset']['reason'] == 'driver'
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('veto', ['none', 'weak', 'limited', 'inexact', 'blind', 'override', 'stale'])
+def test_large_offset_measurement_requires_three_strong_frames_and_exact_return(side, veto):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  r, m = ModelPathRecovery(), model(offset=.33*side, path_bias=-.28*side)
+  for i in range(35):
+    m.laneLineProbs[1] = (.79 if veto == 'weak' else .82) if i < 25 else .94
+    assert not paired_step(r, m, i)
+  extra = {'stale': dict(model_time=10.), 'blind': dict(clearance_allowed=False),
+           'override': dict(override=True), 'limited': dict(blocked=True), 'inexact': dict(error=1)}
+  trim = paired_step(r, m, 35, **extra.get(veto, {}))
+  if veto == 'none':
+    assert 0. < side*trim*15**2 <= .000451
+  else:
+    assert trim == 0.
+
+
+def test_late_return_can_start_only_one_ramp_per_confirmed_camera_frame():
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  r, m = ModelPathRecovery(), model(offset=.33, path_bias=-.28)
+  for i in range(36):
+    assert not paired_step(r, m, i, blocked=i == 35)
+  assert paired_step(r, m, 36) > 0.
+  assert not paired_step(r, m, 37, blocked=True)
+  assert not paired_step(r, m, 38)
+  assert not paired_step(r, m, 39)
+  assert paired_step(r, m, 40) > 0.

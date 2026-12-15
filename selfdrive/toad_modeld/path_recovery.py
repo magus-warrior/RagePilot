@@ -53,7 +53,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 20
+  VERSION = 21
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -207,7 +207,7 @@ class PathRecovery:
       self.confirmed = False
       return 0., 'paused'
     # Feedback can settle on a later control tick of a new camera frame.
-    # Only the separately verified one-second history can use that frame.
+    # Only verified camera evidence with a fresh exact return can use it.
     if (fresh_frame and (regular or early_ready)) or (obs.verified_frame and early_ready):
       self.confirmed = True
     if not self.confirmed:
@@ -463,14 +463,19 @@ class StrongLaneConfirmation:
   def reset(self):
     self.frame = self.stamp = self.last = None
     self.samples.clear()
+    self.last_dip = None
     self.unmatched = self.matched_since = None
 
   @property
   def frames(self):
     return len(self.samples)
 
-  def update(self, g, frame, stamp, now, allowed, paired, can_keep_observation):
-    if (not allowed or not g.strong_corridor or not .15 <= abs(g.lane_offset) <= .50
+  def update(self, g, frame, stamp, now, allowed, paired, can_keep_observation, *, measure_bias=False, exact=False):
+    # At a large offset, a probability just below .85 can still measure
+    # the same stable lane. Never start or continue a command on that dip.
+    measuring = (measure_bias and g.stable_shape and g.confidence >= .80 and
+                 abs(g.lane_offset) >= .25 and abs(g.path_bias) >= .20)
+    if (not allowed or not (g.strong_corridor or measuring) or not .15 <= abs(g.lane_offset) <= .50
         or not .10 <= abs(g.path_bias) <= .50 or g.lane_offset*g.path_bias >= 0.
         or not 0. <= now-stamp <= .10 or (not paired and not can_keep_observation)
         or (self.last is not None and not 0. < now-self.last <= .10)):
@@ -494,6 +499,7 @@ class StrongLaneConfirmation:
     if self.frame != frame:
       if self.frame is None or frame != self.frame+1 or not .01 <= stamp-self.stamp <= .10:
         self.samples.clear()
+        self.last_dip = None
       # A single old measurement must not restart a whole camera window.
       # Retain only the uninterrupted suffix that still passes every check.
       # A jump or reversal from the last frame always empties the window.
@@ -504,8 +510,15 @@ class StrongLaneConfirmation:
           for _ in range(index+1):
             self.samples.popleft()
           break
+      if not g.strong_corridor:
+        self.last_dip = frame
       self.samples.append((stamp, g.lane_offset, g.lane_width))
       self.frame, self.stamp = frame, stamp
+    # Require three consecutive strong frames, fresh exact steering feedback
+    # and a continuing large offset if any of the last eight frames dipped.
+    if self.last_dip is not None and frame - self.last_dip < 8:
+      if frame - self.last_dip < 3 or not (measuring and exact and g.strong_corridor):
+        return False
     return (self.frames >= 8 and stamp-self.samples[0][0] >= .35-1e-6 and paired and now-self.matched_since >= .10-1e-6)
 
 
@@ -776,8 +789,11 @@ class ModelPathRecovery:
                       and 5. <= speed <= 35. and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
                       and driver_time is not None
                       and (not limited or paused))
+    measure_bias = (self.feedback.fresh_return and self.feedback.can_keep_observation and matched_output
+                    and not (self.wide.side or self.wide.direction or geometry.wide))
     strong_confirmed = self.strong_lane.update(geometry, frame, model_time, now, strong_allowed,
-                                             matched_output, self.feedback.can_keep_observation)
+                                             matched_output, self.feedback.can_keep_observation,
+                                             measure_bias=measure_bias, exact=self.feedback.previous_exact and not limited)
     # A blind spot or a fork can clear while a measured two-line bias
     # persists. No command or early confirmation is carried through it.
     # Keep only a full second of strictly consistent camera observations.
@@ -811,9 +827,14 @@ class ModelPathRecovery:
                     and driver_time is not None and 5. <= speed <= 35. and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
                     and self.feedback.fresh_return)
     persistent = history.update(geometry, frame, model_time, now, observe_bias, self.feedback.can_keep_observation)
-    persistent_ready = (persistent and strong_allowed and not limited and matched_output and geometry.strong_corridor
-                        and 0. <= now-model_time <= .05 and self.feedback.previous_exact
-                        and (history.last_command_frame != frame or self.recovery.confirmed))
+    # Steering returns arrive at 100 Hz. If the first tick of a confirmed
+    # model frame was limited, use a later exact match in that same frame.
+    # Never start a second ramp in a frame that already issued a request.
+    verified = (strong_allowed and not limited and matched_output and geometry.strong_corridor
+                and 0. <= now-model_time <= .05 and self.feedback.previous_exact and self.feedback.fresh_return
+                and not (self.wide.side or self.wide.direction or geometry.wide)
+                and (history.last_command_frame != frame or self.recovery.confirmed))
+    persistent_ready = persistent and verified
     trim, state = self.recovery.update(Observation(
       now=now, model_time=model_time, frame=frame, speed=speed, curvature=curvature,
       lane_offset=geometry.lane_offset-target, path_bias=bias, wide_target_left_m=target,
@@ -823,7 +844,7 @@ class ModelPathRecovery:
       override=override or choosing, evidence_only=paused,
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
       early_allowed=clearance_allowed and matched_output, strong_confirmed=strong_confirmed or rechecked or persistent_ready,
-      verified_frame=persistent_ready,
+      verified_frame=verified and (strong_confirmed or persistent_ready),
       keep_early_measurement=strong_allowed and tracking_gap and paused,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
