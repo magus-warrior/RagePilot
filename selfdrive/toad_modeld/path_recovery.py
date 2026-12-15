@@ -53,7 +53,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 21
+  VERSION = 22
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -463,7 +463,7 @@ class StrongLaneConfirmation:
   def reset(self):
     self.frame = self.stamp = self.last = None
     self.samples.clear()
-    self.last_dip = None
+    self.last_dip = self.last_small_dip = None
     self.unmatched = self.matched_since = None
 
   @property
@@ -471,10 +471,10 @@ class StrongLaneConfirmation:
     return len(self.samples)
 
   def update(self, g, frame, stamp, now, allowed, paired, can_keep_observation, *, measure_bias=False, exact=False):
-    # At a large offset, a probability just below .85 can still measure
+    # At a persistent offset, a probability just below .85 can still measure
     # the same stable lane. Never start or continue a command on that dip.
-    measuring = (measure_bias and g.stable_shape and g.confidence >= .80 and
-                 abs(g.lane_offset) >= .25 and abs(g.path_bias) >= .20)
+    measuring = measure_bias and g.stable_shape and g.confidence >= .80
+    large = abs(g.lane_offset) >= .25 and abs(g.path_bias) >= .20
     if (not allowed or not (g.strong_corridor or measuring) or not .15 <= abs(g.lane_offset) <= .50
         or not .10 <= abs(g.path_bias) <= .50 or g.lane_offset*g.path_bias >= 0.
         or not 0. <= now-stamp <= .10 or (not paired and not can_keep_observation)
@@ -499,7 +499,7 @@ class StrongLaneConfirmation:
     if self.frame != frame:
       if self.frame is None or frame != self.frame+1 or not .01 <= stamp-self.stamp <= .10:
         self.samples.clear()
-        self.last_dip = None
+        self.last_dip = self.last_small_dip = None
       # A single old measurement must not restart a whole camera window.
       # Retain only the uninterrupted suffix that still passes every check.
       # A jump or reversal from the last frame always empties the window.
@@ -512,11 +512,16 @@ class StrongLaneConfirmation:
           break
       if not g.strong_corridor:
         self.last_dip = frame
+        if not large:
+          self.last_small_dip = frame
       self.samples.append((stamp, g.lane_offset, g.lane_width))
       self.frame, self.stamp = frame, stamp
-    # Require three consecutive strong frames, fresh exact steering feedback
-    # and a continuing large offset if any of the last eight frames dipped.
+    # Keep the three-frame strong recheck and exact feedback. Smaller
+    # offsets require the full 13-frame window after a confidence dip.
     if self.last_dip is not None and frame - self.last_dip < 8:
+      if not large or (self.last_small_dip is not None and frame - self.last_small_dip < 8):
+        if self.frames < PathRecovery.EARLY_FRAMES or stamp-self.samples[0][0] < PathRecovery.EARLY_SECONDS-1e-6:
+          return False
       if frame - self.last_dip < 3 or not (measuring and exact and g.strong_corridor):
         return False
     return (self.frames >= 8 and stamp-self.samples[0][0] >= .35-1e-6 and paired and now-self.matched_since >= .10-1e-6)

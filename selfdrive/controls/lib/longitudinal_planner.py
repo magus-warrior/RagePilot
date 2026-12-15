@@ -377,14 +377,28 @@ def traffic_lead_response(leads, speed, follow, accel, model_accel):
     elif model_accel >= 0. and accel >= -.1 and lead.modelProb >= .95 and lead.aLeadK >= 0.:
       weight = interp(speed, [3., 5., 10., 12.], [0., 1., 1., 0.])
       weight *= interp(closing, [0., .25], [1., 0.])
+      # The automatic traffic profile can stay fully engaged at 30 mph.
+      # Above the old taper, only recover surplus beyond the full buffer
+      # and a second of travel when the lead is pulling away. Deduct the
+      # moving discount already included in the solver.
+      if speed > 10. and follow == 1. and delta > 0. and accel >= 0.:
+        surplus = clip(room - .25, 0., 1.)
+        moving = MAX_MOVING_COMFORT_REDUCTION * interp(speed, [12., 20.], [0., 1.])
+        opening_gap = max(0., surplus - moving) * interp(delta, [0., .25], [0., 1.])
+        weight = max(weight, opening_gap * interp(speed, [13., 14.], [1., 0.]))
     else:
       weight = 0.
     comfort = min(comfort, weight * clip(reserve, 0., 1.))
-    if lead.aLeadK < 0. or lead.modelProb < .95 or model_accel < 0. or accel < -.1:
+    # A radar-only duplicate can accompany a vision match during roll-out.
+    # Only count it for the rising history of an already accelerating car.
+    # The Sport ceiling and gap reduction still require both vision matches.
+    duplicate = (lead.modelProb == 0. and .25 < speed < 4. and accel > .25 and model_accel > .25
+                 and delta > 1. and lead.aLeadK > .25 and lead.dRel > STOP_DISTANCE + speed + 2.)
+    if lead.aLeadK < 0. or (lead.modelProb < .95 and not duplicate) or model_accel < 0. or accel < -.1:
       opening = 0.
     else:
       opening = min(opening, clip(room / 1.5, 0., 1.) * interp(delta, [.25, 1., 3., 4.], [0., 1., 1., 0.]))
-  return comfort, opening * interp(speed, [10., 12.], [1., 0.])
+  return comfort, opening * interp(speed, [13., 14.], [1., 0.])
 
 
 class StandstillRelease:
@@ -465,7 +479,7 @@ class LongitudinalPlanner:
     previous = self.traffic_radar
     self.traffic_radar = None
     cs, controls, fp, fc, model = (sm[k] for k in ('carState', 'controlsState', 'frogpilotPlan', 'frogpilotCarState', 'modelV2'))
-    if not (fc.trafficMode and fp.trafficModeBlend == 1. and .25 < speed < 12. and .5 <= fp.tFollow <= 1. and
+    if not (fc.trafficMode and fp.trafficModeBlend == 1. and .25 < speed < 14. and .5 <= fp.tFollow <= 1. and
             controls.personality == log.LongitudinalPersonality.aggressive and controls.enabled and
             controls.longControlState == LongCtrlState.pid and sm['carControl'].longActive and
             not (controls.forceDecel or fc.forceCoast or fp.forcingStop or fp.redLight or fp.stopSignConfirmed or fp.mapStopActive) and
@@ -732,6 +746,10 @@ class LongitudinalPlanner:
     if rolling_follow and traffic_blend > 0.0 and self.allow_throttle and self.a_desired < 0.0 and traffic_braking_target == 0.0:
       model_release = interp(model.action.desiredAcceleration, [-.55, -.25], [0., 1.])
       release_weight = traffic_blend * model_release * opening_lead_relief((self.lead_one, self.lead_two), v_ego, fp.tFollow, STOP_DISTANCE)
+      # Unwind only residual braking after two radar observations agree
+      # on an opening gap beyond the full buffer and the model wants to go.
+      if -.25 <= self.a_desired < 0. and model.action.desiredAcceleration > 0.:
+        release_weight = max(release_weight, traffic_opening)
 
     opening_weight = surplus = 0.
     if (traffic_opening > 0. and self.allow_throttle and 0. < self.a_desired < self.model_accel_limits[1]
