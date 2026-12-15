@@ -53,7 +53,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 22
+  VERSION = 23
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -69,6 +69,8 @@ class PathRecovery:
   MAX_LAT_ACCEL = .12
   CURVATURE_RATE = .0003
   LAT_ACCEL_RATE = .045
+  INITIAL_CURVATURE_RATE = .0006
+  INITIAL_TRIM_LIMIT = .00005
 
   @classmethod
   def turn_allowed(cls, curvature, speed, offset, lane_curvature):
@@ -238,7 +240,16 @@ class PathRecovery:
       bound = min(bound, obs.outside_margin, .06 / obs.speed**2)
     response_distance = max(12., min(45., obs.speed * 1.25))
     target = direction * min(bound, 2 * bias / response_distance**2)
-    step = min(self.CURVATURE_RATE, self.LAT_ACCEL_RATE / obs.speed**2) * dt
+    accel_rate = self.LAT_ACCEL_RATE / obs.speed**2
+    step = min(self.CURVATURE_RATE, accel_rate) * dt
+    # At low speed the normal ramp can take several seconds. Only speed up
+    # the first part of a growing correction on verified two-line returns.
+    # Keep the first step, release rate and steady target unchanged.
+    if (obs.verified_frame and 0. < dt <= .015 and accel_rate > self.CURVATURE_RATE
+        and 0. < direction*self.trim < min(abs(target), self.INITIAL_TRIM_LIMIT)):
+      support = min(1., max(0., (min(lane_error, abs(obs.path_bias)) - self.DEAD_BAND_M) / self.DEAD_BAND_M))
+      rate = self.CURVATURE_RATE + support * (min(self.INITIAL_CURVATURE_RATE, accel_rate) - self.CURVATURE_RATE)
+      step = max(step, min(rate * dt, self.INITIAL_TRIM_LIMIT - abs(self.trim)))
     self.trim += max(-step, min(step, target-self.trim))
     self.trim = max(-bound, min(bound, self.trim))
     state = 'recovering' if bias > 0 else ('releasing' if self.trim else 'waiting_for_path_bias')
