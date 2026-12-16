@@ -272,3 +272,162 @@ def test_fast_approach_uses_relative_stopping_distance(tmp_path, case, monkeypat
     assert p.mpc.params[0, 3] == pytest.approx(-.25)
   else:
     np.testing.assert_allclose(p.mpc.params[:, 3], -.1)
+
+
+def opening_inputs(tmp_path):
+  # The 25 mph Camry trace clears the relative stopping-distance target
+  # before it clears the equal-speed distance of 17 m.
+  p, sm, flags = traffic_inputs(tmp_path, speed=11., gap=14.4, relative=1., accel=-.15)
+  sm['modelV2'].action.desiredAcceleration = .45
+  for lead in (sm['radarState'].leadOne, sm['radarState'].leadTwo):
+    lead.aLeadK = .55
+  return p, sm, flags
+
+
+@pytest.mark.parametrize('case', ['confirmed', 'closing', 'too_close', 'approach', 'vision', 'weak', 'disagree', 'nan',
+                                  'lead_brake', 'lead_flat', 'model_brake', 'hard_brake', 'already_accelerating', 'strong_pickup',
+                                  'stale', 'repeat', 'changed', 'inactive', 'gas', 'brake', 'steering', 'signal', 'coast', 'turn',
+                                  'red', 'stop', 'standard', 'relaxed', 'fade', 'fault', 'invalid', 'not_drive', 'can'])
+def test_traffic_pull_away_requires_two_matching_observations(tmp_path, case):
+  p, sm, _ = opening_inputs(tmp_path)
+  radar, cs, fp, fc = (sm[k] for k in ('radarState', 'carState', 'frogpilotPlan', 'frogpilotCarState'))
+  a, b = radar.leadOne, radar.leadTwo
+  action = sm['modelV2'].action
+
+  def observe(index):
+    stamp = 1_000_000_000 + index * 50_000_000
+    sm.logMonoTime = dict.fromkeys(sm, stamp)
+    p._traffic_response(sm, 11., 22., stamp + 5_000_000)
+    return p.traffic_recovery
+
+  if case == 'already_accelerating': p.a_desired = .10
+  assert observe(0) == 0.
+  if case == 'closing': b.vLead, b.vRel = 10.8, -.2
+  if case == 'too_close': a.dRel = b.dRel = 13.95
+  if case == 'approach':
+    for lead in (a, b):
+      lead.vLead, lead.vRel = 11.5, .5
+  if case == 'vision': b.radar = False
+  if case == 'weak': b.modelProb = .8
+  if case == 'disagree': b.dRel += .5
+  if case == 'nan': b.vRel = float('nan')
+  if case == 'lead_brake': b.aLeadK = -.2
+  if case == 'lead_flat': a.aLeadK = b.aLeadK = 0.
+  if case == 'model_brake': action.desiredAcceleration = -.1
+  if case == 'hard_brake': p.a_desired = -.35
+  if case == 'strong_pickup': p.a_desired = .25
+  if case == 'changed': b.radarTrackId += 1
+  if case == 'inactive': sm['carControl'].longActive = False
+  if case == 'gas': cs.gasPressed = True
+  if case == 'brake': cs.brakePressed = True
+  if case == 'steering': cs.steeringPressed = True
+  if case == 'signal': cs.leftBlinker = True
+  if case == 'coast': fc.forceCoast = True
+  if case == 'turn': action.desiredCurvature = .01
+  if case == 'red': fp.redLight = True
+  if case == 'stop': action.shouldStop = True
+  if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+  if case == 'fade': fp.trafficModeBlend = .975
+  if case == 'fault': radar.radarErrors = ['fault']
+  if case == 'invalid': sm.valid['radarState'] = False
+  if case == 'not_drive': cs.gearShifter = 'reverse'
+  if case == 'can': cs.canValid = False
+  weight = observe({'stale': 3, 'repeat': 0}.get(case, 1))
+  assert weight == pytest.approx(1. if case == 'confirmed' else 0.)
+  if case == 'confirmed':
+    p.a_desired = .1
+    assert observe(2) == pytest.approx(1.)
+    b.radarTrackId += 1
+    assert observe(3) == 0.
+    assert observe(4) == 0.
+
+
+@pytest.mark.parametrize('case', ['rising', 'falling', 'flat', 'toggle', 'fcw', 'experimental'])
+def test_traffic_pull_away_only_advances_mild_rising_history(tmp_path, monkeypatch, case):
+  p, sm, flags = opening_inputs(tmp_path)
+  plan(p, sm, flags, monkeypatch, 0)
+  p.a_desired = -.15
+  slope = {'flat': 0., 'falling': -.1}.get(case, .45)
+  history = -.15 + slope * np.minimum(lp.T_IDXS_MPC, 1.)
+  p.mpc.prev_a = history.copy()
+  if case == 'toggle': flags.toadpilot_responsive_takeoff = False
+  if case == 'fcw': p.fcw = True
+  if case == 'experimental': sm['controlsState'].experimentalMode = True
+  plan(p, sm, flags, monkeypatch, 1)
+  change = p.mpc.params[:, 3] - history
+  if case == 'rising':
+    assert max(change) == pytest.approx(.075)
+    assert np.all(change >= 0.)
+    assert np.all(change[(lp.T_IDXS_MPC == 0.) | (lp.T_IDXS_MPC >= 1.)] == 0.)
+    assert p.mpc.x0[2] == pytest.approx(-.15)
+    base, sm_base, flags_base = opening_inputs(tmp_path)
+    flags_base.toadpilot_responsive_takeoff = False
+    plan(base, sm_base, flags_base, monkeypatch, 0)
+    base.a_desired = -.15
+    base.mpc.prev_a = history.copy()
+    plan(base, sm_base, flags_base, monkeypatch, 1)
+    np.testing.assert_array_equal(p.mpc.params[:, 2], base.mpc.params[:, 2])
+    np.testing.assert_array_equal(p.mpc.yref, base.mpc.yref)
+    np.testing.assert_array_equal(p.mpc.params[:, 4], 1.)
+  else:
+    np.testing.assert_allclose(change, 0.)
+
+
+@pytest.mark.parametrize('case', ['confirmed', 'neutral', 'single', 'weaker', 'positive', 'distant', 'still_opening', 'disagree',
+                                  'no_drop', 'weak_drop', 'weak', 'vision', 'mismatch', 'stale', 'repeat', 'new_track', 'normal',
+                                  'partial', 'standard', 'relaxed', 'inactive', 'signal', 'override', 'fcw', 'strong_plan'])
+def test_confirmed_braking_while_range_is_increasing(tmp_path, monkeypatch, case):
+  # The lead is still faster on the second frame. The ordinary
+  # range-rate braking reference remains zero at this point.
+  p, sm, flags = traffic_inputs(tmp_path, speed=11., gap=17.5, relative=1., accel=.5)
+  radar, fp, action = sm['radarState'], sm['frogpilotPlan'], sm['modelV2'].action
+  action.desiredAcceleration = {'positive': .1, 'neutral': 0., 'weaker': 0.}.get(case, -1.2)
+  leads = radar.leadOne, radar.leadTwo
+  for lead in leads:
+    lead.aLeadK = {'weaker': -2., 'single': 0.}.get(case, -3.5)
+  p.mpc.prev_a[:] = .5
+  plan(p, sm, flags, monkeypatch, 0)
+  np.testing.assert_array_equal(p.mpc.params[:, 3], .5)
+
+  relative = {'no_drop': 1., 'weak_drop': .98, 'still_opening': 2.}.get(case, .825)
+  for lead in leads:
+    lead.vLeadK = lead.vLead = 11. + relative
+    lead.vRel = relative
+    if case == 'single': lead.aLeadK = -3.5
+    if case == 'distant': lead.dRel = 21.
+  if case == 'weak': leads[1].modelProb = .75
+  if case == 'disagree': leads[1].aLeadK = -2.5
+  if case == 'mismatch': leads[1].dRel -= 1.
+  if case == 'vision': leads[1].radar = False
+  if case == 'new_track': leads[0].radarTrackId += 1
+  if case == 'normal': sm['frogpilotCarState'].trafficMode = False
+  if case == 'partial': fp.trafficModeBlend = .9
+  if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+  if case == 'inactive': sm['carControl'].longActive = False
+  if case == 'signal': sm['carState'].leftBlinker = True
+  if case == 'override': sm['carState'].gasPressed = True
+  if case == 'fcw': p.fcw = True
+  initial = -2.5 if case == 'strong_plan' else .5
+  p.mpc.prev_a[:] = p.a_desired = initial
+  plan(p, sm, flags, monkeypatch, {'stale': 3, 'repeat': 0}.get(case, 1))
+  if case in ('confirmed', 'neutral'):
+    # The 0.30 braking cue gradually discounts positive history.
+    reference = .5 * (1. - .30 / lp.TRAFFIC_LEAD_MAX_DECEL) - .30
+    assert p.mpc.params[-1, 3] == pytest.approx(reference)
+    assert p.mpc.params[0, 3] == pytest.approx((.5 + reference) / 2.)
+    assert p.mpc.x0[2] == pytest.approx(.5)
+    np.testing.assert_array_equal(p.mpc.params[:, 4], 1.)
+  else:
+    np.testing.assert_allclose(p.mpc.params[:, 3], initial)
+
+
+# At 8 m/s, 0.05 m/s of closure uses 0.1595 m for stopping and
+# another 0.025 m over the next half second. Only 0.3155 m remains.
+@pytest.mark.parametrize('room, relative, expected', [(-1.5, -.05, 1.5775), (-1.8, 0., 1.), (-2., 0., 0.), (0., -.2, 0.)])
+def test_traffic_moving_allowance_tapers_before_the_buffer(tmp_path, room, relative, expected):
+  speed = 8.
+  _, sm, _ = traffic_inputs(tmp_path, speed=speed, gap=speed + lp.STOP_DISTANCE + room, relative=relative)
+  leads = sm['radarState'].leadOne, sm['radarState'].leadTwo
+  allowance, braking, release = lp.traffic_history_weights(leads, speed, 1., 0., 0.)
+  assert allowance == pytest.approx(expected, abs=1e-5)
+  assert braking == release == 0.
