@@ -109,7 +109,62 @@ def test_small_steering_error_steps_are_smoothed_and_reset(side):
   assert sample(.09) == .09
   for i in range(100):
     raw = .03 + (i % 4) * .007
-    assert abs(sample(raw) - raw) <= .010001
+    assert abs(sample(raw) - raw) <= .020001
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_wheel_angle_steps_across_zero_preserve_fresh_error_direction(side):
+  from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import SteeringErrorFilter
+  filt = SteeringErrorFilter()
+  # At 70 mph the wheel signal regularly moves the acceleration estimate
+  # by about .024 m/s² and back while the desired path barely changes.
+  raw = [side*x for x in [.012, .012, -.012, -.012] * 8]
+  out = [filt.update(x, True) for x in raw]
+  assert max(map(abs, out[4:])) <= .002401
+  assert all(x*y >= 0. and abs(y-x) <= .020001 for x, y in zip(raw, out))
+  assert filt.update(0., True) == 0.
+  assert filt.update(.06*side, True) == .06*side
+  assert filt.update(-.06*side, True) == -.06*side
+  assert filt.update(.001*side, False) == .001*side
+  assert filt.update(-.001*side, True) == -.001*side
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_small_sustained_change_reaches_full_feedback_within_one_camera_frame(side):
+  from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import SteeringErrorFilter
+  filt = SteeringErrorFilter()
+  for _ in range(5):
+    filt.update(.02*side, True)
+  response = [side*filt.update(-.02*side, True) for _ in range(5)]
+  assert all(-.02 <= value <= 0. for value in response)
+  assert response[-1] == pytest.approx(-.02)
+  # Even after a full history the filter may move a fresh sample by
+  # at most .02 m/s², including on a reversal.
+  assert filt.update(.021*side, True) == pytest.approx(.001*side)
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_camry_steady_feedback_keeps_small_wheel_steps_within_toyota_rate(side):
+  from openpilot.selfdrive.frogpilot.tests.test_frogpilot_camry_steering import controller
+  ctrl = controller()
+  cs = SimpleNamespace(vEgo=31., steeringAngleDeg=0., steeringRateDeg=0., steeringPressed=False, steeringTorque=0.,
+                       steerFaultTemporary=False, steerFaultPermanent=False, canValid=True, leftBlinker=False,
+                       rightBlinker=False, brakePressed=False, gasPressed=False)
+  model = SimpleNamespace(meta=SimpleNamespace(laneChangeState='off', turnDirection='none'))
+  params = SimpleNamespace(angleOffsetDeg=0., roll=0.)
+  vm = SimpleNamespace(calc_curvature=lambda angle, v, roll: -measured/v**2 if angle else 0.)
+  cs.steeringAngleDeg = side
+  commands = []
+  for step in [.012, .012, -.012, -.012] * 8:
+    measured = side*(.18 + step)
+    command, _, state = ctrl.update(True, cs, vm, params, False, .18*side/cs.vEgo**2, False, .22, None, model, None)
+    assert state.actualLateralAccel == pytest.approx(measured)
+    assert state.desiredLateralAccel == pytest.approx(.18*side)
+    commands.append(command)
+  assert max(abs(x-y) for x, y in zip(commands[5:], commands[6:])) < .01
+  cs.steeringPressed, cs.steeringTorque = True, side*150.
+  assert ctrl.update(True, cs, vm, params, False, .18*side/cs.vEgo**2, False, .22, None, model, None)[0] == 0.
+  assert not ctrl.error_filter.errors
 
 
 @pytest.mark.parametrize('slot', [0, 1])

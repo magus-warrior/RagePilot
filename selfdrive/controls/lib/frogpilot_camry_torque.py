@@ -53,24 +53,26 @@ class SteeringRebound:
 
 
 class SteeringErrorFilter:
-  """Smooth small lateral acceleration error steps at the 100 Hz input rate."""
+  """Reject small oscillations in wheel-derived acceleration at 100 Hz."""
 
   def __init__(self):
-    self.errors = deque(maxlen=3)
+    self.errors = deque(maxlen=5)
 
   def update(self, error, eligible):
-    # On straight roads a single quantized wheel-angle increment can
-    # change both proportional torque and friction in the same tick.
-    # Average at most 20 ms of small errors. Never carry a prior sign
-    # through zero, a maneuver, or a larger change in demand.
-    if not eligible or not 0. < abs(error) < .10:
+    # A single wheel-angle increment can cross the setpoint. Resetting
+    # at every crossing sent that step straight to both P and friction.
+    # Average one model interval (20 ms mean age), keeping feedforward
+    # immediate. Clear the history on maneuvers or large changes.
+    if not eligible or not abs(error) < .10:
       self.errors.clear()
       return error
-    if self.errors and (error * self.errors[-1] <= 0. or abs(error - self.errors[-1]) > .03):
+    if self.errors and abs(error - self.errors[-1]) >= .05:
       self.errors.clear()
     self.errors.append(error)
     mean = sum(self.errors) / len(self.errors)
-    return error + max(-.01, min(.01, mean - error))
+    # A stale sign must never command torque against the current error.
+    limited = error + max(-.02, min(.02, mean - error))
+    return limited if error * limited > 0. else 0.
 
 
 class FrogPilotCamryTorque(LatControl):
