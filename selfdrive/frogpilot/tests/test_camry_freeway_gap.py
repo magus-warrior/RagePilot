@@ -230,3 +230,28 @@ def test_freeway_positive_plan_and_gap_allowance_are_exclusive(tmp_path, monkeyp
     assert max(-p.mpc.yref[:, 0] * (speed + 10.)) <= moving_lead_comfort_reduction(lead, speed, 1.) + 1e-5
   else:
     np.testing.assert_array_equal(delta, 0.)
+
+
+@pytest.mark.parametrize('case', ['coasting', 'no_advance', 'advancing', 'cut', 'slowing', 'standard', 'relaxed'])
+def test_freeway_unchanged_positive_plan_preserves_moving_reference(tmp_path, monkeypatch, case):
+  p, sm, toggles = freeway_case(tmp_path)
+  lead = sm['radarState'].leadOne
+  lead.dRel, lead.vLead, lead.vRel, lead.aLeadK = 32.8, 28., 0., .05
+  sm['carState'].aEgo = .05
+  if case in ('standard', 'relaxed'):
+    sm['controlsState'].personality = case
+  monkeypatch.setattr(lp, 'time', SimpleNamespace(monotonic_ns=lambda: 1_055_000_000))
+  for frame in range(2):
+    sm.logMonoTime = dict.fromkeys(sm, 1_000_000_000 + frame*50_000_000)
+    p.a_desired = 0. if case == 'coasting' else .05
+    p.mpc.prev_a[:] = .01 if case == 'advancing' else .05
+    if case == 'cut': lead.radarTrackId += 1
+    if case == 'slowing': lead.aLeadK = -.5
+    original = p.mpc.prev_a.copy()
+    p.update(False, sm, toggles)
+    assert p.mpc.solution_status == 0
+    speed = p.mpc.x0[1]
+    base = moving_lead_comfort_reduction(lead, speed, 1.)
+    adjusted = max(-p.mpc.yref[:, 0] * (speed + 10.))
+    assert bool(adjusted > base + 1e-5) == (frame == 1 and case in ('coasting', 'no_advance'))
+    assert bool(np.any(p.mpc.params[:, 3] > original)) == (frame == 1 and case == 'advancing')

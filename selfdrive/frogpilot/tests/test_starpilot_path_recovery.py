@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 25
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 26
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1215,3 +1215,62 @@ def test_late_return_can_start_only_one_ramp_per_confirmed_camera_frame():
   assert not paired_step(r, m, 38)
   assert not paired_step(r, m, 39)
   assert paired_step(r, m, 40) > 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['drift', 'toward_center', 'flat', 'path_recovering', 'jump', 'sudden_width', 'weak',
+                                  'blind', 'brake', 'signal', 'override', 'stale', 'invalid', 'blocked', 'inexact',
+                                  'late', 'slow', 'fast', 'path_limit', 'no_heading', 'no_growth'])
+def test_camry_approaching_line_needs_corroborated_motion_and_current_clearance(side, case):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  r = ModelPathRecovery()
+  for i in range(36):
+    frame = i // 5
+    offset = .115 + .015 * frame
+    slope = .006
+    path = -.36
+    if case == 'flat': offset = .14
+    if case == 'no_growth': offset = .14 + .006 * frame
+    if case == 'no_heading': slope = 0.
+    if case == 'toward_center': slope = -.006
+    if case == 'path_recovering': path = -.15
+    if case == 'jump' and frame >= 5: offset += .09
+    if case == 'path_limit' and frame == 7: path = -.51
+    m = model(offset=offset*side, path_bias=path*side, slope=slope*side)
+    if case == 'sudden_width' and frame == 4:
+      m.laneLines[2].y = [y + .2 for y in m.laneLines[2].y]
+    if case == 'weak' and frame == 4: m.laneLineProbs[1] = .82
+    kwargs = dict(speed={'fast': 36., 'slow': 18.}.get(case, 30.))
+    if i == 20:
+      if case == 'blind': kwargs['clearance_allowed'] = False
+      if case == 'brake': kwargs['active'] = False
+      if case == 'signal': kwargs['blinker'] = True
+      if case == 'override': kwargs['override'] = True
+      if case == 'invalid': kwargs['valid'] = False
+      if case == 'stale': kwargs['model_time'] = 9.
+    if i == 35:
+      if case == 'blocked': kwargs['blocked'] = True
+      if case == 'inexact': kwargs['error'] = 1
+      if case == 'late': kwargs['model_time'] = 10.342
+    trim = paired_step(r, m, i, **kwargs)
+    if i < 35 or case != 'drift':
+      assert trim == 0.
+    else:
+      assert side*trim*30**2 == pytest.approx(.00045)
+      assert r.status['centering_approach_ticks'] == 1
+      assert paired_step(r, m, 36, speed=30., blocked=True) == 0.
+      assert not r.recovery.trim
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_camry_outward_motion_keeps_complete_measurement_window(side):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  r = ModelPathRecovery()
+  for i in range(41):
+    frame = i//5
+    m = model(offset=side*(.12+.013*frame), path_bias=-side*.37, slope=side*.006)
+    value = paired_step(r, m, i, speed=30., model_time=10.+frame*.049)
+    if i < 40:
+      assert value == 0.
+    else:
+      assert 0. < side*value*30**2 <= .000451

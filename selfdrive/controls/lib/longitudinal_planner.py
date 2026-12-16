@@ -925,12 +925,16 @@ class LongitudinalPlanner:
       # A lead-only comfort offset cannot affect cruise-limited nodes.
       # Preserve the existing positive plan there instead of stacking the
       # two adjustments. Do not advance zero or negative acceleration.
-      moving_allowance = 0.
       history = self.mpc.prev_a
       # At most 0.015 m/s² per update, fading out as the surplus closes.
       increment = np.clip(.05 * surplus - history, 0., .004 * surplus)
       ramp = np.interp(T_IDXS_MPC, [0., .4, 1., 2.], [0., 1., 1., 0.])
-      self.mpc.prev_a = history + np.where(history > 0., ramp * increment, 0.)
+      advance = np.where(history > 0., ramp * increment, 0.)
+      # A positive plan can already exceed the allowable advance.
+      # Only replace the comfort adjustment when history actually changes.
+      if np.any(advance > 0.):
+        moving_allowance = 0.
+        self.mpc.prev_a = history + advance
     elif opening_weight > 0. and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
       # Advance only an existing rising acceleration plan by at most one
       # extra model tick. Leave the current state and braking plans intact.

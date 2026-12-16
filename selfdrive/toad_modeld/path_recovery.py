@@ -53,7 +53,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 25
+  VERSION = 26
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -606,6 +606,38 @@ class PersistentLaneBias:
             and self.good_since is not None and now-self.good_since >= .10-1e-6)
 
 
+def approaching_line(samples, g, frame, stamp, speed, observe):
+  """Check for a growing offset in a stable lane over eight camera frames."""
+  # The steady-offset check rejects a change of more than 8 cm across
+  # its window. For drift, check for jumps between consecutive frames
+  # and require both boundaries, heading and path to agree on motion.
+  offset = abs(g.lane_offset)
+  side = 1 if g.lane_offset > 0. else -1
+  if not (observe and g.strong_corridor and 22. <= speed <= 35.
+          and PathRecovery.DEAD_BAND_M < offset <= .50
+          and offset + .05 <= -side*g.path_bias <= .50 and side*g.lane_slope*speed >= .10):
+    samples.clear()
+    return False
+  if samples and frame != samples[-1][0]:
+    prev, last, position, _ = samples[-1]
+    if (frame != prev + 1 or not .01 <= stamp-last <= .10
+        or not -.04 <= offset-side*position <= .08):
+      samples.clear()
+  if not samples or frame != samples[-1][0]:
+    samples.append((frame, stamp, g.lane_offset, g.lane_width))
+  # A few milliseconds of camera jitter can make eight consecutive
+  # frames span less than 350 ms. Keep the last complete interval.
+  while len(samples) > 8 and stamp-samples[1][1] >= .35-1e-6:
+    samples.popleft()
+  if len(samples) < 8 or stamp-samples[0][1] < .35-1e-6 or offset < .18:
+    return False
+  widths = [sample[3] for sample in samples]
+  growth = offset - side*samples[0][2]
+  # Subtract the contribution from width changes on either side.
+  return (max(widths)-min(widths) <= .15 and growth >= PathRecovery.CENTER_TARGET_M
+          and growth - .5*abs(g.lane_width-widths[0]) >= .03)
+
+
 class ModelPathRecovery:
   """20 Hz geometry and persistent evidence, with a 100 Hz correction ramp."""
   def __init__(self):
@@ -616,6 +648,8 @@ class ModelPathRecovery:
     self.observed_lane = StrongLaneConfirmation(24)
     self.persistent_lane = PersistentLaneBias()
     self.corridor_history = PersistentLaneBias()
+    self.approach = deque(maxlen=12)
+    self.approach_ticks = 0
     self.persistent_ticks = 0
     self.observation_pause = None
     self.clear_since = None
@@ -653,6 +687,7 @@ class ModelPathRecovery:
       reset_reason = "confidence_setting"
       self.confidence_pct = pct
       self.recovery = PathRecovery(pct)
+      self.approach.clear()
       self.strong_lane.reset()
       self.observed_lane.reset()
       self.persistent_lane.reset()
@@ -893,7 +928,14 @@ class ModelPathRecovery:
                 and (history.last_command_frame != frame or self.recovery.confirmed))
     drift_ready = (corridor and self.clear_since is not None and model_time-self.clear_since >= .10-1e-6
                    and abs(geometry.path_bias) >= .15)
-    persistent_ready = (persistent or drift_ready) and verified
+    # Only measurements can span a brief, close tracking error. Start the
+    # ordinary ramp on a fresh exact return after 100 ms of clear pairs.
+    approaching = approaching_line(self.approach, geometry, frame, model_time, speed,
+                                  observe_bias and clearance_allowed and self.feedback.can_keep_observation
+                                  and (not limited or paused) and 0. <= now-model_time <= .10)
+    approach_ready = (approaching and verified and self.clear_since is not None
+                      and model_time-self.clear_since >= .10-1e-6)
+    persistent_ready = (persistent or drift_ready or approach_ready) and verified
     trim, state = self.recovery.update(Observation(
       now=now, model_time=model_time, frame=frame, speed=speed, curvature=curvature,
       lane_offset=geometry.lane_offset-target, path_bias=bias, wide_target_left_m=target,
@@ -925,6 +967,8 @@ class ModelPathRecovery:
         self.single_ticks += 1
       else:
         self.paired_ticks += 1
+        if approach_ready:
+          self.approach_ticks += 1
         if margin > 0.:
           self.outside_ticks += 1
         if (persistent_ready and not (strong_confirmed or rechecked)
@@ -964,6 +1008,7 @@ class ModelPathRecovery:
                    'wide_lane_side': {1: 'left', -1: 'right'}.get(self.wide.side),
                    'wide_lane_source': 'tug' if self.wide.selected else None,
                    'wide_lane_target_left_m': target, 'wide_lane_min_gap_m': self.wide.minimum_gap if target else None,
+                   'centering_approach_ticks': self.approach_ticks,
                    'persistent_lane_ticks': self.persistent_ticks, 'persistent_lane_frames': self.persistent_lane.frames,
                    'outside_bend_ticks': self.outside_ticks, 'outside_bend_margin': margin,
                    'strong_lane_early_ticks': self.strong_ticks, 'retained_lane_ticks': self.observed_ticks,
