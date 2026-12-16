@@ -172,7 +172,7 @@ def test_camry_steady_feedback_keeps_small_wheel_steps_within_toyota_rate(side):
 def test_either_lead_can_cancel_moving_allowance(slot, block):
   leads = [SimpleNamespace(status=True, radar=True, radarTrackId=i, dRel=36., vLead=28., vRel=0.,
                            aLeadK=0., modelProb=1., yRel=0.) for i in range(2)]
-  assert lp.freeway_moving_allowance(leads, 28.) == 2.
+  assert lp.freeway_gap_adjustments(leads, 28.) == (2., 3.75)
   lead = leads[slot]
   if block == 'cut': lead.dRel = 18.
   if block == 'closing': lead.vRel, lead.vLead = -.7, 27.3
@@ -182,4 +182,51 @@ def test_either_lead_can_cancel_moving_allowance(slot, block):
   if block == 'weak': lead.modelProb = .94
   if block == 'inside': lead.dRel = 31.
   if block == 'vision': lead.radar = False
-  assert lp.freeway_moving_allowance(leads, 28.) == 0.
+  assert lp.freeway_gap_adjustments(leads, 28.) == (0., 0.)
+
+
+@pytest.mark.parametrize('case', ['clear', 'coast', 'negative', 'planned_brake', 'slowing', 'change', 'standard', 'relaxed',
+                                  'unpaired', 'brake', 'gas', 'closing', 'weak', 'model_brake', 'turn', 'traffic', 'stale'])
+def test_freeway_positive_plan_and_gap_allowance_are_exclusive(tmp_path, monkeypatch, case):
+  p, sm, toggles = freeway_case(tmp_path)
+  cs, controls, model, radar = (sm[k] for k in ('carState', 'controlsState', 'modelV2', 'radarState'))
+  # Reproduce the long closing transition with a positive acceleration
+  # plan and a radar obstacle just beyond the current cruise reference.
+  cs.aEgo = .04
+  lead = radar.leadOne
+  lead.dRel, lead.vLead, lead.vRel, lead.aLeadK = 39., 27.725, -.275, .10
+  monkeypatch.setattr(lp, 'time', SimpleNamespace(monotonic_ns=lambda: 1_055_000_000))
+  p.a_desired = .05
+  p.mpc.prev_a[:] = .05
+  p.update(False, sm, toggles)
+  np.testing.assert_allclose(p.mpc.params[:, 3], .05)
+  sm.logMonoTime = dict.fromkeys(sm, 1_050_000_000)
+  p.a_desired = .05
+  p.mpc.prev_a[:] = .05
+  if case == 'coast': p.a_desired = 0.
+  if case == 'negative': p.a_desired = -.01
+  if case == 'planned_brake': p.mpc.prev_a[3] = -.01
+  if case == 'slowing': lead.aLeadK = -.04
+  if case == 'change': lead.radarTrackId += 1
+  if case in ('standard', 'relaxed'): controls.personality = case
+  if case == 'unpaired': radar.leadTwo = lead
+  if case == 'brake': cs.brakePressed = True
+  if case == 'gas': cs.gasPressed = True
+  if case == 'closing': lead.vRel, lead.vLead = -.75, 27.25
+  if case == 'weak': lead.modelProb = .90
+  if case == 'model_brake': model.action.desiredAcceleration = -.4
+  if case == 'turn': model.action.desiredCurvature = .002
+  if case == 'traffic': sm['frogpilotCarState'].trafficMode = True
+  if case == 'stale': sm.logMonoTime['radarState'] -= 150_000_000
+  original = p.mpc.prev_a.copy()
+  p.update(False, sm, toggles)
+  assert p.mpc.solution_status == 0
+  delta = p.mpc.params[:, 3] - original
+  if case == 'clear':
+    assert 0. < max(delta) <= .015001
+    assert min(delta) >= 0.
+    assert not delta[0] and not np.any(delta[lp.T_IDXS_MPC >= 2.])
+    speed = p.mpc.x0[1]
+    assert max(-p.mpc.yref[:, 0] * (speed + 10.)) <= moving_lead_comfort_reduction(lead, speed, 1.) + 1e-5
+  else:
+    np.testing.assert_array_equal(delta, 0.)
