@@ -18,7 +18,8 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDX
 from openpilot.selfdrive.controls.lib.drive_helpers import V_CRUISE_MAX, V_CRUISE_UNSET, CONTROL_N, get_speed_error, toyota_sign_controls_max
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.frogpilot.controls.lib.auto_traffic_mode import blend_traffic_mode_value
-from openpilot.selfdrive.frogpilot.controls.lib.longitudinal_features import (TRAFFIC_GAP_SPEED_RANGE, TrafficLeadDeparture,
+from openpilot.selfdrive.frogpilot.controls.lib.longitudinal_features import (TRAFFIC_GAP_SPEED_RANGE, TRAFFIC_LEAD_MAX_DECEL,
+                                                                          TRAFFIC_MOVING_BUFFER, TrafficLeadDeparture,
                                                                           opening_lead_relief, traffic_lead_braking_target)
 from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
 from openpilot.selfdrive.toad_modeld.artifact import is_modern_model
@@ -401,6 +402,56 @@ def traffic_lead_response(leads, speed, follow, accel, model_accel):
   return comfort, opening * interp(speed, [13., 14.], [1., 0.])
 
 
+def traffic_history_weights(leads, speed, follow, accel, model_accel):
+  """Return the moving allowance in metres, approach deceleration and release weight."""
+  if not (4. <= speed < 14. and .5 <= follow <= 1. and leads[0].status and math.isfinite(accel) and math.isfinite(model_accel)):
+    return 0., 0., 0.
+  reduction = max(0., STOP_DISTANCE - TRAFFIC_MOVING_BUFFER)
+  allowance = reduction
+  braking, release = TRAFFIC_LEAD_MAX_DECEL, 1.
+  for lead in leads:
+    if not lead.status:
+      continue
+    if not (lead.radar and lead.radarTrackId >= 0 and .95 <= lead.modelProb <= 1. and abs(lead.yRel) <= 1.
+            and 2.5 <= lead.vLead < 20. and 0. < lead.dRel < 50. and -3. < lead.aLeadK < 3.
+            and abs(lead.vRel - (lead.vLead-speed)) <= .35 and abs(lead.dRel-leads[0].dRel) <= .35
+            and abs(lead.yRel-leads[0].yRel) <= .25 and abs(lead.vLead-leads[0].vLead) <= .4
+            and abs(lead.aLeadK-leads[0].aLeadK) <= .4):
+      return 0., 0., 0.
+    room = lead.dRel - (STOP_DISTANCE + speed * follow)
+    delta = min(lead.vRel, lead.vLead - speed)
+    # Above crawl speed, blend toward the same moving buffer on a
+    # sustained radar match. Fade before the road-speed discount begins.
+    if model_accel < 0. or accel < -.1 or lead.aLeadK < 0.:
+      allowance = 0.
+    else:
+      # Respect the extra stopping distance even for a small closing
+      # speed. At higher speeds the same relative motion costs more room.
+      extra = desired_follow_distance(speed, speed + delta, follow) - (STOP_DISTANCE + speed * follow)
+      matched = interp(extra, [.1, .5], [1., 0.]) * interp(delta, [.35, .75], [1., 0.])
+      # Follow an accelerating lead only out of surplus beyond the full
+      # buffer. Taper that allowance as the relative speed drops to zero.
+      opening = clip(room - 1., 0., 1.) * interp(delta, [0., .5, 2., 3.], [0., 1., 1., 0.])
+      steady = matched * clip(room + reduction, 0., 1.) * interp(accel, [.5, 1.], [1., 0.])
+      # Avoid chasing a short burst of acceleration by the lead.
+      settled = interp(lead.aLeadK, [.5, 1.], [1., 0.])
+      allowance = min(allowance, reduction * max(steady, opening) * settled)
+    # When already closing, the lead's acceleration alone understates
+    # the slowdown. Ease off earlier only where the model agrees.
+    closing = -max(lead.vRel, lead.vLead - speed)
+    approach = (interp(closing, [.5, 1.25], [0., 1.]) * interp(room, [0., 2.], [1., 0.])
+                * interp(lead.aLeadK, [-.35, -.1], [1., 0.]))
+    braking = min(braking, approach * min(TRAFFIC_LEAD_MAX_DECEL, max(0., -model_accel), max(0., .35*closing-lead.aLeadK)))
+    # Unwind old braking cost towards coast only when the gap is still
+    # opening after projecting a second of lead deceleration.
+    if model_accel <= 0. or accel > -.1 or lead.aLeadK < -.7:
+      release = 0.
+    else:
+      projected = delta + min(0., lead.aLeadK)
+      release = min(release, interp(projected, [1., 2.], [0., 1.]) * clip(room-2., 0., 1.))
+  return allowance * interp(speed, [4., 5., 10.5, 12.], [0., 1., 1., 0.]), braking, release
+
+
 class StandstillRelease:
   """Debounce a switch from a model stop to free cruise while stationary."""
   def __init__(self):
@@ -458,6 +509,7 @@ class LongitudinalPlanner:
     self.approach_headway = None
     self.freeway_radar = None
     self.traffic_radar = None
+    self.traffic_preview = (0., 0.)
     self.planned_cruise_speed = 0.0
 
     self.coordinator = LongitudinalCoordinator()
@@ -476,10 +528,11 @@ class LongitudinalPlanner:
     self.solverExecutionTime = 0.0
 
   def _traffic_response(self, sm, speed, cruise, now):
+    self.traffic_preview = (0., 0.)
     previous = self.traffic_radar
     self.traffic_radar = None
     cs, controls, fp, fc, model = (sm[k] for k in ('carState', 'controlsState', 'frogpilotPlan', 'frogpilotCarState', 'modelV2'))
-    if not (fc.trafficMode and fp.trafficModeBlend == 1. and .25 < speed < 14. and .5 <= fp.tFollow <= 1. and
+    if not (fc.trafficMode and 0. < fp.trafficModeBlend <= 1. and .25 < speed < 14. and .5 <= fp.tFollow <= 1. and
             controls.personality == log.LongitudinalPersonality.aggressive and controls.enabled and
             controls.longControlState == LongCtrlState.pid and sm['carControl'].longActive and
             not (controls.forceDecel or fc.forceCoast or fp.forcingStop or fp.redLight or fp.stopSignConfirmed or fp.mapStopActive) and
@@ -500,11 +553,25 @@ class LongitudinalPlanner:
     leads = radar.leadOne, radar.leadTwo
     stamp = sm.logMonoTime['radarState']
     tracks = tuple(l.radarTrackId for l in leads if l.status)
-    comfort, opening = traffic_lead_response(leads, speed, fp.tFollow, cs.aEgo, model.action.desiredAcceleration)
-    self.traffic_radar = stamp, tracks, comfort, opening
-    if previous is None or not 0 < stamp - previous[0] <= 100_000_000 or previous[1] != tracks:
+    full = fp.trafficModeBlend == 1.
+    comfort, opening = traffic_lead_response(leads, speed, fp.tFollow, cs.aEgo, model.action.desiredAcceleration) if full else (0., 0.)
+    allowance, braking, release = traffic_history_weights(leads, speed, fp.tFollow, cs.aEgo, model.action.desiredAcceleration)
+    paired = previous is not None and 0 < stamp - previous[0] <= 100_000_000 and previous[1] == tracks
+    # Ramp in the new distance offset gradually on consecutive observations.
+    # Never retain it through a veto, changing track or a transition.
+    offset = 0.
+    if full and paired:
+      # Begin from the existing paired adjustment when acceleration is
+      # supported. With a neutral model, wait for a sustained match.
+      supported = model.action.desiredAcceleration >= .05
+      prior = max(previous[4], min(previous[2], comfort)) if supported else previous[4]
+      elapsed = (stamp - previous[0]) * 1e-9
+      offset = min(allowance, prior + elapsed * (2. if supported else .30))
+    self.traffic_radar = stamp, tracks, comfort, opening, offset, braking, release
+    if not paired:
       return 0., 0.
-    return min(previous[2], comfort), min(previous[3], opening)
+    self.traffic_preview = (min(previous[5], braking), min(previous[6], release))
+    return max(min(previous[2], comfort), min(previous[4], offset)), min(previous[3], opening)
 
   def _departure_initial_accel(self, sm, radar_time, now, max_accel):
     """Reconcile an already moving Camry with the previous creep command once.
@@ -616,6 +683,7 @@ class LongitudinalPlanner:
       traffic_comfort, traffic_opening = self._traffic_response(sm, v_ego, v_cruise, time.monotonic_ns())
     else:
       self.traffic_radar = None
+      self.traffic_preview = (0., 0.)
 
     if not experimental_mode:
       accel_limits = [sm['frogpilotPlan'].minAcceleration, sm['frogpilotPlan'].maxAcceleration]
@@ -740,12 +808,24 @@ class LongitudinalPlanner:
           room_fraction = clip((lead.dRel - profile_gap) / 2.0, 0.0, 1.0)
           immediate_target = min(immediate_target, target * (1.0 - room_fraction))
           traffic_braking_target = min(traffic_braking_target, target)
+    preview_brake, preview_release = self.traffic_preview
+    if rolling_follow and traffic_blend > 0. and preview_brake > 0.:
+      # Advance only the soft braking reference. Keep the current state,
+      # measured obstacles and authority to request stronger braking intact.
+      cue = max(fp.minAcceleration, -traffic_blend * preview_brake)
+      if cue < traffic_braking_target:
+        immediate_target = min(immediate_target, .5 * cue)
+        traffic_braking_target = cue
     if traffic_braking_target < 0. or not self.allow_throttle or traffic_blend < 1.:
       traffic_comfort = traffic_opening = 0.
     release_weight = 0.0
     if rolling_follow and traffic_blend > 0.0 and self.allow_throttle and self.a_desired < 0.0 and traffic_braking_target == 0.0:
       model_release = interp(model.action.desiredAcceleration, [-.55, -.25], [0., 1.])
       release_weight = traffic_blend * model_release * opening_lead_relief((self.lead_one, self.lead_two), v_ego, fp.tFollow, STOP_DISTANCE)
+      # Use only a fifth of the history adjustment while the lead
+      # can still be decelerating. The solver keeps all obstacles.
+      if -1.5 <= self.a_desired < 0.:
+        release_weight = max(release_weight, .20 * traffic_blend * preview_release)
       # Unwind only residual braking after two radar observations agree
       # on an opening gap beyond the full buffer and the model wants to go.
       if -.25 <= self.a_desired < 0. and model.action.desiredAcceleration > 0.:

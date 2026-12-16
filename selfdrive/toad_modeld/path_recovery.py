@@ -53,7 +53,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 23
+  VERSION = 24
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -609,6 +609,7 @@ class ModelPathRecovery:
     self.strong_lane = StrongLaneConfirmation()
     self.observed_lane = StrongLaneConfirmation(24)
     self.persistent_lane = PersistentLaneBias()
+    self.corridor_history = PersistentLaneBias()
     self.persistent_ticks = 0
     self.observation_pause = None
     self.clear_since = None
@@ -648,6 +649,7 @@ class ModelPathRecovery:
       self.strong_lane.reset()
       self.observed_lane.reset()
       self.persistent_lane.reset()
+      self.corridor_history.reset()
       self.observation_pause = None
       self.clear_since = None
       self.wide = WideLaneChoice()
@@ -838,11 +840,16 @@ class ModelPathRecovery:
     # rate-limited. No command survives a pause. Before using the history
     # require 100 ms of close returns and a new exact timed request match.
     history = self.persistent_lane
-    observe_bias = (conditional and enabled and active and fresh and clearance_allowed and consistent
+    observe_bias = (conditional and enabled and active and fresh and consistent
                     and not (override or choosing or blinker or lane_change or turning or target or self.wide.side or geometry.wide)
                     and driver_time is not None and 5. <= speed <= 35. and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
                     and self.feedback.fresh_return)
-    persistent = history.update(geometry, frame, model_time, now, observe_bias, self.feedback.can_keep_observation)
+    persistent = history.update(geometry, frame, model_time, now, observe_bias and clearance_allowed, self.feedback.can_keep_observation)
+    # A slow drift can move more than 8 cm over a second without a jump
+    # between frames. Track it only in a continuous strong, ordinary lane.
+    # Clearance and paired returns must be re-established for 100 ms.
+    corridor = self.corridor_history.update(geometry, frame, model_time, now, observe_bias and geometry.strong_corridor,
+                                            clearance_allowed and matched_output and not limited and self.feedback.can_keep_observation)
     # Steering returns arrive at 100 Hz. If the first tick of a confirmed
     # model frame was limited, use a later exact match in that same frame.
     # Never start a second ramp in a frame that already issued a request.
@@ -850,7 +857,9 @@ class ModelPathRecovery:
                 and 0. <= now-model_time <= .05 and self.feedback.previous_exact and self.feedback.fresh_return
                 and not (self.wide.side or self.wide.direction or geometry.wide)
                 and (history.last_command_frame != frame or self.recovery.confirmed))
-    persistent_ready = persistent and verified
+    drift_ready = (corridor and self.clear_since is not None and model_time-self.clear_since >= .10-1e-6
+                   and abs(geometry.path_bias) >= .15)
+    persistent_ready = (persistent or drift_ready) and verified
     trim, state = self.recovery.update(Observation(
       now=now, model_time=model_time, frame=frame, speed=speed, curvature=curvature,
       lane_offset=geometry.lane_offset-target, path_bias=bias, wide_target_left_m=target,
