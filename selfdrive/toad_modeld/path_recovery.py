@@ -662,6 +662,10 @@ class ModelPathRecovery:
     self.lane_width = LaneWidth()
     self.boundary = self.line_check = None
     self.single_ticks = self.paired_ticks = 0
+    self.run_start = self.run_stamp = None
+    self.run_ticks = self.run_count = 0
+    self.run_peak = self.run_offset = 0.
+    self.last_run = None
     self.reset_count = 0
     self.last_reset = None
     self.frame = None
@@ -998,7 +1002,31 @@ class ModelPathRecovery:
       self.last_reset = dict(count=self.reset_count, reason=reason, mono=round(now, 3) if math.isfinite(now) else None,
                              measured_s=round(elapsed, 3) if elapsed is not None and math.isfinite(elapsed) else None,
                              paired=bool(matched_output), limited=bool(limited))
-    self.status = {'path_recovery_gate': gate, 'centering_last_reset': self.last_reset,
+    # A feedback pause can drop all trim without clearing lane evidence.
+    # Report each completed ordinary two-line request independently of
+    # evidence resets. Keep only the latest record between heartbeats.
+    ordinary = bool(trim) and not (single or target) and math.isfinite(now)
+    gap = self.run_stamp is not None and not 0. < now - self.run_stamp <= .03
+    if self.run_start is not None and (not ordinary or gap or trim * self.run_peak < 0.):
+      self.run_count += 1
+      reason = 'timing' if gap else 'reference_change' if single or target else 'direction_change' if ordinary else gate or state
+      self.last_run = dict(count=self.run_count, start=round(self.run_start, 3), last=round(self.run_stamp, 3),
+                           ticks=self.run_ticks, peak_mps2=round(self.run_peak, 5), start_left_m=round(self.run_offset, 3),
+                           reason=reason, paired=bool(matched_output), limited=bool(limited))
+      self.run_start = self.run_stamp = None
+      self.run_ticks = 0
+      self.run_peak = 0.
+    if ordinary:
+      if self.run_start is None:
+        self.run_start, self.run_offset = now, geometry.lane_offset
+      self.run_stamp = now
+      self.run_ticks += 1
+      acceleration = trim * speed**2
+      if abs(acceleration) > abs(self.run_peak):
+        self.run_peak = acceleration
+
+    self.status = {'centering_last_run': self.last_run, 'centering_run_ticks': self.run_ticks,
+                   'path_recovery_gate': gate, 'centering_last_reset': self.last_reset,
                    'centering_evidence_frames': self.recovery.early_frames,
                    'path_recovery_version': PathRecovery.VERSION,
                    'lane_confidence_pct': self.confidence_pct, 'visible_line_check': self.line_check,

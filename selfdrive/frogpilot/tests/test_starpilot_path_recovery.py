@@ -1274,3 +1274,29 @@ def test_camry_outward_motion_keeps_complete_measurement_window(side):
       assert value == 0.
     else:
       assert 0. < side*value*30**2 <= .000451
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_centering_request_interruption_survives_between_heartbeats(side):
+  import json
+  from openpilot.selfdrive.frogpilot.diagnostics import recovery_snapshot
+  r, m = ModelPathRecovery(), model(offset=.24*side, path_bias=-.18*side)
+  values = [strong_step(r, m, i, speed=27.) for i in range(90)]
+  active = [i for i, v in enumerate(values) if v]
+  assert active and r.status['centering_run_ticks'] == len(active)
+  assert r.status['centering_last_run'] is None
+  assert strong_step(r, m, 90, speed=27., limited=True) == 0.
+  assert r.status['centering_run_ticks'] == 0
+  ended = r.status['centering_last_run']
+  assert ended['reason'] == 'limited_feedback' and ended['limited'] and ended['paired']
+  assert ended['ticks'] == len(active) and ended['count'] == 1
+  assert ended['start'] == pytest.approx(10.005+.01*active[0])
+  assert ended['last'] == pytest.approx(10.895)
+  assert ended['peak_mps2'] == pytest.approx(max(values, key=abs)*27**2, abs=.000006)
+  for i in range(91, 110):
+    strong_step(r, m, i, speed=27.)
+  assert r.status['centering_last_run'] == ended
+  status = dict(r.status, published_at_unix=50.)
+  params = {'ToadPilotSteeringStatus': json.dumps(status)}
+  assert recovery_snapshot(params, 50.1)['last_run'] == ended
+  assert recovery_snapshot(params, 52.) is None
