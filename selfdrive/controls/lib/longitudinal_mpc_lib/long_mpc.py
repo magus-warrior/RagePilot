@@ -375,8 +375,8 @@ class LongitudinalMpc:
     self.max_a = max_a
 
   def update(self, lead_one, lead_two, v_cruise, x, v, a, j, radarless_model, t_follow, trafficMode,
-             personality=log.LongitudinalPersonality.standard, *, use_moving_profile_gap=False, traffic_gap_blend=0.0, traffic_braking_target=0.0,
-             braking_ramp_fraction=0.0, rolling_release_weight=0.0, traffic_comfort=0.0):
+             personality=log.LongitudinalPersonality.standard, *, use_moving_profile_gap=False, moving_allowance=0., traffic_gap_blend=0.0,
+             traffic_braking_target=0.0, braking_ramp_fraction=0.0, rolling_release_weight=0.0, traffic_comfort=0.0):
     v_ego = self.x0[1]
     self.status = lead_one.status or lead_two.status
 
@@ -415,6 +415,9 @@ class LongitudinalMpc:
         # stopping-distance constraint still reach the solver in self.params.
         lead_offsets = [moving_lead_comfort_reduction(lead, v_ego, t_follow) for lead in (lead_one, lead_two)]
         limiting_obstacle = np.argmin(x_obstacles, axis=1)
+        if moving_allowance > 0. and personality == log.LongitudinalPersonality.aggressive:
+          # Never add more than the moving allowance each lead qualifies for.
+          lead_offsets = [offset + min(moving_allowance, offset) for offset in lead_offsets]
         self.yref[:,0] = -np.choose(limiting_obstacle, [*lead_offsets, 0.0]) / (v_ego + 10.0)
 
       if traffic_gap_blend > 0.0 or traffic_comfort > 0.0:

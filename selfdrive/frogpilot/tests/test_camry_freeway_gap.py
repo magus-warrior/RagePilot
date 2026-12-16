@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from openpilot.selfdrive.controls.lib import longitudinal_planner as lp
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import moving_lead_comfort_reduction
 from openpilot.selfdrive.frogpilot.diagnostics import radar_leads
 from openpilot.selfdrive.frogpilot.tests.test_camry_freeway_following import freeway_case
 
@@ -12,9 +13,9 @@ from openpilot.selfdrive.frogpilot.tests.test_camry_freeway_following import fre
 @pytest.mark.parametrize('case', [
   'excess', 'matched', 'small', 'closing', 'slowing', 'second', 'weak', 'cut', 'brake', 'gas', 'signal',
   'standard', 'relaxed', 'headway', 'traffic', 'age', 'radar', 'coast', 'inactive', 'model', 'curve',
-  'predicted_braking', 'zero', 'display', 'invalid', 'stopped', 'duplicate', 'stale', 'fast', 'slow',
+  'predicted_braking', 'inside', 'slowing_fast', 'at_limit', 'zero', 'display', 'invalid', 'stopped', 'duplicate', 'stale', 'fast', 'slow',
 ])
-def test_confirmed_freeway_excess_only_changes_positive_accel_history(tmp_path, monkeypatch, case):
+def test_confirmed_freeway_surplus_changes_comfort_not_accel_history(tmp_path, monkeypatch, case):
   p, sm, toggles = freeway_case(tmp_path)
   cs, controls, fp, model, radar = (sm[k] for k in ('carState', 'controlsState', 'frogpilotPlan', 'modelV2', 'radarState'))
   lead = radar.leadOne
@@ -25,9 +26,12 @@ def test_confirmed_freeway_excess_only_changes_positive_accel_history(tmp_path, 
   p.update(False, sm, toggles)
   np.testing.assert_allclose(p.mpc.params[:, 3], .02)
   sm.logMonoTime = dict.fromkeys(sm, 1_050_000_000)
+  if case == 'inside': lead.dRel = 30.
+  if case == 'at_limit': model.action.desiredAcceleration = -.5
+  if case == 'slowing_fast': lead.aLeadK = -.5
   if case == 'matched': lead.dRel = 32.
   if case == 'small': lead.dRel = 32.2
-  if case == 'closing': lead.dRel, lead.vLead, lead.vRel = 33., 27.7, -.3
+  if case == 'closing': lead.dRel, lead.vLead, lead.vRel = 32., 27.7, -.3
   if case == 'slowing': lead.aLeadK = -.01
   if case == 'second':
     radar.leadTwo = radar.leadOne
@@ -61,12 +65,16 @@ def test_confirmed_freeway_excess_only_changes_positive_accel_history(tmp_path, 
   assert p.mpc.solution_status == 0
   applied = p.mpc.params[:, 3]
   np.testing.assert_allclose(p.mpc.params[:, 4], fp.tFollow)
-  if case in ('excess', 'display'):
-    assert np.max(applied - original) == pytest.approx(.015, abs=.00001)
-    np.testing.assert_allclose(applied[lp.T_IDXS_MPC >= 2.], .02)
-    assert applied[0] == original[0]
+  np.testing.assert_array_equal(applied, original)
+  # The old acceleration-history adjustment could not close a surplus
+  # from coast. Compare the actual MPC comfort reference for each node.
+  speed = p.mpc.x0[1]
+  distance = -p.mpc.yref[:, 0] * (speed + 10.)
+  base = moving_lead_comfort_reduction(lead, speed, fp.tFollow)
+  if case in ('excess', 'display', 'zero', 'slowing', 'matched', 'small', 'predicted_braking'):
+    assert base < max(distance) <= base + 2.00001
   else:
-    np.testing.assert_array_equal(applied, original)
+    assert max(distance) <= base + .00001
 
 
 def test_time_gap_uses_fresh_radar_and_vehicle_speed(tmp_path):
@@ -79,3 +87,44 @@ def test_time_gap_uses_fresh_radar_and_vehicle_speed(tmp_path):
   assert radar_leads(sm, 1.25, 30.) is None
   lead.radar = False
   assert radar_leads(sm, 1.05, 30.)[0]['time_gap_s'] is None
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_small_steering_error_steps_are_smoothed_and_reset(side):
+  from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import SteeringErrorFilter
+  filt = SteeringErrorFilter()
+  def sample(value, enabled=True):
+    return side * filt.update(side * value, enabled)
+
+  assert sample(.02) == pytest.approx(.02)
+  assert sample(.04) == pytest.approx(.03)
+  assert sample(.02) == pytest.approx(.08 / 3.)
+  assert sample(.02, False) == .02
+  assert sample(.04) == .04
+  assert sample(-.01) == -.01
+  assert sample(-.08) == -.08
+  assert sample(0.) == 0.
+  assert sample(.09) == .09
+  assert sample(.10) == .10
+  assert sample(.09) == .09
+  for i in range(100):
+    raw = .03 + (i % 4) * .007
+    assert abs(sample(raw) - raw) <= .010001
+
+
+@pytest.mark.parametrize('slot', [0, 1])
+@pytest.mark.parametrize('block', ['cut', 'closing', 'decelerating', 'off_lane', 'invalid', 'weak', 'inside', 'vision'])
+def test_either_lead_can_cancel_moving_allowance(slot, block):
+  leads = [SimpleNamespace(status=True, radar=True, radarTrackId=i, dRel=36., vLead=28., vRel=0.,
+                           aLeadK=0., modelProb=1., yRel=0.) for i in range(2)]
+  assert lp.freeway_moving_allowance(leads, 28.) == 2.
+  lead = leads[slot]
+  if block == 'cut': lead.dRel = 18.
+  if block == 'closing': lead.vRel, lead.vLead = -.7, 27.3
+  if block == 'decelerating': lead.aLeadK = -.5
+  if block == 'off_lane': lead.yRel = 1.1
+  if block == 'invalid': lead.vRel = float('nan')
+  if block == 'weak': lead.modelProb = .94
+  if block == 'inside': lead.dRel = 31.
+  if block == 'vision': lead.radar = False
+  assert lp.freeway_moving_allowance(leads, 28.) == 0.

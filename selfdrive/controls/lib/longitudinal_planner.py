@@ -301,8 +301,8 @@ def freeway_follow_history(leads, previous_speeds, speed, follow_time, min_accel
     # must also yield. Feed the existing ramp, leaving the current node,
     # headway, acceleration limits and stopping constraints intact.
     if last_speed is not None and lead.aLeadK < -1.5 and lead.vLead < last_speed:
-      # Ramp over the first 1.4 m/s of closing speed projected 100 ms ahead.
-      closing = clip((-.1 * lead.aLeadK - opening) / 1.4, 0., 1.)
+      # Include the model tick spent confirming the second braking observation.
+      closing = clip((-(.1 + DT_MDL) * lead.aLeadK - opening) / 1.4, 0., 1.)
       near = interp(room, [2., 5.], [1., 0.])
       severity = interp(-lead.aLeadK, [1.5, 3.5], [0., 1.])
       braking = min(braking, max(min_accel, -2.4) * closing * near * severity)
@@ -328,24 +328,28 @@ def freeway_opening_weight(leads, speed):
   return weight
 
 
-def freeway_excess_gap(leads, speed):
-  """Excess over the existing equal-speed moving reference, accounting for closure."""
-  if not 22. < speed <= 35. or not leads[0].status:
+def freeway_moving_allowance(leads, speed):
+  """Convert radar surplus to a bounded comfort offset, in metres, for 1 s Aggressive."""
+  if not 22. < speed < 35. or not leads[0].status:
     return 0.
-  extra = 4.
+  # The normal moving reference leaves four metres beyond one second
+  # of travel. Fade out the extra allowance over the last 0.75 m of it.
+  reference = speed + STOP_DISTANCE - MAX_MOVING_COMFORT_REDUCTION
+  allowance = MAX_MOVING_COMFORT_REDUCTION * interp(speed, [22., 25., 34., 35.], [0., 1., 1., 0.])
   for lead in leads:
     if not lead.status:
       continue
-    if not (freeway_radar_track(lead) is not None and 0. <= lead.aLeadK <= .3 and
-            -.4 <= lead.vRel <= .4 and abs(lead.vLead - speed) <= .4 and
-            abs(lead.vRel - (lead.vLead - speed)) <= .2):
+    if not (freeway_radar_track(lead) is not None and math.isfinite(lead.vRel)
+            and abs(lead.vRel - (lead.vLead - speed)) <= .3):
       return 0.
-    # Use the more conservative of the measured and filtered closing rates.
-    closing = max(0., -lead.vRel, speed - lead.vLead)
-    room = lead.dRel - (speed + STOP_DISTANCE - MAX_MOVING_COMFORT_REDUCTION)
-    # Leave four seconds of current closure and a quarter metre for noise.
-    extra = min(extra, room - 4. * closing)
-  return max(0., extra - .25) * interp(speed, [22., 25., 34., 35.], [0., 1., 1., 0.])
+    # Both radar slots must have room after accounting for closure.
+    # Do not count a projected lead acceleration as available distance.
+    motion = min(lead.vRel, lead.vLead - speed)
+    room = lead.dRel - reference - 4. * max(0., -motion)
+    steady = interp(motion, [-.4, -.1, .8, 1.5], [0., 1., 1., 0.])
+    steady *= interp(lead.aLeadK, [-.30, -.10, .20, .50], [0., 1., 1., 0.])
+    allowance = min(allowance, steady * interp(room, [-.75, 1.25], [0., MAX_MOVING_COMFORT_REDUCTION]))
+  return allowance
 
 
 def traffic_lead_response(leads, speed, follow, accel, model_accel):
@@ -862,7 +866,7 @@ class LongitudinalPlanner:
       if -.25 <= self.a_desired < 0. and model.action.desiredAcceleration > 0.:
         release_weight = max(release_weight, traffic_opening)
 
-    opening_weight = surplus = 0.
+    opening_weight = moving_allowance = 0.
     if (traffic_opening > 0. and self.allow_throttle and 0. < self.a_desired < self.model_accel_limits[1]
         and traffic_braking_target == 0. and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)):
       opening_weight = traffic_opening
@@ -876,39 +880,33 @@ class LongitudinalPlanner:
       tracks = tuple(freeway_radar_track(lead) for lead in leads)
       # A single acceleration spike must not trigger the early braking ramp.
       slowing = tuple(lead.vLead if lead.status and lead.aLeadK < -1.5 else None for lead in leads)
-      # Preserve the full standstill allowance before considering a change.
-      # A new track, stale frame or veto resets the opening confirmation.
+      # Opening assistance and the moving reference share the same
+      # freshness, maneuver, cruise and driver checks. They never stack.
       tracking_speed = max(v_ego, self.v_desired_filter.x)
       opening = extra = 0.
       now = time.monotonic_ns()
-      if (self.allow_throttle and 0. <= self.a_desired < self.model_accel_limits[1] and model.action.desiredAcceleration >= 0.
-          and abs(model.action.desiredCurvature) * tracking_speed**2 < .5 and not cs.steeringPressed
+      lateral_accel = abs(model.action.desiredCurvature) * tracking_speed**2
+      if (self.allow_throttle and not cs.steeringPressed and self.model_accel_limits[1] > 0.
+          and not sm['frogpilotCarState'].forceCoast and model.meta.turnDirection == 'none'
+          and v_cruise > tracking_speed + .5 and lateral_accel < 1.
           and all(0 < sm.logMonoTime.get(k, 0) <= now and now - sm.logMonoTime[k] <= 100_000_000
-                  for k in ('radarState', 'modelV2', 'carState', 'carControl', 'controlsState', 'frogpilotPlan', 'frogpilotCarState'))
-          and v_cruise > tracking_speed + .5 and self.model_accel_limits[1] > 0.
-          and not sm['frogpilotCarState'].forceCoast and model.meta.turnDirection == 'none'):
-        opening = freeway_opening_weight(leads, tracking_speed)
-        if -.15 <= cs.aEgo <= .50 and controls.longControlState == LongCtrlState.pid:
-          extra = freeway_excess_gap(leads, tracking_speed)
+                  for k in ('radarState', 'modelV2', 'carState', 'carControl', 'controlsState', 'frogpilotPlan', 'frogpilotCarState'))):
+        if lateral_accel < .5 and 0. <= self.a_desired < self.model_accel_limits[1] and model.action.desiredAcceleration >= 0.:
+          opening = freeway_opening_weight(leads, tracking_speed)
+        if (not opening and controls.longControlState == LongCtrlState.pid and -.15 <= cs.aEgo <= .50
+            and -.10 <= self.a_desired < self.model_accel_limits[1] and model.action.desiredAcceleration >= -.1):
+          extra = freeway_moving_allowance(leads, tracking_speed) * interp(lateral_accel, [.5, 1.], [1., 0.])
       self.freeway_radar = radar_time, tracks, slowing, opening, extra
       if (previous and tracks[0] is not None and previous[1] == tracks
           and 0 < radar_time - previous[0] <= 100_000_000):
         opening_weight = min(previous[3], opening)
-        surplus = min(previous[4], extra)
+        moving_allowance = min(previous[4], extra)
         # Only unwind mild residual braking. Never request propulsion here.
         release = (self.allow_throttle and -.25 <= self.a_desired < 0. and model.action.desiredAcceleration >= -.1
                    and v_cruise > v_ego + .5 and self.model_accel_limits[1] > 0. and not sm['frogpilotCarState'].forceCoast)
         traffic_braking_target, release_weight = freeway_follow_history(
           leads, previous[2], tracking_speed, mpc_headway, fp.minAcceleration, release)
     ramp_fraction = 1.0 - immediate_target / traffic_braking_target if traffic_braking_target < 0.0 else 0.0
-    if surplus > 0. and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
-      # Only ease lag in an existing positive plan. Do not change the
-      # headway, obstacle or acceleration limits. Leave node zero intact.
-      history = self.mpc.prev_a
-      # At most 0.015 m/s² per update, fading out as the surplus closes.
-      increment = np.clip(.05 * surplus - history, 0., .004 * surplus)
-      ramp = np.interp(T_IDXS_MPC, [0., .4, 1., 2.], [0., 1., 1., 0.])
-      self.mpc.prev_a = history + np.where(history > 0., ramp * increment, 0.)
     if opening_weight > 0. and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
       # Advance only an existing rising acceleration plan by at most one
       # extra model tick. Leave the current state and braking plans intact.
@@ -918,7 +916,8 @@ class LongitudinalPlanner:
       self.mpc.prev_a = history + opening_weight * np.where((T_IDXS_MPC > 0.) & (history >= 0.), advance, 0.)
     self.mpc.update(self.lead_one, self.lead_two, v_cruise, x, v, a, j, radarless_model, mpc_headway,
                     sm['frogpilotCarState'].trafficMode, personality=controls.personality,
-                    use_moving_profile_gap=use_moving_profile_gap, traffic_gap_blend=traffic_gap_blend, traffic_comfort=traffic_comfort,
+                    use_moving_profile_gap=use_moving_profile_gap, moving_allowance=moving_allowance,
+                    traffic_gap_blend=traffic_gap_blend, traffic_comfort=traffic_comfort,
                     traffic_braking_target=traffic_braking_target, braking_ramp_fraction=ramp_fraction, rolling_release_weight=release_weight)
 
     self.a_desired_trajectory_full = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.a_solution)
