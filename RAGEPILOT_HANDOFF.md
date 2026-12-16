@@ -1,4 +1,28 @@
-# RAGE PILOT · Camry handoff · December 14, 2026
+# RAGE PILOT · Camry handoff · December 16, 2026
+
+**Next drive — watch Aggressive freeway spacing and ordinary lane centering. Both remain open.** The driver wants a clearly shorter, predictable gap controlled by the chosen profile, like the frozen FrogPilot build for the C3 Lite. A few centimetres do not resolve the complaint. Local Mr One logs identify modified FrogPilot e5b06fa5. The exact 4 m modification is unverified. The driver remembers occasional left drift on an otherwise better Star Pilot build. Preserve Standard and Relaxed.
+
+**Development preference.** Test changes large enough to measure. Compare response to the selected gap, stopping clearance, abruptness and interruptions together. A small braking change alone does not invalidate a solution. Separate existing failures from regressions. Report the measured outcome directly.
+
+Read `/data/AGENTS.md` and **`/data/toadpilot/NEXT_DRIVE.md`** on the device. When asked to monitor, start the read-only capture immediately. The previous subscriptions ended. No restart was issued.
+
+- **Check activation first.** The installed control revision is `f4cf48a0` with path recovery v26. Revision `0affd9ad` adds centering interruption records. Verify `centering_last_run` and `centering_run_ticks` on the next watch. At handoff the manager reported `761725b9` and a fresh FrogPilotCamryTorque v25 status on boot `4b6cd2bf-fc27-412a-bfc5-ddb21a637ec1`. Record the manager revision, boot ID and fresh controller version separately. A documentation commit may follow the control commit. The comparison drive used South Carolina, 70% lane confidence and acceleration profile 2.
+- **Gap.** From 12:32:34 to 12:33:09 Pacific, all 700 valid samples showed Aggressive, 1.0 s, Experimental Mode off and Traffic Mode blend zero. Among 136 steady samples at 67–69 mph, median radar spacing was 34.675 m or 1.15 s. The normal equal-speed moving reference at 67 mph is about 34 m. Trace the profile through the planner's allowances and limiting obstacle. Compare actual radar distance, relative motion, acceleration request, output and vehicle response. The 12:33:18.837 marker was under accelerator override. Its 31.26 m gap is a comparison point only.
+- **Centering.** At 12:30:10.447 the fitted position was 35 cm left at 68 mph. Lateral assist was active. Neither a driver press nor a wide-lane choice explained the drift. The supplemental correction counter stayed flat. Markings weakened later and the right blind spot became active. Tire contact is unverified. Check when a correction starts, how long it lasts, the returned command and whether the measured offset actually falls.
+- **What changed.** v26 recognizes outward drift that the steady-offset check could discard. Aggressive now retains the shorter comfort target when the positive acceleration plan would be unchanged. Offline replay added 0.10 s of centering requests and reduced the median gap by 0.10 m over the 32-second comparison. The steady-speed simulations were unchanged. Neither improvement has been demonstrated on the car. Measure the remaining error before changing control logic again.
+
+A later offline Aggressive trial shortened the 67 mph simulated gap by 2.28 m. Both the baseline and trial reached the lead at 75 mph in the 0.45 s response stress test. No shorter-gap trial was installed. See `/data/toadpilot/centering-now-CHuifm7a/RESULTS.md`.
+
+The longest measured freeway offset in the reviewed windows was 12:33:05.861–12:33:18.869. Median offset was 27.8 cm left and the predicted path was 24.6 cm left. The two-line counter gained just 3.54 s across 13 s. See `/data/toadpilot/centering-now-CHuifm7a/episodes.log`.
+
+Local evidence and rollback are in `/data/toadpilot/monitor-xoTTRfmz/`. See `RESULTS.md`, `paths`, `rollback/` and the checksum manifests. Earlier drive comparisons are in `/data/toadpilot/drive-gap-r3FDsk/RESULTS.md`.
+
+---
+
+<details>
+<summary>December 14 history · superseded settings, activation and release notes</summary>
+
+## December 14, 2026 archive
 
 **Mission** — Make Aggressive feel like an attentive human driver. Pull away promptly, keep accelerating through the midrange, and follow at a small, steady gap without surging or braking late. Center the car reliably in ordinary lanes. In a genuinely wide single lane, let the driver choose the left or right side and hold that position while clearance remains good. Default to center without a choice.
 
@@ -46,3 +70,5 @@ Read /data/AGENTS.md and the RESULTS.md files in the directories below. The last
 - /data/toadpilot/drive-dec14-OFGXjWPe/
 - /data/toadpilot/camry-drive-fix-8dnqQbGX/
 - /data/toadpilot/takeoff-eF51eUFB/
+
+</details>
