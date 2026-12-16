@@ -53,7 +53,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 24
+  VERSION = 25
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -286,6 +286,7 @@ class LaneGeometry:
   strong_corridor: bool = False
   stable_shape: bool = False
   boundary_curvatures: tuple[float, float] = (0., 0.)
+  parallel_lane: bool = False
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -379,6 +380,11 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     # The nearer path samples must independently support earlier centering.
     stable_shape = (max(uncertainty) <= .25 and condition == 'consistent' and min(widths) >= 2.7 and max(widths) <= 3.6
                     and spread <= .15 and all(abs(b) >= .10 for b in biases))
+    # Parallel markings can be farther apart than the 3.6 m early
+    # confirmation window without qualifying for a wide-lane reference.
+    # Require tighter geometry across the entire lookahead in this band.
+    parallel = (strong and condition == 'consistent' and 3.6 < max(widths) <= 3.85 and spread <= .10
+                and max(uncertainty) <= .20 and all(.10 <= abs(b) <= .50 for b in biases))
     curves = (0., 0.)
     if strong and stable_shape:
       # Use the same 0–10 m fit independently on each boundary.
@@ -389,7 +395,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
         return 2.*q / math.hypot(1., tangent)**3
       curves = (boundary_curvature(0), boundary_curvature(1))
     return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
-                        strong and stable_shape, stable_shape, curves)
+                        strong and stable_shape, stable_shape, curves, parallel)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -629,6 +635,7 @@ class ModelPathRecovery:
     self.geometry = LaneGeometry()
     self.status = {}
     self.pause_start = self.tracking_gap_start = None
+    self.parallel_pause = None
     self.previous_stamp = None
     self.previous_width = None
     self.corridor_condition = 'unavailable'
@@ -748,8 +755,13 @@ class ModelPathRecovery:
     turn_allowed |= margin > 0.
     bend_measurement = (self.bend_continuous and abs(curvature) > PathRecovery.MAX_BASE_CURVATURE
                         and self.recovery.evidence_time is not None and not geometry.strong_corridor)
+    # Keep only the one-second midpoint measurement through a brief
+    # steering mismatch in a parallel lane. A 3.7 m lane can provide a
+    # midpoint without being wide enough for a side selection.
+    parallel = (started is not None and geometry.parallel_lane and self.feedback.fresh_return and self.wide.opened is None
+                and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE)
     tracking_gap = (conditional and not matched_output and self.feedback.can_keep_observation
-                    and (geometry.strong_corridor or bend_measurement) and clearance_allowed and driver_time is not None
+                    and (geometry.strong_corridor or bend_measurement or parallel) and clearance_allowed and driver_time is not None
                     and not self.wide.side and not self.wide.direction and not self.wide_target
                     and turn_allowed and speed >= 5.)
     # A matched return while limited can precede an unpaired one.
@@ -767,6 +779,28 @@ class ModelPathRecovery:
       self.pause_start = self.tracking_gap_start = None
     paused = (self.pause_start is not None and 0. <= now-self.pause_start < .10-1e-6
               and (self.tracking_gap_start is None or 0. <= now-self.tracking_gap_start < .05-1e-6))
+    if started is None or not fresh or reset_reason:
+      self.parallel_pause = None
+    if tracking_gap and paused and parallel:
+      self.parallel_pause = now
+    if self.parallel_pause is not None:
+      # Keep the original 50 ms unpaired and 100 ms pause deadlines.
+      # A renewed pair may only restart the ordinary one-second ramp
+      # after 100 ms of paired feedback and an exact fresh return.
+      if not (clearance_allowed and self.feedback.can_keep_observation and driver_time is not None
+              and not (self.wide.side or self.wide.direction or self.wide_target or (geometry.wide and geometry.wide.opening))
+              and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE):
+        self.recovery.reset()
+        self.parallel_pause = None
+      elif not matched_output:
+        if not (tracking_gap and paused):
+          self.recovery.reset()
+          self.parallel_pause = None
+      elif not limited:
+        if now-self.parallel_pause >= .10-1e-6 and self.feedback.previous_exact:
+          self.parallel_pause = None
+        else:
+          paused = True
     if tracking_gap and paused and bend_measurement:
       self.bend_recheck = True
     allowed = (conditional and enabled and fresh and active and clearance_allowed and matched_output
