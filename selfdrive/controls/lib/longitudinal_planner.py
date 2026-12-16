@@ -278,10 +278,11 @@ def freeway_radar_track(lead):
 
 def rolling_brake_preview(leads, speed, follow, model_accel, planned):
   """Return a deceleration magnitude for the MPC history cost on a radar approach."""
-  if not (12. < speed < 22. and follow == 1. and math.isfinite(model_accel) and model_accel < .5
+  if not (12. < speed <= 35. and follow == 1. and math.isfinite(model_accel) and model_accel < .5
           and math.isfinite(planned) and leads[0].status):
     return 0.
   preview = 2.4
+  rolling = interp(speed, [12., 14., 20., 22.], [0., 1., 1., 0.])
   for lead in leads:
     if not lead.status:
       continue
@@ -304,8 +305,17 @@ def rolling_brake_preview(leads, speed, follow, model_accel, planned):
     # The existing planner can track gentle speed changes. Advance the
     # reference when either the closure or the slowdown is sustained.
     urgency = interp(max(closing, -model_accel), [.65, 1.25], [0., 1.])
-    preview = min(preview, max(lift, braking * urgency))
-  return preview * interp(speed, [12., 14., 20., 22.], [0., 1., 1., 0.])
+    # For a rapid approach, use the same relative stopping distances
+    # as the MPC. A large radar range can already be inside this gap.
+    rapid = 0.
+    if closing > .5 and lead.aLeadK < -.15 and model_accel < -.3:
+      room = lead.dRel - desired_follow_distance(speed, speed - closing, follow)
+      weight = max(rolling * interp(closing, [.5, 1.5], [0., 1.]), interp(closing, [3., 5.], [0., 1.]))
+      weight *= interp(room, [-3., 0.], [1., 0.])
+      weight *= interp(-lead.aLeadK, [.15, .45], [0., 1.])
+      rapid = weight * min(-model_accel, .35 * closing - lead.aLeadK)
+    preview = min(preview, max(rapid, rolling * max(lift, braking * urgency)))
+  return preview
 
 
 def freeway_follow_history(leads, previous_speeds, speed, follow_time, min_accel, allow_release):
@@ -921,11 +931,11 @@ class LongitudinalPlanner:
           traffic_braking_target = min(traffic_braking_target, target)
     preview_brake, preview_release = self.traffic_preview
     preview_brake *= traffic_blend
-    if rolling_follow and v_ego > 12. and fp.tFollow == 1. and controls.personality == log.LongitudinalPersonality.aggressive:
+    if radar_follow and v_ego > 12. and fp.tFollow == 1. and controls.personality == log.LongitudinalPersonality.aggressive:
       preview_brake = max(preview_brake, self._rolling_brake(sm, v_ego, radar_time))
     else:
       self.rolling_radar = None
-    if rolling_follow and preview_brake > 0.:
+    if radar_follow and preview_brake > 0.:
       # Advance only the soft braking reference. Keep the current state,
       # measured obstacles and authority to request stronger braking intact.
       cue = max(fp.minAcceleration, -preview_brake)
@@ -990,8 +1000,9 @@ class LongitudinalPlanner:
         # Only unwind mild residual braking. Never request propulsion here.
         release = (self.allow_throttle and -.25 <= self.a_desired < 0. and model.action.desiredAcceleration >= -.1
                    and v_cruise > v_ego + .5 and self.model_accel_limits[1] > 0. and not sm['frogpilotCarState'].forceCoast)
-        traffic_braking_target, release_weight = freeway_follow_history(
+        freeway_brake, release_weight = freeway_follow_history(
           leads, previous[2], tracking_speed, mpc_headway, fp.minAcceleration, release)
+        traffic_braking_target = min(traffic_braking_target, freeway_brake)
     ramp_fraction = 1.0 - immediate_target / traffic_braking_target if traffic_braking_target < 0.0 else 0.0
     if surplus > 0. and self.a_desired > 0. and self.mpc.prev_a[0] > 0. and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
       # A lead-only comfort offset cannot affect cruise-limited nodes.

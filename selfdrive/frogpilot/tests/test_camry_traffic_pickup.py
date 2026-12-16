@@ -228,3 +228,47 @@ def test_crawl_transition_does_not_change_stopping_constraint(tmp_path, monkeypa
     plan(p, sm, flags, monkeypatch, i)
     np.testing.assert_array_equal(p.mpc.params, base.mpc.params)
   assert np.min(p.mpc.yref[:, 0] - base.mpc.yref[:, 0]) < -.05
+
+
+@pytest.mark.parametrize('case', ['confirmed', 'outside', 'low_closure', 'weak', 'slowdown_only', 'one_frame', 'changing', 'unconfirmed',
+                                  'steady', 'standard', 'relaxed', 'wrong_follow', 'pull_away', 'pedal', 'signal', 'inconsistent'])
+def test_fast_approach_uses_relative_stopping_distance(tmp_path, case, monkeypatch):
+  # At 57 mph this range is 40 m beyond the time gap and buffer,
+  # but already inside the braking-distance reference.
+  p, sm, flags = traffic_inputs(tmp_path, speed=25.5, gap=71., relative=-5.25, accel=-.1)
+  sm['frogpilotCarState'].trafficMode = False
+  fp = sm['frogpilotPlan']
+  fp.trafficModeBlend, fp.vCruise = 0., 36.
+  sm['controlsState'].vCruise = 130.
+  sm['modelV2'].action.desiredAcceleration = -.95
+  a, b = sm['radarState'].leadOne, sm['radarState'].leadTwo
+  a.aLeadK = b.aLeadK = -.5
+  if case == 'one_frame': a.aLeadK = b.aLeadK = 0.
+  plan(p, sm, flags, monkeypatch, 0)
+  np.testing.assert_array_equal(p.mpc.params[:, 3], 0.)
+  p.mpc.prev_a[:] = -.1
+  p.a_desired = -.1
+  if case == 'one_frame': a.aLeadK = b.aLeadK = -.5
+  if case == 'outside': a.dRel = b.dRel = 85.
+  if case == 'changing': a.radarTrackId += 1
+  if case == 'weak': b.modelProb = .8
+  if case == 'unconfirmed': b.radar = False
+  if case == 'slowdown_only': sm['modelV2'].action.desiredAcceleration = 0.
+  if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+  if case == 'wrong_follow': fp.tFollow = 1.2
+  if case == 'pedal': sm['carState'].gasPressed = True
+  if case == 'signal': sm['carState'].rightBlinker = True
+  if case == 'inconsistent': b.vRel = -3.
+  if case in ('pull_away', 'low_closure', 'steady'):
+    delta = {'pull_away': 2., 'low_closure': -2., 'steady': 0.}[case]
+    for lead in (a, b):
+      lead.vLeadK = lead.vLead = 25.5 + delta
+      lead.vRel = delta
+      lead.dRel = 33.
+  plan(p, sm, flags, monkeypatch, 1)
+  np.testing.assert_allclose(p.mpc.params[:, 4], 1.2 if case == 'wrong_follow' else 1.)
+  if case == 'confirmed':
+    assert np.min(p.mpc.params[:, 3]) == pytest.approx(-.4)
+    assert p.mpc.params[0, 3] == pytest.approx(-.25)
+  else:
+    np.testing.assert_allclose(p.mpc.params[:, 3], -.1)
