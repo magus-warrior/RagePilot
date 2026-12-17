@@ -52,23 +52,66 @@ class SteeringRebound:
     return math.copysign(abs(steer) - min(.005, .5*fall, .5*rise), steer)
 
 
+class CurveExit:
+  """Damp torque reapplied into a receding bend while the wheels still exceed the target."""
+
+  def __init__(self):
+    self.curvatures = deque(maxlen=round(.15 / DT_CTRL))
+    self.previous = 0.
+    self.countersteer_age = math.inf
+
+  def update(self, steer, desired, measured_accel, speed, eligible):
+    if not eligible or not all(map(math.isfinite, (desired, measured_accel, steer, speed))):
+      self.curvatures.clear()
+      self.previous = 0.
+      self.countersteer_age = math.inf
+      return steer
+
+    direction = math.copysign(1., desired)
+    if self.curvatures and self.curvatures[-1] * direction < abs(desired):
+      self.curvatures.clear()
+      self.countersteer_age = math.inf
+    if len(self.curvatures) == self.curvatures.maxlen:
+      start = self.curvatures[0] * direction * speed**2
+      target = abs(desired) * speed**2
+      excess = measured_accel * direction - target
+      # Steering torque has the opposite sign to curvature. Only slow a
+      # rise back into this turn. Unwind and countersteer pass directly.
+      rise = -steer * direction - max(0., -self.previous * direction)
+      if target == 0. or excess <= 0. or start < .8:
+        self.countersteer_age = math.inf
+      elif steer * direction > 0. and start - target >= .1:
+        self.countersteer_age = 0.
+      elif rise > 0. and self.countersteer_age < .40:
+        # Taper the reduction to zero as either the turn or error settles.
+        reduction = min(.30, .97 * rise, 2.5 * excess, 1.5 * (start - target), 3. * (.40 - self.countersteer_age))
+        steer += direction * max(0., reduction)
+
+    self.countersteer_age += DT_CTRL
+    self.curvatures.append(desired)
+    self.previous = steer
+    return steer
+
+
 class SteeringErrorFilter:
   """Reject small oscillations in wheel-derived acceleration at 100 Hz."""
 
   def __init__(self):
     self.errors = deque(maxlen=5)
 
-  def update(self, error, eligible):
+  def update(self, error, eligible, window=5):
     # A single wheel-angle increment can cross the setpoint. Resetting
     # at every crossing sent that step straight to both P and friction.
-    # Average one model interval (20 ms mean age), keeping feedforward
-    # immediate. Clear the history on maneuvers or large changes.
+    # Use three samples in town and five at speed (10 or 20 ms mean
+    # age). Keep feedforward immediate. Reset on maneuvers or jumps.
     if not eligible or not abs(error) < .10:
       self.errors.clear()
       return error
     if self.errors and abs(error - self.errors[-1]) >= .05:
       self.errors.clear()
     self.errors.append(error)
+    while len(self.errors) > window:
+      self.errors.popleft()
     mean = sum(self.errors) / len(self.errors)
     # A stale sign must never command torque against the current error.
     limited = error + max(-.02, min(.02, mean - error))
@@ -83,6 +126,7 @@ class FrogPilotCamryTorque(LatControl):
     # FrogPilot's linear Toyota tuning uses ki=0.3; the host's legacy controller uses 0.1.
     self.pid = PIDController(self.torque_params.kp, 0.3, rate=1/self.dt)
     self.rebound = SteeringRebound()
+    self.curve_exit = CurveExit()
     self.error_filter = SteeringErrorFilter()
     self.driver_hold_frames = 0
     self.driver_direction = 0.
@@ -158,14 +202,22 @@ class FrogPilotCamryTorque(LatControl):
 
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles):
     pid_log = log.ControlsState.LateralTorqueState.new_message()
-    steady = (active and 22. <= CS.vEgo <= 35. and not curvature_limited and
+    # At city speeds the low-speed gain amplifies small wheel and model
+    # increments. On a nearly straight road they can trip the steering
+    # feedback check on each new model frame and reset a centering ramp.
+    steady = (active and 8. <= CS.vEgo <= 35. and not curvature_limited and
               getattr(CS, 'canValid', False) and not (CS.steerFaultTemporary or CS.steerFaultPermanent) and
-              abs(desired_curvature)*CS.vEgo**2 <= .5 and abs(getattr(CS, 'steeringRateDeg', math.inf)) <= 6. and
+              abs(desired_curvature)*CS.vEgo**2 <= (.5 if CS.vEgo >= 22. else .25) and abs(getattr(CS, 'steeringRateDeg', math.inf)) <= 6. and
               not (CS.steeringPressed or self.driver_hold_frames or self.return_limit is not None) and
               not (CS.leftBlinker or CS.rightBlinker or CS.brakePressed or CS.gasPressed) and
               model_data is not None and str(model_data.meta.laneChangeState) == 'off' and str(model_data.meta.turnDirection) == 'none')
+    if steady and CS.vEgo < 22.:
+      probs = getattr(model_data, 'laneLineProbs', ())
+      steady = (len(probs) >= 3 and .85 <= probs[1] <= 1. and .85 <= probs[2] <= 1. and
+                not (getattr(CS, 'leftBlindspot', False) or getattr(CS, 'rightBlindspot', False)))
     if not active:
       self.error_filter.update(0., False)
+      exiting, measurement = False, 0.
       output_torque = 0.0
       pid_log.active = False
     else:
@@ -188,7 +240,7 @@ class FrogPilotCamryTorque(LatControl):
 
       low_speed_factor = (np.interp(CS.vEgo, LOW_SPEED_X, LOW_SPEED_Y) / max(CS.vEgo, MIN_SPEED)) ** 2
       setpoint = lat_delay * desired_lateral_jerk + expected_lateral_accel
-      error = self.error_filter.update(setpoint - measurement, steady)
+      error = self.error_filter.update(setpoint - measurement, steady, 3 if CS.vEgo < 22. else 5)
       error_lsf = error + low_speed_factor / self.torque_params.kp * error
 
       # do error correction in lateral acceleration space, convert at end to handle non-linear torque responses correctly
@@ -207,6 +259,11 @@ class FrogPilotCamryTorque(LatControl):
                                         freeze_integrator=freeze_integrator)
       output_torque = output_lataccel / self.torque_params.latAccelFactor
 
+      exiting = (8. <= CS.vEgo <= 18. and not curvature_limited and getattr(CS, 'canValid', False) and
+                 not (CS.steerFaultTemporary or CS.steerFaultPermanent or CS.steeringPressed or self.driver_hold_frames or
+                      self.return_limit is not None or CS.leftBlinker or CS.rightBlinker or CS.brakePressed) and
+                 model_data is not None and str(model_data.meta.laneChangeState) == 'off')
+
       pid_log.active = True
       pid_log.p = float(self.pid.p)
       pid_log.i = float(self.pid.i)
@@ -218,6 +275,7 @@ class FrogPilotCamryTorque(LatControl):
       pid_log.saturated = bool(self._check_saturation(self.steer_max - abs(output_torque) < 1e-3, CS, steer_limited_by_safety, curvature_limited))
 
     # TODO left is positive in this convention
-    steer = self.yield_to_driver(self.rebound.update(-output_torque, steady), active, CS, lat_delay)
+    steer = self.curve_exit.update(-output_torque, desired_curvature, measurement, CS.vEgo, exiting)
+    steer = self.yield_to_driver(self.rebound.update(steer, steady and CS.vEgo >= 22.), active, CS, lat_delay)
     pid_log.output = float(steer)
     return float(steer), 0.0, pid_log

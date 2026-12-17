@@ -288,3 +288,119 @@ def test_reappearing_stop_discards_handoff(traffic_stop):
   assert step(9).accels[0] < .3
   model.action.shouldStop = False
   assert step(10).accels[0] < .35
+
+
+def test_waiting_pair_continues_one_confirmed_traffic_departure(traffic_stop):
+  sm, step = traffic_stop
+  radar = sm['radarState']
+  first = radar.leadOne
+  first.vLead = .20
+  radar.leadTwo = first
+  radar.leadTwo.radarTrackId, radar.leadTwo.modelProb = 84, 0.
+  for frame in range(2):
+    assert step(frame).shouldStop
+  for frame in range(2, 9):
+    first.vLead = .25 + (frame - 2) * .025
+    radar.leadTwo = first
+    plan = step(frame)
+    assert plan.shouldStop == (frame < 8)
+  assert plan.aTarget == pytest.approx(.5)
+  sm['modelV2'].action.shouldStop = False
+  first.radarTrackId, first.dRel, first.vLead = 84, 5.12, .425
+  radar.leadTwo = first
+  plan = step(9)
+  assert not plan.shouldStop and plan.aTarget == pytest.approx(.5)
+
+
+@pytest.mark.parametrize('case', [
+  'normal', 'one_pair', 'far_pair', 'weak_pair', 'unknown_id', 'early', 'expired', 'gap', 'lateral', 'slowing',
+  'stopped', 'braking', 'weak', 'stale', 'repeated', 'veto', 'model_stop', 'moving', 'prior_jump', 'first_jump', 'conflict',
+])
+def test_waiting_track_switch_requires_continuous_departure(case):
+  creep = TrafficLeadDeparture()
+  first = SimpleNamespace(status=True, radar=True, radarTrackId=42, modelProb=1., dRel=5., yRel=.1, vLead=.20, aLeadK=.2)
+  alt = SimpleNamespace(**(vars(first) | {'radarTrackId': 84, 'modelProb': 0.}))
+
+  def tick(frame, leads, **kw):
+    return creep.update(radar_time=1_000_000_000 + int(frame*50_000_000), speed=0., leads=leads,
+                        **(dict(allowed=True, standstill=True, model_departing=True) | kw))
+
+  if case == 'far_pair':
+    alt.dRel = 6.
+  if case == 'weak_pair':
+    first.modelProb = .8
+  if case != 'one_pair':
+    assert tick(0, [first, alt]) is None
+  assert tick(1, [first, alt]) is None
+  first.modelProb, first.vLead = 1., .30
+  switch = {'expired': 13, 'early': 8}.get(case, 9)
+  for frame in range(2, switch):
+    first.dRel = 5. + int((case == 'first_jump' and frame == 2) or (case == 'prior_jump' and frame == 5))
+    assert tick(frame, [first, first]) == (.5 if frame >= 8 else None)
+
+  alt.modelProb, alt.vLead, alt.dRel = 1., .325, 5.02
+  changes = {'unknown_id': ('radarTrackId', 101), 'weak': ('modelProb', .9), 'gap': ('dRel', 5.5),
+             'lateral': ('yRel', .6), 'slowing': ('vLead', .26), 'braking': ('aLeadK', -.1), 'stopped': ('vLead', 0.)}
+  if case in changes:
+    setattr(alt, *changes[case])
+  switch += {'repeated': -1, 'stale': 2}.get(case, 0)
+  if case == 'conflict':
+    first.vLead = 0.
+  result = tick(switch, [alt, first if case == 'conflict' else alt], allowed=case != 'veto',
+                standstill=case != 'moving', model_departing=case != 'model_stop')
+  assert result == (.5 if case == 'normal' else None)
+  if case == 'normal':
+    assert tick(68, [alt]) is None
+
+
+@pytest.mark.parametrize('case', ['slower', 'closing', 'model_stop', 'braking', 'repeated', 'new_track'])
+def test_switched_track_must_continue_opening_until_confirmed(case):
+  creep = TrafficLeadDeparture()
+  lead = SimpleNamespace(status=True, radar=True, radarTrackId=5, modelProb=1., dRel=5., yRel=0., vLead=.2, aLeadK=.25)
+  other = SimpleNamespace(**(vars(lead) | {'radarTrackId': 6}))
+
+  def step(frame, leads, releasing=True):
+    return creep.update(allowed=True, standstill=True, speed=0., leads=leads,
+                        radar_time=1_000_000_000 + frame*50_000_000, model_departing=releasing)
+
+  for i in range(2):
+    assert step(i, [lead, other]) is None
+  lead.vLead = .3
+  for i in range(2, 9):
+    assert step(i, [lead]) == (.5 if i == 8 else None)
+  other.vLead = .4
+  assert step(9, [other]) == .5
+  if case == 'slower':
+    other.vLead = .35
+  elif case == 'closing':
+    other.dRel -= .05
+  elif case == 'braking':
+    other.aLeadK = -.05
+  elif case == 'new_track':
+    other.radarTrackId = 7
+  assert step(9 if case == 'repeated' else 10, [other], case != 'model_stop') is None
+  assert not creep.confirmed
+
+
+def test_departure_compares_motion_per_track_when_vision_match_moves_back():
+  creep = TrafficLeadDeparture()
+  first = SimpleNamespace(status=True, radar=True, radarTrackId=1, modelProb=1., dRel=5., yRel=0., vLead=.2, aLeadK=.2)
+  second = SimpleNamespace(**(vars(first) | {'radarTrackId': 2}))
+
+  def step(i, leads):
+    return creep.update(allowed=True, standstill=True, speed=0., leads=leads, radar_time=1_000_000_000 + i*50_000_000,
+                        model_departing=True)
+
+  assert step(0, [first, second]) is None
+  assert step(1, [first, second]) is None
+  first.vLead = .3
+  for i in range(2, 9):
+    assert step(i, [first]) == (.5 if i == 8 else None)
+  second.vLead = .4
+  assert step(9, [second]) == .5
+  first.vLead, first.dRel, second.modelProb, second.vLead = .55, 5.1, 0., .45
+  assert step(10, [second, first]) == .5
+  first.vLead, second.modelProb, second.vLead = .60, 1., .50
+  assert step(11, [second, first]) == .5
+  first.vLead = .58
+  assert step(12, [first, second]) is None

@@ -144,6 +144,32 @@ class TrafficLeadDeparture:
     self.track_ids = set()
     self.first_sample = self.last_sample = 0
     self.confirmed = False
+    self.waiting_pair = self.alternate = self.last_motion = None
+    self.switched_at = None
+    self.switch_motion = {}
+
+  @staticmethod
+  def _waiting_pair(leads, stamp, previous):
+    # Two returns from one stopped car can alternate as the vision match.
+    # Learn the pair before departure, never from a lone replacement ID.
+    if len(leads) != 2 or not all(lead.status and lead.radar and lead.radarTrackId >= 0 and
+                                  4. <= lead.dRel <= 10. and abs(lead.yRel) <= 1. and
+                                  0. <= lead.vLead < .25 and 0. <= lead.aLeadK <= .5 and
+                                  0. <= lead.modelProb <= 1. for lead in leads):
+      return None
+    a, b = leads
+    ids = frozenset((a.radarTrackId, b.radarTrackId))
+    if (len(ids) != 2 or max(a.modelProb, b.modelProb) < .95 or abs(a.dRel - b.dRel) > .15 or
+        abs(a.yRel - b.yRel) > .15 or abs(a.vLead - b.vLead) > .10 or abs(a.aLeadK - b.aLeadK) > .15):
+      return None
+    paired = previous is not None and previous[0] == ids and 0 < stamp - previous[1] <= 100_000_000
+    return ids, stamp, paired, {lead.radarTrackId: (lead.dRel, lead.yRel, lead.vLead, lead.aLeadK) for lead in leads}
+
+  @staticmethod
+  def _continues(lead, motion):
+    gap, lateral, speed, accel = motion
+    return (0. <= lead.dRel - gap <= .15 and abs(lead.yRel - lateral) <= .15 and
+            0. <= lead.vLead - speed <= .15 and 0. < lead.aLeadK <= 1.5 and abs(lead.aLeadK - accel) <= .20)
 
   @staticmethod
   def departing_lead(leads, speed):
@@ -175,20 +201,59 @@ class TrafficLeadDeparture:
                  abs(lead.vLead - candidate.vLead) <= .4 and abs(lead.aLeadK - candidate.aLeadK) <= .4}
     return candidate, track_ids
 
-  def update(self, *, allowed, standstill, speed, leads, radar_time):
+  def update(self, *, allowed, standstill, speed, leads, radar_time, model_departing=False):
     lead, track_ids = None, set()
     if allowed and radar_time > 0 and finite(speed) and 0.0 <= speed < self.MAX_CREEP_SPEED and (standstill or self.confirmed):
       lead, track_ids = self.departing_lead(leads, speed)
+    waiting = self.waiting_pair
     if lead is None:
       self.reset()
+      if allowed and standstill and finite(speed) and 0. <= speed < .05 and radar_time > 0:
+        self.waiting_pair = self._waiting_pair(leads, radar_time, waiting)
       return None
 
-    if (self.track_ids.isdisjoint(track_ids) or radar_time < self.last_sample or
-        radar_time - self.last_sample > self.MAX_SAMPLE_GAP_NS):
+    changed = self.track_ids.isdisjoint(track_ids)
+    single = (waiting is not None or self.alternate is not None) and all(
+      not other.status or (other.radar and other.radarTrackId == lead.radarTrackId) for other in leads)
+    if self.switched_at is not None and radar_time - self.switched_at < self.CONFIRM_NS:
+      # Until the replacement has its own normal confirmation, a renewed
+      # stop, falling lead speed or a stale sample cancels the handoff.
+      # Compare each return with its own previous range and speed. The
+      # closer of two accelerating returns need not be the faster one.
+      if not (model_departing and 0 < radar_time - self.last_sample <= 100_000_000 and
+              any(track in self.switch_motion for track in track_ids)):
+        self.reset()
+        return None
+      for other in leads:
+        if not other.status or other.radarTrackId not in track_ids:
+          continue
+        prev_gap, prev_speed = self.switch_motion.get(other.radarTrackId, (self.last_motion[0], self.last_motion[2]))
+        if other.aLeadK <= 0. or other.dRel < prev_gap or other.vLead < prev_speed:
+          self.reset()
+          return None
+        self.switch_motion[other.radarTrackId] = other.dRel, other.vLead
+    if self.alternate is not None:
+      track, seen = self.alternate
+      # Only bridge a confirmed release with uninterrupted evidence of
+      # one opening range. A new lead must earn its own confirmation.
+      if not (standstill and 0 < radar_time - seen <= 550_000_000 and
+              0 < radar_time - self.last_sample <= 100_000_000 and self._continues(lead, self.last_motion) and single):
+        self.alternate = None
+      elif changed and self.confirmed and model_departing and lead.radarTrackId == track:
+        changed = False
+        self.switched_at = radar_time
+        self.switch_motion[track] = lead.dRel, lead.vLead
+        self.track_ids.clear()
+        self.alternate = None
+    if changed or radar_time < self.last_sample or radar_time - self.last_sample > self.MAX_SAMPLE_GAP_NS:
       self.reset()
       if not standstill:
         return None
       self.first_sample = radar_time
+      if (waiting and waiting[2] and 0 < radar_time - waiting[1] <= 100_000_000 and
+          single and track_ids <= waiting[0] and self._continues(lead, waiting[3][lead.radarTrackId])):
+        self.alternate = next(iter(waiting[0] - track_ids)), waiting[1]
+    self.last_motion = lead.dRel, lead.yRel, lead.vLead, lead.aLeadK
     self.track_id = lead.radarTrackId
     self.track_ids.update(track_ids)
     self.last_sample = radar_time

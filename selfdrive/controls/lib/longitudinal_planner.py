@@ -1220,7 +1220,9 @@ class LongitudinalPlanner:
     )
     creep_accel = self.traffic_lead_departure.update(
       allowed=creep_allowed, standstill=cs.standstill and abs(cs.vEgo) < frogpilot_toggles.vEgoStopping,
-      speed=max(0.0, cs.vEgo), leads=(self.lead_one, self.lead_two), radar_time=radar_time)
+      speed=max(0.0, cs.vEgo), leads=(self.lead_one, self.lead_two), radar_time=radar_time,
+      model_departing=(creep_allowed and not model.action.shouldStop and model.action.desiredAcceleration > 0. and
+                       0 <= plan_send.logMonoTime - longitudinalPlan.modelMonoTime <= TrafficLeadDeparture.MAX_SAMPLE_GAP_NS))
     if creep_accel is not None:
       cruise_accel = (self.planned_cruise_speed - max(0.0, cs.vEgo)) / (self.CP.longitudinalActuatorDelay + DT_MDL)
       creep_target = min(creep_accel, cruise_accel, self.model_accel_limits[1])

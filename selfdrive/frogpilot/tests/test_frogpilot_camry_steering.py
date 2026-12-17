@@ -4,7 +4,7 @@ import pytest
 
 from cereal import car
 
-from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque
+from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import CurveExit, FrogPilotCamryTorque
 
 
 def controller():
@@ -80,3 +80,122 @@ def test_return_cannot_retain_or_add_torque(action):
   result = ctrl.yield_to_driver(wanted, action != 'inactive', cs, .01)
   assert result == (0. if action in ('inactive', 'pressed') else wanted)
   assert ctrl.return_limit is None
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('event', ['rebound', 'no_reversal', 'tighter', 'other_turn', 'under', 'countersteer', 'inactive',
+                                   'stale', 'straight', 'invalid', 'constant'])
+def test_curve_exit_only_damps_a_rebound_while_over_target(side, event):
+  damp = CurveExit()
+
+  def step(steer, target, actual=2., eligible=True):
+    return side * damp.update(steer * side, target * side / 100., actual * side, 10., eligible)
+
+  base = .4 if event == 'straight' else 1.6
+  for frame in range(20):
+    target = base - (.01 * frame if event != 'constant' else 0.)
+    request = .1 if frame >= 16 and event != 'no_reversal' else -.2
+    assert step(request, target) == request
+  if event == 'stale':
+    for frame in range(41):
+      assert step(0., 1.41 - .01 * frame) == 0.
+    target = 1.
+  target = {'tighter': 1.44, 'other_turn': -1.4}.get(event, target)
+  actual = {'under': 1.2, 'invalid': float('nan')}.get(event, 2.)
+  steer = .15 if event == 'countersteer' else -.3
+  out = step(steer, target, actual, event != 'inactive')
+  if event == 'rebound':
+    assert -.15 < out < 0.
+    assert step(0., 1.38) == 0.
+    assert step(.2, 1.37) == .2
+    assert step(-.5, 1.42) == -.5
+  else:
+    assert out == steer
+
+
+@pytest.mark.parametrize('override', ['none', 'brake', 'fault', 'signal', 'driver', 'lane_change', 'can', 'limited', 'inactive', 'speed'])
+def test_curve_exit_in_active_torque_control(override):
+  ctrl = controller()
+  cs = State(vEgo=10., steeringAngleDeg=-20., steeringPressed=False, steeringTorque=0., canValid=True,
+             leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=True, steerFaultTemporary=False, steerFaultPermanent=False)
+  model = State(meta=State(laneChangeState='off'))
+  params = State(angleOffsetDeg=0., roll=0.)
+  vm = State(calc_curvature=lambda angle, speed, roll: -actual / speed**2 if angle else 0.)
+  actual = 2.3
+  for frame in range(20):
+    _, _, log = ctrl.update(True, cs, vm, params, True, (1.6 - .02*frame)/100., False, .42, None, model, None)
+  assert log.output > 0.
+  cs.brakePressed = override == 'brake'
+  cs.steerFaultTemporary = override == 'fault'
+  cs.leftBlinker = override == 'signal'
+  cs.steeringPressed, cs.steeringTorque = override == 'driver', -160.
+  cs.canValid = override != 'can'
+  model.meta.laneChangeState = 'laneChangeStarting' if override == 'lane_change' else 'off'
+  if override == 'speed':
+    cs.vEgo = 19.
+  actual = 1.34
+  steer, _, log = ctrl.update(override != 'inactive', cs, vm, params, True, 1.2/cs.vEgo**2, override == 'limited', .42, None, model, None)
+  assert log.output == pytest.approx(steer)
+  raw = -ctrl.pid.control / ctrl.torque_params.latAccelFactor
+  if override == 'none':
+    assert raw < steer < 0.
+  elif override == 'inactive':
+    assert steer == 0.
+  else:
+    assert steer == pytest.approx(raw)
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+@pytest.mark.parametrize('case', ['straight', 'slow', 'weak', 'blind', 'gas', 'brake', 'signal', 'turn', 'lane_change',
+                                  'driver', 'limited', 'steering_rate', 'curve', 'invalid', 'step', 'fault'])
+def test_camry_city_centering_filters_small_errors_only_on_clear_straights(side, case):
+  ctrl = controller()
+  cs = State(vEgo=10., steeringAngleDeg=side*2., steeringPressed=False, steeringTorque=0., canValid=True, steeringRateDeg=0.,
+             leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, steerFaultTemporary=False, steerFaultPermanent=False)
+  model = State(meta=State(laneChangeState='off', turnDirection='none'), laneLineProbs=[0., .95, .95, 0.])
+  params = State(angleOffsetDeg=0., roll=0.)
+  vm = State(calc_curvature=lambda angle, speed, roll: -side*(target-error)/speed**2 if angle else 0.)
+  target, error = .03, .005
+
+  def step(limited=False):
+    return ctrl.update(True, cs, vm, params, True, side*target/cs.vEgo**2, limited, .42, None, model, None)[2]
+
+  for _ in range(5):
+    step()
+  assert len(ctrl.error_filter.errors) == 3
+  error = .015
+  if case == 'slow':
+    cs.vEgo = 7.9
+  elif case == 'weak':
+    model.laneLineProbs[1] = .84
+  elif case == 'blind':
+    cs.rightBlindspot = True
+  elif case == 'gas':
+    cs.gasPressed = True
+  elif case == 'brake':
+    cs.brakePressed = True
+  elif case == 'signal':
+    cs.leftBlinker = True
+  elif case == 'turn':
+    model.meta.turnDirection = 'turnRight'
+  elif case == 'lane_change':
+    model.meta.laneChangeState = 'preLaneChange'
+  elif case == 'driver':
+    cs.steeringPressed = True
+  elif case == 'steering_rate':
+    cs.steeringRateDeg = 8.
+  elif case == 'curve':
+    target = .26
+  elif case == 'invalid':
+    cs.canValid = False
+  elif case == 'step':
+    error = .07
+  elif case == 'fault':
+    cs.steerFaultTemporary = True
+  log = step(case == 'limited')
+  if case == 'straight':
+    assert log.error*side == pytest.approx((.025/3)*(1. + 1.3**2))
+    error = -.002
+    assert step().error*side <= 0.
+  else:
+    assert len(ctrl.error_filter.errors) == (1 if case == 'step' else 0)
