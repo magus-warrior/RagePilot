@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 import numpy as np
 
+from cereal import log
 from openpilot.common.realtime import DT_MDL
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import COMFORT_BRAKE, STOP_DISTANCE, desired_follow_distance, get_jerk_factor, get_T_FOLLOW
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (
+  COMFORT_BRAKE, STOP_DISTANCE, aggressive_surplus_reduction, desired_follow_distance, get_jerk_factor, get_T_FOLLOW,
+  moving_lead_comfort_reduction,
+)
 
 from openpilot.selfdrive.frogpilot.frogpilot_variables import CITY_SPEED_LIMIT
 from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
@@ -89,8 +93,22 @@ class FrogPilotFollowing:
     self.following_lead = self.frogpilot_planner.tracking_lead and lead_distance < (self.t_follow + 1) * v_ego
 
     if controlsState.enabled and self.frogpilot_planner.tracking_lead:
-      self.update_follow_values(lead_distance, v_ego, self.frogpilot_planner.lead_one.vLead, frogpilot_toggles)
-      self.desired_follow_distance = int(desired_follow_distance(v_ego, self.frogpilot_planner.lead_one.vLead, self.t_follow))
+      lead = self.frogpilot_planner.lead_one
+      self.update_follow_values(lead_distance, v_ego, lead.vLead, frogpilot_toggles)
+      distance = desired_follow_distance(v_ego, lead.vLead, self.t_follow)
+      if (getattr(frogpilot_toggles, 'car_model', None) == TOADPILOT_FINGERPRINT
+          and controlsState.personality == log.LongitudinalPersonality.aggressive
+          and not getattr(controlsState, 'experimentalMode', False)):
+        # Tracking is filtered and can outlive the observation. Do not
+        # display a stopping distance to a missing, zero-speed lead.
+        if not getattr(lead, 'status', True):
+          distance = 0.
+        elif getattr(lead, 'radar', False):
+          offset = moving_lead_comfort_reduction(lead, v_ego, self.t_follow)
+          if not frogpilotCarState.trafficMode and self.traffic_mode_blend == 0.:
+            offset = max(offset, aggressive_surplus_reduction(lead, v_ego, self.t_follow))
+          distance = max(0., distance - offset)
+      self.desired_follow_distance = int(distance)
     else:
       self.desired_follow_distance = 0
 

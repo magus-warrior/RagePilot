@@ -6,7 +6,7 @@ from cereal import log
 from openpilot.common.numpy_fast import clip, interp
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.frogpilot.controls.lib.longitudinal_features import TRAFFIC_LEAD_MAX_DECEL, traffic_gap_reduction
+from openpilot.selfdrive.frogpilot.controls.lib.longitudinal_features import TRAFFIC_LEAD_MAX_DECEL, TRAFFIC_MOVING_BUFFER, traffic_gap_reduction
 # WARNING: imports outside of constants will not trigger a rebuild
 from openpilot.selfdrive.modeld.constants import index_function
 from openpilot.selfdrive.car.interfaces import ACCEL_MIN
@@ -59,7 +59,7 @@ FCW_IDXS = T_IDXS < 5.0
 T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
 STOP_DISTANCE = 6.0
-MAX_MOVING_COMFORT_REDUCTION = 2.0
+MAX_MOVING_COMFORT_REDUCTION = STOP_DISTANCE - TRAFFIC_MOVING_BUFFER
 
 
 def moving_lead_comfort_reduction(lead, v_ego, t_follow):
@@ -131,6 +131,23 @@ def desired_follow_distance(v_ego, v_lead, t_follow=None):
   if t_follow is None:
     t_follow = get_T_FOLLOW()
   return get_safe_obstacle_distance(v_ego, t_follow) - get_stopped_equivalence_factor(v_lead)
+
+
+def aggressive_surplus_reduction(lead, speed, follow):
+  """Keep the 4 m rolling reference while there is room beyond the full stopping differential."""
+  if not (lead.status and lead.radar and lead.radarTrackId >= 0 and .95 <= lead.modelProb <= 1.
+          and abs(lead.yRel) <= 1. and 0. < lead.dRel < 200. and follow == 1.
+          and 20. < speed <= 35. and 20. < lead.vLead <= 50. and -.15 <= lead.aLeadK <= 3.
+          and abs(lead.vRel - (lead.vLead - speed)) <= .35):
+    return 0.
+  # Use the more conservative observation of closure. Do not count a
+  # faster lead as extra room or spend the reserve needed when it brakes.
+  lead_speed = min(speed, lead.vLead, speed + lead.vRel)
+  room = lead.dRel - desired_follow_distance(speed, lead_speed, follow)
+  # Leave the rolling approach alone. Blend in above the speed where
+  # the normal matched-speed reduction has reached its full value.
+  weight = interp(lead_speed, [20., 22.], [0., 1.])
+  return weight * clip(room, 0., MAX_MOVING_COMFORT_REDUCTION)
 
 
 def gen_long_model():
@@ -376,7 +393,8 @@ class LongitudinalMpc:
 
   def update(self, lead_one, lead_two, v_cruise, x, v, a, j, radarless_model, t_follow, trafficMode,
              personality=log.LongitudinalPersonality.standard, *, use_moving_profile_gap=False, moving_allowance=0., traffic_gap_blend=0.0,
-             traffic_braking_target=0.0, braking_ramp_fraction=0.0, rolling_release_weight=0.0, traffic_comfort=0.0):
+             traffic_braking_target=0.0, braking_ramp_fraction=0.0, rolling_release_weight=0.0, traffic_comfort=0.0,
+             use_aggressive_buffer=False):
     v_ego = self.x0[1]
     self.status = lead_one.status or lead_two.status
 
@@ -418,6 +436,11 @@ class LongitudinalMpc:
         if moving_allowance > 0. and personality == log.LongitudinalPersonality.aggressive:
           # Never add more than the moving allowance each lead qualifies for.
           lead_offsets = [offset + min(moving_allowance, offset) for offset in lead_offsets]
+        if use_aggressive_buffer and personality == log.LongitudinalPersonality.aggressive:
+          # Use one reference per lead. Do not stack the 4 m buffer with
+          # the existing freeway allowance or apply it to cruise nodes.
+          lead_offsets = [max(offset, aggressive_surplus_reduction(lead, v_ego, t_follow))
+                          for offset, lead in zip(lead_offsets, (lead_one, lead_two))]
         self.yref[:,0] = -np.choose(limiting_obstacle, [*lead_offsets, 0.0]) / (v_ego + 10.0)
 
       if traffic_gap_blend > 0.0 or traffic_comfort > 0.0:

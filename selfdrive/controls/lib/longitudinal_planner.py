@@ -768,7 +768,10 @@ class LongitudinalPlanner:
     fp = sm['frogpilotPlan']
     brake = rolling_brake_preview(leads, speed, fp.tFollow, model.action.desiredAcceleration, self.a_desired)
     reversal = 0.
-    if fc.trafficMode and fp.trafficModeBlend == 1.:
+    # Keep the paired reversal check through the Traffic Mode transition
+    # when both the model and radar report hard braking.
+    if ((fc.trafficMode and fp.trafficModeBlend == 1.) or
+        (model.action.desiredAcceleration < -2.5 and self.lead_one.aLeadK < -3.)):
       reversal = traffic_reversal_preview(leads, speed, fp.tFollow, model.action.desiredAcceleration)
     self.rolling_radar = stamp, tracks, brake, reversal, self.lead_one.vLead
     if previous is None or not 0 < stamp - previous[0] <= 100_000_000 or previous[1] != tracks:
@@ -1121,7 +1124,7 @@ class LongitudinalPlanner:
         traffic_braking_target == 0. and not self.fcw):
       release_weight = max(release_weight, .60*self.crawl_coast)
 
-    opening_weight = moving_allowance = surplus = 0.
+    opening_weight = moving_allowance = surplus = freeway_brake = 0.
     if (traffic_opening > 0. and self.allow_throttle and 0. < self.a_desired < self.model_accel_limits[1]
         and traffic_braking_target == 0. and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)):
       opening_weight = traffic_opening
@@ -1238,9 +1241,33 @@ class LongitudinalPlanner:
       future = np.interp(T_IDXS_MPC + DT_MDL, T_IDXS_MPC, history)
       advance = np.clip(future - history, 0., .025)
       self.mpc.prev_a = history + opening_weight * np.where((T_IDXS_MPC > 0.) & (history >= 0.), advance, 0.)
+
+    aggressive_radar = (radar_follow and controls.personality == log.LongitudinalPersonality.aggressive
+                        and controls.enabled and controls.longControlState == LongCtrlState.pid and not cs.steeringPressed
+                        and not sm['radarState'].radarErrors and model.meta.turnDirection == 'none'
+                        and sm.all_checks(['frogpilotCarState']) and not sm['frogpilotCarState'].forceCoast
+                        and abs(sm.logMonoTime['modelV2'] - radar_time) <= 100_000_000)
+    use_aggressive_buffer = (aggressive_radar and not traffic_braking_target and not sm['frogpilotCarState'].trafficMode
+                             and fp.trafficModeBlend == 0. and mpc_headway == fp.tFollow)
+
+    # Once two radar updates and the model agree on hard braking, allow
+    # the existing braking plan to progress sooner through the history cost.
+    # Keep the current node and never go beyond the predicted deceleration.
+    lead = self.lead_one
+    if (aggressive_radar and fp.tFollow == 1. and (preview_brake > 0. or freeway_brake < 0.)
+        and traffic_braking_target < 0. and self.a_desired < -.10 and model.action.desiredAcceleration < -2.5
+        and freeway_radar_track(lead) is not None and lead.aLeadK < -3. and lead.dRel < v_ego + STOP_DISTANCE + 1.
+        and lead.vRel < -.25 and abs(lead.vRel - (lead.vLead - v_ego)) <= .35):
+      history = self.mpc.prev_a
+      future = np.interp(T_IDXS_MPC + 1., T_IDXS_MPC, history)
+      advance = np.clip(history - future, 0., .30)
+      ramp = np.interp(T_IDXS_MPC, [0., DT_MDL, 1., 1.5], [0., 1., 1., 0.])
+      self.mpc.prev_a = history - ramp * advance * interp(-self.a_desired, [.10, 1.], [0., 1.])
+
     self.mpc.update(self.lead_one, self.lead_two, v_cruise, x, v, a, j, radarless_model, mpc_headway,
                     sm['frogpilotCarState'].trafficMode, personality=controls.personality,
                     use_moving_profile_gap=use_moving_profile_gap, moving_allowance=moving_allowance,
+                    use_aggressive_buffer=use_aggressive_buffer,
                     traffic_gap_blend=traffic_gap_blend, traffic_comfort=traffic_comfort,
                     traffic_braking_target=traffic_braking_target, braking_ramp_fraction=ramp_fraction, rolling_release_weight=release_weight)
 
