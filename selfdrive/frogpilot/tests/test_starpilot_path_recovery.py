@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 26
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 27
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1300,3 +1300,217 @@ def test_centering_request_interruption_survives_between_heartbeats(side):
   params = {'ToadPilotSteeringStatus': json.dumps(status)}
   assert recovery_snapshot(params, 50.1)['last_run'] == ended
   assert recovery_snapshot(params, 52.) is None
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('veto', ['none', 'speed', 'brake', 'gas', 'standstill', 'gear', 'blind', 'driver', 'fault',
+                                  'turn', 'signal', 'maneuver', 'stale', 'localizer', 'inactive', 'missing', 'wide',
+                                  'weak', 'opposite', 'jump', 'feedback', 'skip', 'returning', 'unpaired'])
+def test_camry_crawl_requires_continuous_two_line_evidence(monkeypatch, side, veto):
+  from openpilot.selfdrive.controls import controlsd
+
+  class State(dict):
+    def all_checks(self, service_list):
+      return True
+
+  ctrl = controlsd.Controls.__new__(controlsd.Controls)
+  ctrl.CP, ctrl.LaC, ctrl.frogpilot_toggles = enabled_inputs()
+  ctrl.starpilot_path_recovery = ModelPathRecovery()
+  ctrl.no_junction_until = 0.
+  ctrl.steer_limited = False
+  ctrl.lane_confidence_pct = 70
+  ctrl.sm = State(carOutput=NS(actuatorsOutput=camry_packet(150)), liveCalibration=NS(calStatus='calibrated'),
+                  liveLocationKalman=NS(inputsOK=True, sensorsOK=True, posenetOK=True, deviceStable=True))
+  cs = NS(vEgo=3.5, canValid=True, steeringPressed=False, steeringTorque=0., gearShifter='drive', leftBlindspot=False,
+          rightBlindspot=False, leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False,
+          standstill=False, steerFaultTemporary=False)
+  m = model(offset=.28*side, path_bias=-.26*side)
+  m.action = NS(desiredCurvature=0.)
+  monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: now))
+  r = ctrl.starpilot_path_recovery
+  for i in range(101):
+    now = 30. + i*.01
+    m.frameId = i//5
+    ctrl.sm.logMonoTime = dict(modelV2=round((29.995+m.frameId*.05)*1e9), carOutput=round((now-.004)*1e9),
+                               liveCalibration=round((now-.2)*1e9), liveLocationKalman=round((now-.02)*1e9))
+    ctrl.camry_driver_time = now-.003
+    if i == 100:
+      if veto == 'speed': cs.vEgo = 1.99
+      if veto == 'brake': cs.brakePressed = True
+      if veto == 'gas': cs.gasPressed = True
+      if veto == 'standstill': cs.standstill = True
+      if veto == 'gear': cs.gearShifter = 'reverse'
+      if veto == 'blind': cs.rightBlindspot = True
+      if veto == 'driver': cs.steeringPressed = True
+      if veto == 'fault': cs.steerFaultTemporary = True
+      if veto == 'turn': m.meta.turnDirection = 'right'
+      if veto == 'signal': cs.leftBlinker = True
+      if veto == 'maneuver': m.meta.laneChangeState = 'laneChangeStarting'
+      if veto == 'stale': ctrl.sm.logMonoTime['modelV2'] -= 120000000
+      if veto == 'localizer': ctrl.sm['liveLocationKalman'].deviceStable = False
+      if veto == 'missing': ctrl.camry_driver_time = None
+      if veto == 'weak': m.laneLineProbs[1] = .89
+      if veto == 'wide': m.laneLines[2].y = [y+.5 for y in m.laneLines[2].y]
+      if veto == 'opposite': m.position = model(offset=.28*side, path_bias=.24*side).position
+      if veto == 'jump':
+        m = model(offset=.40*side, path_bias=-.35*side)
+        m.frameId, m.action = i//5, NS(desiredCurvature=0.)
+      if veto == 'feedback': ctrl.sm.logMonoTime['carOutput'] -= 10000000
+      if veto == 'skip': m.frameId += 1
+      if veto == 'returning': ctrl.LaC.return_limit = .1
+      if veto == 'unpaired': ctrl.sm['carOutput'].actuatorsOutput.toadPilotHighTorqueTargetCan = 180
+    request = ctrl._camry_path_curvature(cs, m, lateral_active=i != 100 or veto != 'inactive')
+    r.feedback.record(now+.001, .1, True)
+    assert not r.status['wide_lane_side'] and not r.status['one_line_request_ticks']
+    if i < 60:
+      assert request == 0.
+    if i == 99:
+      assert 0. < request*side <= .0015 and r.status['path_recovery_active']
+  assert (request*side > 0.) == (veto == 'none')
+
+
+def test_crawl_pause_requires_reconfirmation_without_reusing_a_command():
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=.30, path_bias=-.28)
+
+  def step(i, **kw):
+    return paired_step(r, m, i, speed=3.5, traffic_centering=True, **kw)
+
+  assert max(step(i) for i in range(96)) > .00005
+  assert step(96, blocked=True) == 0.
+  assert all(step(i) == 0. for i in range(97, 100))
+  assert step(100) == pytest.approx(.000003)
+  assert step(101, error=22) == 0.
+  assert all(step(i) == 0. for i in range(102, 113))
+  assert step(115, error=60) == 0.
+  assert all(step(i) == 0. for i in range(116, 171))
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('veto', ['none', 'gas', 'brake', 'blind', 'signal', 'driver', 'gear', 'standstill', 'fault',
+                                  'turn', 'lane_change', 'stale_model', 'weak', 'speed', 'clip', 'curve', 'invalid'])
+def test_camry_traffic_smoothing_keeps_wheel_feedback_and_trim_immediate(side, veto):
+  from openpilot.selfdrive.frogpilot.tests.test_frogpilot_camry_steering import controller
+
+  ctrl = controller()
+  cs = NS(vEgo=5., canValid=True, steeringPressed=False, steeringTorque=0., gearShifter='drive',
+          steeringAngleDeg=side*2., steeringRateDeg=0., leftBlindspot=False, rightBlindspot=False,
+          leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False,
+          standstill=False, steerFaultTemporary=False, steerFaultPermanent=False)
+  params = NS(roll=0., angleOffsetDeg=0.)
+  m = model(offset=side*.28, path_bias=-side*.28)
+  m.action = NS(desiredCurvature=side*.0004)
+  wheel = 0.
+  vm = NS(calc_curvature=lambda angle, speed, roll: -side*wheel if angle else 0.)
+
+  def step(curvature, clip=False):
+    return ctrl.update(True, cs, vm, params, True, side*curvature, clip, .42, None, m, None)[2]
+
+  for _ in range(4):
+    step(.0004)
+  gain = 1. + (14./5.)**2
+  # Only the unmodified model request enters the moving average.
+  assert step(.0005).error*side == pytest.approx(.0005*25*gain)
+  wheel = .0001
+  assert step(.0004).error*side == pytest.approx(.0003*25*gain)
+  m.action.desiredCurvature = side*.00052
+  if veto == 'gas': cs.gasPressed = True
+  if veto == 'brake': cs.brakePressed = True
+  if veto == 'blind': cs.leftBlindspot = True
+  if veto == 'signal': cs.rightBlinker = True
+  if veto == 'driver': cs.steeringPressed = True
+  if veto == 'gear': cs.gearShifter = 'reverse'
+  if veto == 'standstill': cs.standstill = True
+  if veto == 'fault': cs.steerFaultPermanent = True
+  if veto == 'turn': m.meta.turnDirection = 'right'
+  if veto == 'lane_change': m.meta.laneChangeState = 'preLaneChange'
+  if veto == 'stale_model': m.action.desiredCurvature = math.nan
+  if veto == 'weak': m.laneLineProbs[2] = .89
+  if veto == 'speed': cs.vEgo = 2.99
+  if veto == 'curve': m.action.desiredCurvature = side*.005
+  if veto == 'invalid': cs.canValid = False
+  error = step(.00052, veto == 'clip').error*side
+  if veto == 'none':
+    assert error == pytest.approx((.00044-wheel)*25*gain)
+    wheel = .00051
+    assert step(.00052).error*side >= 0.
+    assert not ctrl.error_filter.errors
+  else:
+    assert not ctrl.traffic_filter.errors
+    if veto != 'speed':
+      assert error == pytest.approx((.00052-wheel)*25*gain)
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['ordinary', 'weak', 'slow', 'blind', 'inexact', 'small', 'closing'])
+def test_highway_bias_ramp_after_a_feedback_pause(side, case):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r = ModelPathRecovery()
+  v = 21. if case == 'slow' else 30.
+  m = model(offset=.26*side, path_bias=side*(-.13 if case == 'small' else -.24),
+            slope=side*(-.002 if case == 'closing' else 0.))
+  if case == 'weak':
+    m.laneLineProbs[1] = .94
+  values = []
+  for i in range(170):
+    trim = paired_step(r, m, i, speed=v, clearance_allowed=case != 'blind',
+                       blocked=i == 120, error=1 if case == 'inexact' else 0)
+    values.append(side*trim*v*v)
+  assert values[120] == 0.
+  start = next(i for i in range(121, 126) if values[i])
+  assert values[start] == pytest.approx(.00045)
+  if case == 'ordinary':
+    assert values[start+1] - values[start] == pytest.approx(.00135)
+    assert .011 <= values[start+9] < .013
+    assert values[-1] - values[-2] == pytest.approx(.00045)
+  else:
+    assert values[126] - values[125] == pytest.approx(.00045)
+  assert max(values) <= .12 and min(values) >= 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_highway_steering_damping_never_amplifies_or_stores_a_ramp(side):
+  from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import SteeringRebound
+
+  r = SteeringRebound()
+  assert r.damp_increase(.1*side, True) == .1*side
+  assert r.damp_increase(.116*side, True) == pytest.approx(.106*side)
+  assert r.damp_increase(.116*side, True) == .116*side
+  for value in (.10, -.12, -.21, -.5, -.46):
+    assert r.damp_increase(side*value, True) == value*side
+  assert r.damp_increase(-.47*side, False) == -.47*side
+  assert r.damp_increase(-.48*side, True) == -.48*side
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('veto', ['none', 'conflict', 'blind', 'outside', 'weak', 'feedback', 'driver'])
+def test_freeway_bend_initial_response_only_unwinds_supported_inside_offset(side, veto):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r = ModelPathRecovery()
+  v, k = 25., side*.0016
+  offset = side*.30 if veto == 'outside' else -side*.30
+  m = model(offset=offset, path_bias=-offset)
+  for line in [*m.laneLines, m.position]:
+    line.y = [y+.5*k*x*x for x, y in zip(line.x, line.y)]
+  if veto == 'conflict':
+    line = m.laneLines[1]
+    line.y = [y-.35*k*x*x for x, y in zip(line.x, line.y)]
+  if veto == 'weak':
+    m.laneLineProbs[1] = .94
+  outputs = []
+  for i in range(122):
+    value = paired_step(r, m, i, speed=v, curvature=k, clearance_allowed=veto != 'blind',
+                        blocked=i == 110, override=veto == 'driver' and i >= 115,
+                        error=1 if veto == 'feedback' else 0)
+    assert 0. < side*value <= abs(k)+1e-12
+    outputs.append(side*(k-value)*v*v)
+  assert max(map(abs, outputs[:100])) < 1.e-10
+  assert outputs[110] == 0.
+  if veto == 'none':
+    assert outputs[115] == pytest.approx(.00045)
+    assert outputs[116]-outputs[115] == pytest.approx(.00135)
+  else:
+    assert outputs[116]-outputs[115] <= .00045001

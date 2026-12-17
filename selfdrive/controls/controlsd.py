@@ -890,14 +890,20 @@ class Controls:
     if getattr(self.LaC, 'return_limit', None) is not None:
       limited, paired, aligned = True, False, False
       self.starpilot_path_recovery.feedback.can_keep_observation = False
-    clearance_allowed = (valid and lateral_active and not fault and now < getattr(self, 'no_junction_until', 0.) and
+    clearance_allowed = (valid and lateral_active and not fault and CS.vEgo >= 5. and now < getattr(self, 'no_junction_until', 0.) and
                          CS.gearShifter == 'drive' and not (CS.leftBlindspot or CS.rightBlindspot) and
                          localizer_ready(self.sm, now))
+    # Only ordinary two-line centering can qualify at walking speeds.
+    # Single-line and wide-lane logic still require the junction check.
+    traffic_centering = (2. <= CS.vEgo < 5. and valid and lateral_active and not fault and
+                         getattr(CS, 'gearShifter', None) == 'drive' and not (CS.leftBlindspot or CS.rightBlindspot) and
+                         not (CS.standstill or CS.gasPressed or CS.brakePressed) and localizer_ready(self.sm, now))
     result = self.starpilot_path_recovery.update(
       model, speed=CS.vEgo, curvature=model.action.desiredCurvature, now=now,
       model_time=self.sm.logMonoTime['modelV2'] * 1e-9, model_valid=valid,
       enabled=recovery_enabled(self.CP, self.LaC, self.frogpilot_toggles),
-      active=lateral_active and CS.vEgo >= 5. and not CS.brakePressed,
+      active=lateral_active and (CS.vEgo >= 5. or traffic_centering) and not CS.brakePressed,
+      traffic_centering=traffic_centering,
       override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited, conditional=True,
       matched_output=paired, clearance_allowed=clearance_allowed,
       confidence_pct=getattr(self, "lane_confidence_pct", 90),
