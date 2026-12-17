@@ -145,3 +145,94 @@ def test_moving_buffer_fades_with_the_stopping_distance_difference(tmp_path):
     lead.vLead = 5. + lead.vRel
   allowance, brake, release = lp.traffic_history_weights((a, b), 5., 1., 0., 0.)
   assert 0. < allowance < 2. and brake == release == 0.
+
+
+@pytest.mark.parametrize('case', ['opening', 'brief', 'supported', 'rising', 'repeat', 'switch', 'stale', 'steady', 'weak', 'close', 'far', 'braking',
+                                  'history', 'curve', 'stop', 'override', 'traffic', 'standard', 'relaxed'])
+def test_camry_rolling_pickup_requires_sustained_surplus(tmp_path, monkeypatch, case):
+  p, sm, flags = traffic_inputs(tmp_path, speed=16., gap=25., relative=.7, accel=.4)
+  sm['frogpilotCarState'].trafficMode = False
+  sm['frogpilotPlan'].trafficModeBlend = 0.
+  lead = sm['radarState'].leadTwo
+  sm['modelV2'].action.desiredAcceleration = .5 if case == 'supported' else .1
+  for i in range(4):
+    p.a_desired = .4 if i == 3 or case == 'rising' else .2
+    p.mpc.prev_a[:] = .4
+    if case == 'brief':
+      lead.aLeadK = .4 if i == 3 else 0.
+    if i == 3:
+      if case == 'switch': lead.radarTrackId += 1
+      if case == 'steady': lead.vRel, lead.vLead = 0., 16.
+      if case == 'weak': lead.modelProb = .8
+      if case == 'close': lead.dRel = 23.
+      if case == 'far': lead.dRel = 60.
+      if case == 'braking': lead.aLeadK = -.1
+      if case == 'history': p.mpc.prev_a[3] = -.1
+      if case == 'curve': sm['modelV2'].action.desiredCurvature = .003
+      if case == 'stop': sm['modelV2'].action.shouldStop = True
+      if case == 'override': sm['carState'].brakePressed = True
+      if case == 'traffic': sm['frogpilotCarState'].trafficMode = True
+      if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+    history = p.mpc.prev_a.copy()
+    index = {'repeat': 2, 'stale': 5}.get(case, i) if i == 3 else i
+    plan(p, sm, flags, monkeypatch, index)
+    delta = p.mpc.params[:, 3] - history
+    if i == 3 and case == 'opening':
+      assert 0.05 < delta.max() <= .067501
+      assert delta.min() == 0. and delta[0] == 0.
+      assert not np.any(delta[lp.T_IDXS_MPC >= 2.])
+    else:
+      assert delta.max() <= 1e-6
+
+
+def test_camry_rolling_closure_requires_existing_braking_and_matched_leads(tmp_path):
+  _, sm, _ = traffic_inputs(tmp_path, speed=16., gap=19., relative=-2., accel=-.7)
+  leads = sm['radarState'].leadOne, sm['radarState'].leadTwo
+  for lead in leads:
+    lead.aLeadK = -1.5
+  assert lp.rolling_brake_preview(leads, 16., 1., -.7, -.1) == pytest.approx(.7)
+  assert lp.rolling_brake_preview(leads, 16., 1., -.7, -.7) == pytest.approx(2.2)
+  for lead in leads:
+    lead.dRel = 24.
+  assert lp.rolling_brake_preview(leads, 16., 1., -.7, -.7) <= .7
+  leads[1].dRel = 18.
+  assert lp.rolling_brake_preview(leads, 16., 1., -.7, -.7) == 0.
+
+
+@pytest.mark.parametrize('case', ['closing', 'switch', 'early', 'outside', 'conflict', 'stop', 'standard', 'relaxed'])
+def test_camry_rolling_traffic_only_advances_existing_braking(tmp_path, monkeypatch, case):
+  p, sm, flags = traffic_inputs(tmp_path, speed=11., gap=11., relative=-1.4, accel=-1.)
+  a, b = sm['radarState'].leadOne, sm['radarState'].leadTwo
+  a.aLeadK = b.aLeadK = -.65
+  sm['modelV2'].action.desiredAcceleration = -1.9
+  plan(p, sm, flags, monkeypatch, 0)
+  assert not p.traffic_preview[0]
+  if case == 'switch': b.radarTrackId += 1
+  if case == 'outside': a.dRel = b.dRel = 15.
+  if case == 'conflict': b.vRel = 1.
+  if case == 'stop': sm['modelV2'].action.shouldStop = True
+  if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+  p.a_desired = -.2 if case == 'early' else -1.
+  p.mpc.prev_a[:] = -2.
+  plan(p, sm, flags, monkeypatch, 1)
+  if case == 'closing':
+    assert p.traffic_preview[0] == pytest.approx(1.25)
+    np.testing.assert_allclose(p.mpc.params[:, 3], -2.)
+  else:
+    assert p.traffic_preview[0] <= lp.TRAFFIC_LEAD_MAX_DECEL
+
+
+def test_camry_rolling_bias_fades_with_headway_and_cruise_room(tmp_path):
+  _, sm, _ = traffic_inputs(tmp_path, speed=16., gap=25., relative=.7, accel=.4)
+  leads = sm['radarState'].leadOne, sm['radarState'].leadTwo
+  assert lp.rolling_opening_weight(leads, 16., 1., 22.) == 1.
+  assert lp.rolling_opening_weight(leads, 16., 1., 16.) == 0.
+  other = leads[1]
+  other.dRel = 23.25
+  assert 0. < lp.rolling_opening_weight(leads, 16., 1., 22.) < 1.
+  other.dRel = 22.95
+  assert lp.rolling_opening_weight(leads, 16., 1., 22.) == 0.
+  other.dRel = 38.
+  assert lp.rolling_opening_weight(leads, 16., 1., 22.) == 0.
+  other.dRel, other.aLeadK = 25., -.1
+  assert lp.rolling_opening_weight(leads, 16., 1., 22.) == 0.

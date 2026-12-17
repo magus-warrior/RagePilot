@@ -314,6 +314,15 @@ def rolling_brake_preview(leads, speed, follow, model_accel, planned):
       weight *= interp(room, [-3., 0.], [1., 0.])
       weight *= interp(-lead.aLeadK, [.15, .45], [0., 1.])
       rapid = weight * min(-model_accel, .35 * closing - lead.aLeadK)
+      # Once braking is underway the model can lag a sustained radar
+      # slowdown. Let the existing paired, rate-limited preview follow
+      # measured closure within the full stopping differential.
+      if (planned < -.3 and -3. < lead.aLeadK < -.8 and closing > 1.1
+          and lead.dRel < speed * follow + STOP_DISTANCE + 1.):
+        sustained = rolling * interp(closing, [1.1, 1.6], [0., 1.])
+        sustained *= interp(lead.dRel - speed * follow - STOP_DISTANCE, [0., 1.], [1., 0.])
+        sustained *= interp(-lead.aLeadK, [.8, 1.2, 2.7, 3.], [0., 1., 1., 0.])
+        rapid = max(rapid, weight * sustained * (.35 * closing - lead.aLeadK))
     preview = min(preview, max(rapid, rolling * max(lift, braking * urgency)))
   return preview
 
@@ -393,6 +402,27 @@ def rolling_surplus(leads, speed, follow, planned, measured, model_accel):
     easing = min(easing, interp(room, [0., 2.], [0., 1.]) * interp(motion, [-.5, 0.], [0., 1.])
                  * interp(lead.aLeadK, [-1., -.5], [0., 1.]))
   return pickup, easing
+
+
+def rolling_opening_weight(leads, speed, follow, cruise):
+  """Scale the pickup gain by StarPilot's tracked-lead bias, after rolling_surplus validates the returns."""
+  if not 12. <= speed < 22. or not leads[0].status:
+    return 0.
+  # Use the full buffer, with no credit for future lead acceleration.
+  reference = speed * follow + STOP_DISTANCE
+  weight = 1.
+  for lead in leads:
+    if not lead.status:
+      continue
+    if not (lead.vRel > .2 and lead.vLead > speed + .2 and lead.aLeadK >= .05):
+      return 0.
+    # Fade in with spare headway and back out before a distant lead.
+    # One metre of bias gives full weight. Never shift the measured lead.
+    bias = get_tracked_lead_catchup_bias(speed, lead.dRel, reference, 0., v_cruise=cruise, y_rel=lead.yRel,
+                                         speed_range=(12., 14.), min_headway_margin=.06, full_headway_margin=.09,
+                                         fade_margins=(.6, 1.), bias_gain=1., bias_cap=1.)
+    weight = min(weight, bias)
+  return weight
 
 
 def freeway_gap_adjustments(leads, speed):
@@ -597,7 +627,12 @@ def traffic_history_weights(leads, speed, follow, accel, model_accel, *, planned
     return 0., 0., 0.
   reduction = max(0., STOP_DISTANCE - TRAFFIC_MOVING_BUFFER)
   allowance = reduction
-  braking, release = TRAFFIC_LEAD_MAX_DECEL, 1.
+  # A short, shrinking gap can keep losing range after braking starts.
+  # In that case allow a paired cue above the ordinary traffic preview.
+  closing_limit = 0.
+  if follow == 1. and planned < -.4 and accel < -.2 and model_accel < -1. and 7. < speed < 14.:
+    closing_limit = min(1.9, -planned + .25)
+  braking, release = max(TRAFFIC_LEAD_MAX_DECEL, closing_limit), 1.
   easing = 0.
   surplus = reduction
   if -1.5 <= planned < -.25 and -1.8 < accel < -.25 and model_accel > -.55:
@@ -646,7 +681,12 @@ def traffic_history_weights(leads, speed, follow, accel, model_accel, *, planned
     closing = -max(lead.vRel, lead.vLead - speed)
     approach = (interp(closing, [.5, 1.25], [0., 1.]) * interp(room, [0., 2.], [1., 0.])
                 * interp(lead.aLeadK, [-.35, -.1], [1., 0.]))
-    braking = min(braking, approach * min(TRAFFIC_LEAD_MAX_DECEL, max(0., -model_accel), max(0., .35*closing-lead.aLeadK)))
+    cue = approach * min(TRAFFIC_LEAD_MAX_DECEL, max(0., -model_accel), max(0., .35*closing-lead.aLeadK))
+    if closing_limit and lead.dRel < speed * follow + TRAFFIC_MOVING_BUFFER and lead.aLeadK < -.25 and closing > .7:
+      weight = interp(-room, [2., 4.], [0., 1.]) * interp(closing, [.7, 1.2], [0., 1.])
+      weight *= interp(-lead.aLeadK, [.25, .5], [0., 1.])
+      cue = max(cue, weight * min(closing_limit, -model_accel, closing - lead.aLeadK))
+    braking = min(braking, cue)
     # The lead can finish slowing before the old braking plan catches up.
     # Fade if even mild closure is projected over the next second.
     projected = delta + min(0., lead.aLeadK)
@@ -1185,21 +1225,34 @@ class LongitudinalPlanner:
              for k in ('carState', 'controlsState', 'carControl', 'frogpilotCarState', 'frogpilotPlan', 'modelV2', 'radarState')):
         leads = self.lead_one, self.lead_two
         tracks = tuple(freeway_radar_track(lead) for lead in leads)
-        pickup, easing = rolling_surplus(leads, max(v_ego, self.v_desired_filter.x), mpc_headway,
+        tracking_speed = max(v_ego, self.v_desired_filter.x)
+        pickup, easing = rolling_surplus(leads, tracking_speed, mpc_headway,
                                         self.a_desired, cs.aEgo, model.action.desiredAcceleration)
         if traffic_blend or sm['frogpilotCarState'].trafficMode:
           pickup = 0.
         paired = prior and prior[1] == tracks and 0 < radar_time-prior[0] <= 100_000_000
         started = prior[4] if paired and pickup and prior[2] else radar_time
-        self.surplus_radar = radar_time, tracks, pickup, easing, started
+        opening = 0.
+        # Supplement a lagging forecast. Avoid stacking pickup when the
+        # model already requests as much acceleration as the current plan.
+        # Start only while response is mild. Let a confirmed pickup
+        # continue through the existing taper on the same opening track.
+        if (pickup and 0. <= model.action.desiredAcceleration < self.a_desired
+            and (self.a_desired < .30 or (paired and prior[5] > 0.))):
+          opening = rolling_opening_weight(leads, tracking_speed, mpc_headway, v_cruise)
+        self.surplus_radar = radar_time, tracks, pickup, easing, started, opening
         if paired and easing and not pickup:
           release_weight = max(release_weight, .18 * min(easing, prior[3]))
         if (paired and pickup and radar_time-started >= 150_000_000 and not opening_weight
             and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.)):
           room = min(pickup, prior[2])
           history = self.mpc.prev_a
-          ceiling = min(.10*room, self.model_accel_limits[1])
-          advance = np.clip(ceiling-history, 0., .01*room)
+          # The steady-gap ceiling can already be below the current plan
+          # as the lead pulls away. Use the larger gain only on consecutive
+          # opening observations with surplus beyond the full stopping gap.
+          weight = min(opening, prior[5])
+          ceiling = min((.10 + .25 * weight) * room, self.model_accel_limits[1])
+          advance = np.clip(ceiling - history, 0., (.01 + .0125 * weight) * room)
           ramp = np.interp(T_IDXS_MPC, [0., .4, 1., 2.], [0., 1., 1., 0.])
           if np.any(ramp*advance):
             self.mpc.prev_a = history + ramp*advance
