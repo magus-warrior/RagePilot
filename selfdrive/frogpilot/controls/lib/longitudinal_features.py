@@ -168,17 +168,24 @@ class TrafficLeadDeparture:
     ids = {lead.radarTrackId for lead in active}
     target = self.MAX_CREEP_ACCEL
     if previous is not None:
-      stamp, tracks, distance, velocity, last = previous
+      stamp, tracks, distance, velocity, last, previous_plan = previous
       elapsed = (self.last_sample-stamp)*1e-9
       if (0. < elapsed <= .1 and not ids.isdisjoint(tracks) and
           0. <= gap-distance <= .4 and 0. <= speed-velocity <= .4):
-        # Keep the extra request within two normal Toyota rate-limit
+        # Keep the ordinary request within two normal Toyota rate-limit
         # steps. Taper back to the planner before the time limit.
         remaining = 1.6 - (self.last_sample-self.first_sample)*1e-9
         rise = 1.5*elapsed if gap > distance and speed > velocity else 0.
-        target = min(1.25, last+rise, .5+(gap-4.5), .5+.8*(speed-.8),
+        # Follow a rising positive plan when the lead is accelerating
+        # away. Keep the same distance, absolute and time bounds.
+        pulling = (rise > 0. and gap >= 5. and speed >= 1. and planned_accel > previous_plan and planned_accel >= .35
+                   and min(lead.aLeadK for lead in active) >= .9)
+        if pulling:
+          rise = min(.10, 2.*elapsed)
+        speed_limit = .5 + .8*(speed-.8)
+        target = min(1.25, last+rise, .5+(gap-4.5), speed_limit,
                      max(self.MAX_CREEP_ACCEL, planned_accel)+min(.20, remaining))
-    self.launch_sample = self.last_sample, ids, gap, speed, target
+    self.launch_sample = self.last_sample, ids, gap, speed, target, planned_accel
     return target if target > self.MAX_CREEP_ACCEL else None
 
   @staticmethod

@@ -38,14 +38,36 @@ def get_max_accel_ramp_off(max_accel, v_cruise, v_ego, *, clear_sport=False):
 def get_max_allowed_accel(v_ego):
   return float(np.interp(v_ego, [0., 5., 20.], [4.0, 4.0, 2.0]))  # ISO 15622:2018
 
+def opening_follow_limit(speed, cruise, radar, model, profile_limit):
+  """Include measured opening speed in the Human Acceleration lead estimate."""
+  if not (24. <= speed <= 33. and speed + 4. < cruise <= 42. and radar.leadOne.status
+          and not radar.radarErrors and model.meta.turnDirection == 'none'
+          and abs(model.action.desiredCurvature) * speed**2 < .4 and model.action.desiredAcceleration > .15):
+    return profile_limit
+  weight = min(1., (cruise-speed-4.) / 2., (model.action.desiredAcceleration-.15) / .15)
+  for lead in (radar.leadOne, radar.leadTwo):
+    if not lead.status:
+      continue
+    if not (lead.radar and lead.radarTrackId >= 0 and .95 <= lead.modelProb <= 1. and abs(lead.yRel) <= 1.
+            and speed + 12. < lead.dRel < 90. and 0. < lead.vRel < 5.
+            and abs(lead.vLead-speed-lead.vRel) <= .3 and 0. <= lead.aLeadK < 2.):
+      return profile_limit
+    weight = min(weight, (lead.dRel-speed-12.) / 5., max(0., min(lead.vRel, lead.vLead-speed) / 1.5))
+  # The resolved cruise target and the steering-dependent limit still
+  # apply. Do not add to a higher request from an accelerating lead.
+  return max(profile_limit, get_max_accel_sport(speed) + .45 * weight)
+
+
 class FrogPilotAcceleration:
   def __init__(self, FrogPilotPlanner):
     self.frogpilot_planner = FrogPilotPlanner
 
     self.max_accel = 0
     self.min_accel = 0
+    self.opening_sample = None
 
-  def update(self, frogpilotCarState, v_ego, frogpilot_toggles, *, clear_cruise=False):
+  def update(self, frogpilotCarState, v_ego, frogpilot_toggles, *, clear_cruise=False, opening=None):
+    previous, self.opening_sample = self.opening_sample, None
     eco_gear = frogpilotCarState.ecoGear
     sport_gear = frogpilotCarState.sportGear
 
@@ -73,6 +95,14 @@ class FrogPilotAcceleration:
       if self.frogpilot_planner.frogpilot_following.following_lead:
         normal_max_accel = float(np.clip(self.frogpilot_planner.lead_one.aLeadK, normal_max_accel,
                                          get_max_allowed_accel(v_ego)))
+      if opening is not None and frogpilot_toggles.acceleration_profile == 2 and not frogpilot_toggles.map_acceleration:
+        radar, model = opening
+        limit = opening_follow_limit(v_ego, self.frogpilot_planner.v_cruise, radar, model, normal_max_accel)
+        if limit > normal_max_accel and radar.mdMonoTime > 0:
+          tracks = tuple(lead.radarTrackId for lead in (radar.leadOne, radar.leadTwo) if lead.status)
+          self.opening_sample = radar.mdMonoTime, tracks, limit
+          if previous and previous[1] == tracks and 0 < radar.mdMonoTime-previous[0] <= 100_000_000:
+            normal_max_accel = max(normal_max_accel, min(limit, previous[2]))
       normal_max_accel = min(get_max_accel_low_speeds(normal_max_accel, self.frogpilot_planner.v_cruise),
                              normal_max_accel)
       clear_sport = clear_cruise and frogpilot_toggles.acceleration_profile == 2 and not frogpilot_toggles.map_acceleration

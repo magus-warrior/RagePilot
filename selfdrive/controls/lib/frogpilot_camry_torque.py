@@ -234,9 +234,17 @@ class FrogPilotCamryTorque(LatControl):
     # At city speeds the low-speed gain amplifies small wheel and model
     # increments. On a nearly straight road they can trip the steering
     # feedback check on each new model frame and reset a centering ramp.
+    # Keep the two-tick model smoothing through a steady, two-line
+    # bend only when the request follows or unwinds the model curvature.
+    base = getattr(getattr(model_data, 'action', None), 'desiredCurvature', 0.)
+    probs = getattr(model_data, 'laneLineProbs', ())
+    gentle = (22. <= CS.vEgo <= 35. and len(probs) >= 3 and .90 <= probs[1] <= 1. and .90 <= probs[2] <= 1.
+              and not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True))
+              and base is not None and desired_curvature*base > 0. and abs(desired_curvature) <= abs(base)
+              and abs(base) <= .0015 and abs(base)*CS.vEgo**2 <= 1.)
     steady = (active and 2. <= CS.vEgo <= 35. and not curvature_limited and
               getattr(CS, 'canValid', False) and not (CS.steerFaultTemporary or CS.steerFaultPermanent) and
-              abs(desired_curvature)*CS.vEgo**2 <= (.5 if CS.vEgo >= 22. else .25) and abs(getattr(CS, 'steeringRateDeg', math.inf)) <= 6. and
+              (gentle or abs(desired_curvature)*CS.vEgo**2 <= (.5 if CS.vEgo >= 22. else .25)) and abs(getattr(CS, 'steeringRateDeg', math.inf)) <= 6. and
               not (CS.steeringPressed or self.driver_hold_frames or self.return_limit is not None) and
               not (CS.leftBlinker or CS.rightBlinker or CS.brakePressed or CS.gasPressed) and
               model_data is not None and str(model_data.meta.laneChangeState) == 'off' and str(model_data.meta.turnDirection) == 'none')

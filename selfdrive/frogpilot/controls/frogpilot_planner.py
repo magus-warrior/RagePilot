@@ -213,21 +213,27 @@ class FrogPilotPlanner:
     if starpilot_active and controlsState.enabled:
       # Restrict the later Sport taper to unobstructed, normal Aggressive cruise.
       # Curve, sign and stop controllers have already resolved the target.
-      clear_cruise = (cruise_inputs_valid and not radarless_model and carControl is not None and carControl.longActive
+      clear_road = (cruise_inputs_valid and not radarless_model and carControl is not None and carControl.longActive
                       and controlsState.personality == log.LongitudinalPersonality.aggressive
                       and not (controlsState.experimentalMode or controlsState.forceDecel or self.cem.experimental_mode
                                or self.cem.stop_light_detected or self.frogpilot_vcruise.forcing_stop or self.model_stopped)
                       and carState.canValid and carState.gearShifter == 'drive' and not carState.standstill
                       and not (carState.gasPressed or carState.brakePressed or carState.brakeHoldActive or carState.parkingBrake
                                or carState.leftBlinker or carState.rightBlinker or frogpilotCarState.forceCoast)
-                      and not (radarState.leadOne.status or radarState.leadTwo.status or self.tracking_lead
-                               or self.frogpilot_following.following_lead or self.frogpilot_following.traffic_mode_blend
+                      and not (self.frogpilot_following.traffic_mode_blend
                                or frogpilotCarState.trafficMode or self.road_curvature_detected)
                       and modelData.meta.laneChangeState == 'off' and modelData.action.longitudinalValid
                       and not modelData.action.shouldStop and math.isfinite(modelData.action.desiredAcceleration)
-                      and modelData.action.desiredAcceleration >= 0. and 10. <= v_ego < self.v_cruise <= 35.
+                      and modelData.action.desiredAcceleration >= 0. and 10. <= v_ego < self.v_cruise
                       and abs(self.v_cruise - v_cruise) < .01)
-      self.frogpilot_acceleration.update(frogpilotCarState, v_ego, frogpilot_toggles, clear_cruise=clear_cruise)
+      clear_cruise = (clear_road and self.v_cruise <= 35. and not (radarState.leadOne.status or radarState.leadTwo.status
+                      or self.tracking_lead or self.frogpilot_following.following_lead))
+      opening = None
+      if (clear_road and 24. <= v_ego <= 33. and self.tracking_lead and self.frogpilot_following.t_follow == 1.
+          and not carState.steeringPressed and controlsState.longControlState == 'pid'
+          and carState.aEgo > 0. and carControl.actuators.accel > 0.):
+        opening = radarState, modelData
+      self.frogpilot_acceleration.update(frogpilotCarState, v_ego, frogpilot_toggles, clear_cruise=clear_cruise, opening=opening)
 
     self.update_navigation_trial(carState, controlsState, frogpilotCarState, frogpilotNavigation, carControl,
                                  frogpilot_toggles, navigation_age_s, navigation_valid, navigation_service_alive,

@@ -554,3 +554,39 @@ def test_confirmed_launch_holds_when_lead_stops_again_before_wheel_motion(traffi
     lead.dRel += .05
     plan = step(frame)
   assert not plan.shouldStop and plan.aTarget >= .5 and plan.allowThrottle
+
+
+@pytest.mark.parametrize('case', ['duplicate', 'slower', 'unmatched', 'closer', 'no_vision', 'braking', 'bad_speed'])
+def test_crawl_departure_checks_both_returns_before_easing_brakes(case):
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import crawl_departure_weight
+
+  a = SimpleNamespace(status=True, radar=True, radarTrackId=826, modelProb=.99, dRel=6.72, yRel=.05,
+                      vLead=1.52, vRel=.92, aLeadK=.35)
+  b = SimpleNamespace(**vars(a))
+  b.radarTrackId, b.modelProb = 608, 0.
+  if case == 'slower': b.vLead = .4
+  if case == 'unmatched': b.yRel = 1.3
+  if case == 'closer': b.dRel = 6.2
+  if case == 'no_vision': a.modelProb = .85
+  if case == 'braking': b.aLeadK = -.05
+  if case == 'bad_speed': b.vRel = float('nan')
+  for leads in ((a, b), (b, a)):
+    weight = crawl_departure_weight(leads, .6, .51, -.6, .5, -.25)
+    assert (weight > 0.) == (case == 'duplicate')
+    assert not crawl_departure_weight(leads, 0., .51, -.6, .5, -.25)
+    assert not crawl_departure_weight(leads, .6, .51, -.6, -.2, -.25)
+
+
+def test_rising_departure_remains_within_existing_planner_margin():
+  departure = TrafficLeadDeparture()
+  lead = SimpleNamespace(status=True, radar=True, radarTrackId=4, modelProb=.99, dRel=5., yRel=0.,
+                         vLead=1.1, vRel=1.1, aLeadK=1.)
+  for i in range(9):
+    lead.dRel, lead.vLead, lead.vRel = 5.+i*.08, 1.1+i*.05, 1.1+i*.05
+    departure.update(allowed=True, standstill=True, speed=0., leads=[lead], radar_time=1_000_000_000+i*50_000_000)
+    target = departure.confirmed_launch(True, [lead], .25+.03*i)
+    if i < 7:
+      assert target is None
+    else:
+      assert target == pytest.approx(.5+(i-6)*.10)
+      assert target <= .700001

@@ -54,10 +54,11 @@ class Observation:
   highway_bias: bool = False
   midpoint: bool = False
   path_consistent: bool = False
+  measured_midpoint: bool = False
 
 
 class PathRecovery:
-  VERSION = 31
+  VERSION = 32
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -250,6 +251,12 @@ class PathRecovery:
           samples.clear()
         samples.append((obs.model_time, obs.lane_offset, obs.lane_width))
       ready = len(samples) >= frames and obs.model_time-samples[0][0] >= duration-1e-6
+      # The independent two-line history can span a change from path
+      # guidance to midpoint. Recheck both boundaries and the return
+      # before starting from zero, never carry a command through a pause.
+      if (obs.measured_midpoint and obs.track_lane and obs.path_consistent and path_agrees
+          and not (outside or obs.traffic_centering or obs.wide_target_left_m or skipped)):
+        ready = True
       # A gradual width change invalidates the midpoint history. Keep
       # an existing ordinary correction only if the independent path has
       # supported it for a full second. Never bridge a jump or a pause.
@@ -1123,6 +1130,9 @@ class ModelPathRecovery:
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
       highway_bias=highway_bias, midpoint=midpoint, path_consistent=self.corridor_condition == 'consistent',
       traffic_centering=traffic_centering, early_allowed=(traffic_centering or clearance_allowed) and matched_output,
+      measured_midpoint=(geometry.strong_corridor and self.feedback.fresh_return and
+                         (persistent or (strong_confirmed and geometry.confidence >= .90
+                                         and (self.strong_lane.last_dip is None or frame-self.strong_lane.last_dip >= 8)))),
       strong_confirmed=strong_confirmed or rechecked or persistent_ready,
       verified_frame=verified if midpoint else ((verified and (strong_confirmed or persistent_ready)) or traffic_verified),
       keep_early_measurement=(strong_allowed or traffic_centering) and tracking_gap and paused,

@@ -255,3 +255,49 @@ def test_freeway_unchanged_positive_plan_preserves_moving_reference(tmp_path, mo
     adjusted = max(-p.mpc.yref[:, 0] * (speed + 10.))
     assert bool(adjusted > base + 1e-5) == (frame == 1 and case in ('coasting', 'no_advance'))
     assert bool(np.any(p.mpc.params[:, 3] > original)) == (frame == 1 and case == 'advancing')
+
+
+@pytest.mark.parametrize('case', ['clear', 'close', 'slower', 'braking', 'stale', 'cut', 'curve', 'model', 'radar'])
+def test_opening_sport_limit_requires_two_consistent_radar_frames(case):
+  from openpilot.selfdrive.frogpilot.controls.lib.frogpilot_acceleration import FrogPilotAcceleration, get_max_accel_sport
+
+  fp = SimpleNamespace(v_cruise=37., frogpilot_following=SimpleNamespace(following_lead=False))
+  accel = FrogPilotAcceleration(fp)
+  flags = SimpleNamespace(acceleration_profile=2, deceleration_profile=0, map_acceleration=False,
+                          human_acceleration=True, map_deceleration=False, toadpilot_responsive_takeoff=True)
+  fc = SimpleNamespace(ecoGear=False, sportGear=False, forceCoast=False)
+  lead = SimpleNamespace(status=True, radar=True, radarTrackId=23, dRel=55., yRel=0., vLead=30.,
+                         vRel=2., aLeadK=.4, modelProb=.99)
+  radar = SimpleNamespace(leadOne=lead, leadTwo=SimpleNamespace(status=False), radarErrors=[], mdMonoTime=1_000_000_000)
+  model = SimpleNamespace(meta=SimpleNamespace(turnDirection='none'),
+                          action=SimpleNamespace(desiredAcceleration=.4, desiredCurvature=.0001))
+  base = get_max_accel_sport(28.)
+  accel.update(fc, 28., flags, opening=(radar, model))
+  assert accel.max_accel == base
+  radar.mdMonoTime += 0 if case == 'stale' else 50_000_000
+  if case == 'cut': lead.radarTrackId += 1
+  if case == 'close': lead.dRel = 17.
+  if case == 'slower': lead.vLead, lead.vRel = 27., -1.
+  if case == 'braking': lead.aLeadK = -.3
+  if case == 'curve': model.action.desiredCurvature = -.002
+  if case == 'model': model.action.desiredAcceleration = -.1
+  if case == 'radar': radar.radarErrors = ['fault']
+  accel.update(fc, 28., flags, opening=(radar, model))
+  assert (accel.max_accel > base) == (case == 'clear')
+  accel.update(fc, 28., flags)
+  assert accel.max_accel == base
+
+
+def test_rolling_surplus_uses_limiting_lead_and_full_closing_distance():
+  lead = SimpleNamespace(status=True, radar=True, radarTrackId=2, dRel=39., yRel=.1, vLead=29.,
+                         vRel=0., aLeadK=0., modelProb=.99)
+  other = SimpleNamespace(**vars(lead))
+  assert lp.rolling_surplus((lead, other), 29., 1., .1, 0., .05) == (4., 0.)
+  other.dRel = 17.
+  assert lp.rolling_surplus((lead, other), 29., 1., .1, 0., .05) == (0., 0.)
+  other.dRel, other.vLead, other.vRel = 36., 28.8, -.2
+  assert lp.rolling_surplus((lead, other), 29., 1., .1, 0., .05) == (0., 0.)
+  lead.dRel, lead.vLead, lead.vRel = 18., 9., .5
+  assert lp.rolling_surplus((lead,), 8.5, 1., -1.8, -2., -1.) == (0., 1.)
+  lead.aLeadK = -2.
+  assert lp.rolling_surplus((lead,), 8.5, 1., -1.8, -2., -1.) == (0., 0.)

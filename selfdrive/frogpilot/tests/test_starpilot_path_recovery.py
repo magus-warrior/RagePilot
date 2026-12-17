@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 31
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 32
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1832,3 +1832,70 @@ def test_midpoint_feedback_shares_only_small_steady_model_increases(side, speed,
   else:
     assert ff == pytest.approx(0. if veto == 'inactive' else .07)
     assert ctrl.base_demand is None and ctrl.rebound.last_demand is None
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('veto', ['none', 'blocked', 'driver', 'blink', 'jump', 'lost'])
+def test_midpoint_reuses_only_measured_two_line_bias_on_bend_exit(side, veto):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=.32*side, path_bias=-.23*side)
+  # The near boundaries support lane tracking throughout. The inside
+  # bend initially disagrees with their radius, then flattens.
+  for line in [*m.laneLines, m.position]:
+    line.y = [y-.5*side*.00042*x*x for x, y in zip(line.x, line.y)]
+  for i in range(40):
+    paired_step(r, m, i, speed=24., curvature=-side*.0012, lane_first=True)
+  if veto == 'jump':
+    for line in [*m.laneLines, m.position]:
+      line.y = [y+.12*side for y in line.y]
+  if veto == 'lost':
+    m.laneLineProbs[2] = .32
+  k = -side*.0007
+  value = paired_step(r, m, 40, speed=24., curvature=k, lane_first=True,
+                      blocked=veto == 'blocked', override=veto == 'driver', blinker=veto == 'blink')
+  if veto == 'none':
+    assert r.status['centering_reference'] == 'midpoint'
+    assert 0. < (value-k)*side*24.**2 <= .000451
+  else:
+    assert value == k
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('veto', ['none', 'unwind', 'tighten', 'blind', 'weak', 'driver', 'turn', 'clip', 'larger', 'rate'])
+def test_camry_bend_filter_requires_steady_verified_lines_and_no_tightening(side, veto):
+  from openpilot.selfdrive.frogpilot.tests.test_frogpilot_camry_steering import controller
+
+  speed = 25.
+  ctrl = controller()
+  ctrl.update_live_torque_params(2., 0., 0.)
+  cs = NS(vEgo=speed, canValid=True, steeringPressed=False, steeringTorque=0., gearShifter='drive',
+          steeringAngleDeg=side*2., steeringRateDeg=0., leftBlindspot=False, rightBlindspot=False,
+          leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, standstill=False,
+          steerFaultTemporary=False, steerFaultPermanent=False)
+  m = model(offset=side*.28, path_bias=0.)
+  m.action = NS(desiredCurvature=0.)
+  params = NS(roll=0., angleOffsetDeg=0.)
+  vm = NS(calc_curvature=lambda angle, v, roll: 0.)
+
+  def step(base, trim=0., check=False):
+    m.action.desiredCurvature = side*base/speed**2
+    _, _, state = ctrl.update(True, cs, vm, params, True,
+                              side*(base+trim)/speed**2, check and veto == 'clip', .42, None, m, None)
+    return side*state.f
+
+  assert step(.72) == pytest.approx(.72)
+  if veto == 'blind': cs.leftBlindspot = True
+  if veto == 'weak': m.laneLineProbs[1] = .75
+  if veto == 'driver': cs.steeringPressed = True
+  if veto == 'turn': m.meta.turnDirection = 'left'
+  if veto == 'rate': cs.steeringRateDeg = 7.
+  base = 1.1 if veto == 'larger' else .74
+  trim = {'unwind': -.01, 'tighten': .01}.get(veto, 0.)
+  ff = step(base, trim, True)
+  if veto in ('none', 'unwind'):
+    assert ff == pytest.approx(.73+trim)
+    assert step(base, trim) == pytest.approx(base+trim)
+  else:
+    assert ff == pytest.approx(base+trim)
+    assert ctrl.base_demand is None
