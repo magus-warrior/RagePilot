@@ -57,7 +57,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 28
+  VERSION = 29
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -229,10 +229,12 @@ class PathRecovery:
       # Keep an already supported ordinary correction through a gentle
       # turn. A sharper bend still needs the full second of lane evidence.
       early_turn = obs.track_lane and obs.strong_confirmed and path_agrees and obs.early_allowed
-      if obs.traffic_centering:
-        frames, duration = 13, .60
-      elif bend and not (early_turn or (self.confirmed and obs.track_lane and path_agrees)):
+      if bend and not obs.traffic_centering and not (early_turn or (self.confirmed and obs.track_lane and path_agrees)):
         frames, duration = 21, 1.
+      elif obs.traffic_centering or obs.confidence < .90:
+        # At the selected confidence floor, require the longer sequence
+        # of measured lane positions instead of discarding the whole run.
+        frames, duration = self.EARLY_FRAMES, self.EARLY_SECONDS
       else:
         frames, duration = 8, .35
       if fresh_frame:
@@ -243,7 +245,8 @@ class PathRecovery:
           self.path_since = None
         elif self.path_since is None:
           self.path_since = obs.model_time
-        if jump or any(abs(obs.lane_width-width) > .15 for _, _, width in samples):
+        width_tolerance = .10 if obs.confidence < .90 else .15
+        if jump or any(abs(obs.lane_width-width) > width_tolerance for _, _, width in samples):
           samples.clear()
         samples.append((obs.model_time, obs.lane_offset, obs.lane_width))
       ready = len(samples) >= frames and obs.model_time-samples[0][0] >= duration-1e-6
@@ -324,7 +327,7 @@ class PathRecovery:
       rate = min(self.INITIAL_CURVATURE_RATE, 3.*accel_rate)
       if closing_distance > 0. and abs(target) < abs(self.trim):
         step = max(step, rate*dt)
-      elif obs.verified_frame and 0. < direction*self.trim < direction*target and lane_error >= .10:
+      elif obs.verified_frame and obs.confidence >= .90 and 0. < direction*self.trim < direction*target and lane_error >= .10:
         initial = min(.5*self.MAX_CURVATURE, (.028 if bend else .012)/obs.speed**2)
         step = max(step, min(rate*dt, initial-abs(self.trim)))
     self.trim += max(-step, min(step, target-self.trim))
@@ -466,7 +469,17 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     curves = (0., 0.)
     # Check the two painted boundaries independently of the predicted path.
     # A split, an opening, or inconsistent near and far shape is ambiguous.
-    clear_midpoint = (confidence >= .90 and max(uncertainty) <= .20 and
+    # Both probabilities already meet the selected confidence floor.
+    # In a narrow, nearly parallel corridor use the same uncertainty
+    # allowance as the established strong-corridor fit.
+    stable_width = 2.7 <= min(widths) and max(widths) <= 3.6 and spread <= .10
+    # Faded paint can be less certain than the other boundary. Only
+    # accept that pair with an independently precise opposite marking,
+    # a stable width and the longer midpoint history above. The actual
+    # positions of both lines still determine the midpoint.
+    asymmetric = (confidence < .90 and stable_width and
+                  any(prob >= .90 and std <= .18 for prob, std in zip(probabilities, uncertainty)))
+    clear_midpoint = ((max(uncertainty) <= (.25 if stable_width else .20) or asymmetric) and
                       min(widths) >= 2.7 and max(widths) <= 3.85 and spread <= .15 and
                       abs(slope) <= .04 and max(map(abs, biases)) <= .50 and
                       not any(b*offset > 0. and abs(b) > PathRecovery.DEAD_BAND_M for b in biases) and
@@ -871,15 +884,18 @@ class ModelPathRecovery:
                 and self.corridor_condition in ('consistent', 'path_crossing') and 0. <= now-model_time <= .10
                 and PathRecovery.turn_allowed(curvature, speed, geometry.lane_offset, geometry.lane_curvature))
     if midpoint and (abs(curvature) > PathRecovery.MAX_BASE_CURVATURE or abs(curvature)*speed**2 > .50):
-      midpoint = (geometry.lane_offset*curvature < 0. and abs(curvature)*speed**2 <= 1.5 and
+      midpoint = (geometry.confidence >= .90 and geometry.lane_offset*curvature < 0. and abs(curvature)*speed**2 <= 1.5 and
                   all(.5 <= k/curvature <= 2. for k in geometry.boundary_curvatures))
-    # Slow traffic cannot use single-line clearance, a selected side or
-    # the confidence slider to qualify weak geometry. A skipped frame,
-    # change of direction or jump restarts the visual confirmation.
+    # Require an initial 15 cm offset in slow traffic. Once confirmed,
+    # keep using the normal release band while the same lane converges.
+    # Never use the lower probability band for a single line or side.
     if traffic_centering:
+      converging = (midpoint and self.recovery.midpoint and self.recovery.confirmed and self.recovery.traffic_centering
+                    and geometry.lane_offset*self.recovery.evidence_direction > PathRecovery.CENTER_TARGET_M)
       active = (active and conditional and 2. <= speed < 5. and fresh and driver_time is not None and
-                geometry.confidence >= .90 and geometry.wide is None and abs(geometry.lane_offset) >= .15 and
-                (midpoint or (geometry.strong_corridor and self.corridor_condition == 'consistent' and abs(geometry.path_bias) >= .10)) and
+                geometry.wide is None and (abs(geometry.lane_offset) >= .15 or converging) and
+                (midpoint or (geometry.confidence >= .90 and geometry.strong_corridor and
+                              self.corridor_condition == 'consistent' and abs(geometry.path_bias) >= .10)) and
                 self.feedback.fresh_return and self.feedback.can_keep_observation and 0. <= now-model_time <= .10)
     # Navigation is a veto only. A reported junction cannot acquire or inherit a side.
     condition = 'consistent' if midpoint else self.corridor_condition

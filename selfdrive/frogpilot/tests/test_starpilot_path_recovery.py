@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 28
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 29
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1349,7 +1349,7 @@ def test_camry_crawl_requires_continuous_two_line_evidence(monkeypatch, side, ve
       if veto == 'stale': ctrl.sm.logMonoTime['modelV2'] -= 120000000
       if veto == 'localizer': ctrl.sm['liveLocationKalman'].deviceStable = False
       if veto == 'missing': ctrl.camry_driver_time = None
-      if veto == 'weak': m.laneLineProbs[1] = .89
+      if veto == 'weak': m.laneLineProbs[1] = .69
       if veto == 'wide': m.laneLines[2].y = [y+.5 for y in m.laneLines[2].y]
       if veto == 'opposite': m.position = model(offset=.28*side, path_bias=.24*side).position
       if veto == 'jump':
@@ -1553,7 +1553,7 @@ def test_lane_first_releases_on_ambiguity_or_lost_authority(case):
     value = paired_step(r, m, i, lane_first=True)
   assert value > 0.
   args = {}
-  if case == 'low_prob': m.laneLineProbs[1] = .89
+  if case == 'low_prob': m.laneLineProbs[1] = .69
   if case == 'uncertain': m.laneLineStds[2] = .3
   if case == 'edge':
     m.roadEdges, m.roadEdgeStds = [m.position], [.1]
@@ -1602,3 +1602,67 @@ def test_lane_first_gradual_width_drift_requires_independent_path_support(case):
       assert (request > 0.) == (case == 'supported')
       if case == 'supported':
         assert r.status['centering_reference'] == 'model'
+
+
+@pytest.mark.parametrize('speed', [3.5, 12., 27.])
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('weak', [1, 2])
+def test_midpoint_tracks_stable_faded_marking_at_selected_threshold(speed, side, weak):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r = ModelPathRecovery()
+  m = model(offset=side*.26, path_bias=0.)
+  m.laneLineStds[weak] = .30
+  args = dict(speed=speed, lane_first=True, traffic_centering=speed < 5., confidence_pct=70)
+  outputs = []
+  for i in range(160):
+    m.laneLineProbs[weak] = (.71, .86, .89)[(i//5) % 3]
+    outputs.append(side*paired_step(r, m, i, **args))
+  assert not any(outputs[:60])
+  assert min(outputs[60:]) > 0. and max(outputs) <= min(.0015, .12/speed**2) + 1e-12
+  assert r.status['centering_reference'] == 'midpoint'
+  m.laneLineProbs[weak] = .69
+  assert paired_step(r, m, 160, **args) == 0.
+
+
+@pytest.mark.parametrize('veto', ['slider', 'split', 'both_uncertain', 'jump', 'gap', 'override', 'feedback', 'missing',
+                                  'signal', 'turn', 'fault', 'age', 'wide', 'opposite'])
+def test_midpoint_faded_line_still_requires_consistent_geometry_and_steering(veto):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=.27, path_bias=0.)
+  m.laneLineProbs[2], m.laneLineStds[2] = .82, .31
+  args = dict(speed=3.5, lane_first=True, traffic_centering=True, confidence_pct=70)
+  for i in range(95):
+    last = paired_step(r, m, i, **args)
+  assert last > 0.
+  if veto == 'slider': args['confidence_pct'] = 85
+  if veto == 'split': m.laneLines[2].y[-4] += .2
+  if veto == 'both_uncertain': m.laneLineStds[1] = .30
+  if veto == 'jump': m.laneLines[2].y = [y+.12 for y in m.laneLines[2].y]
+  if veto == 'override': args['override'] = True
+  if veto == 'feedback': args['blocked'] = True
+  if veto == 'missing': m.laneLineProbs[2] = 0.
+  if veto == 'signal': args['blinker'] = True
+  if veto == 'turn': m.meta.turnDirection = 'left'
+  if veto == 'fault': args['valid'] = False
+  if veto == 'age': args['model_valid'] = False
+  if veto == 'wide': m.laneLines[2].y = [y+.5 for y in m.laneLines[2].y]
+  if veto == 'opposite': m.position = model(offset=.27, path_bias=.23).position
+  assert paired_step(r, m, 100 if veto == 'gap' else 95, **args) == 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_midpoint_crawl_finishes_return_through_acquisition_band(side):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r = ModelPathRecovery()
+  for i in range(130):
+    offset = .18 if i < 90 else .14 if i < 110 else .09 if i < 125 else .04
+    m = model(offset=side*offset, path_bias=0.)
+    m.laneLineProbs[1] = .84 if i >= 70 else .94
+    request = paired_step(r, m, i, lane_first=True, speed=3.5, traffic_centering=True, confidence_pct=70)
+    if 60 <= i < 125:
+      assert side*request > 0.
+    elif i >= 125:
+      assert request == 0.
