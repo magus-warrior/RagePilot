@@ -34,6 +34,19 @@ class SteeringRebound:
 
   def __init__(self):
     self.previous = self.older = self.last_highway = None
+    self.last_demand = None
+
+  def split_increase(self, steer, eligible):
+    # Share a small same-direction rise between two control ticks.
+    # Remember only the raw demand. Never carry a queued steering target.
+    previous = self.last_demand
+    self.last_demand = steer if eligible and 0. < abs(steer) < .8 else None
+    if self.last_demand is None or previous is None or previous * steer <= 0.:
+      return steer
+    rise = abs(steer) - abs(previous)
+    if .009 < rise < .03:
+      steer -= math.copysign(min(.5*rise, rise-.009, .03-rise), steer)
+    return steer
 
   def damp_increase(self, steer, eligible):
     # A small rise over two control ticks can interrupt the next
@@ -143,6 +156,7 @@ class FrogPilotCamryTorque(LatControl):
     self.error_filter = SteeringErrorFilter()
     self.traffic_filter = SteeringErrorFilter()
     self.traffic_speed = None
+    self.base_demand = None
     self.driver_hold_frames = 0
     self.driver_direction = 0.
     self.return_limit = None
@@ -237,7 +251,13 @@ class FrogPilotCamryTorque(LatControl):
       if self.traffic_speed is not None and abs(CS.vEgo - self.traffic_speed) > .5:
         steady = False
     self.traffic_speed = CS.vEgo if steady and CS.vEgo < 8. else None
+    highway = steady and CS.vEgo >= 22.
+    if highway:
+      probs = getattr(model_data, 'laneLineProbs', ())
+      highway = (len(probs) >= 3 and .90 <= probs[1] <= 1. and .90 <= probs[2] <= 1. and
+                 not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True)))
     if not active:
+      self.base_demand = None
       self.error_filter.update(0., False)
       self.traffic_filter.update(0., False)
       exiting, measurement = False, 0.
@@ -287,6 +307,16 @@ class FrogPilotCamryTorque(LatControl):
       # do error correction in lateral acceleration space, convert at end to handle non-linear torque responses correctly
       pid_log.error = float(error_lsf)
       ff = gravity_adjusted_future_lateral_accel
+      # Isolate the model contribution to feedforward. Share one model
+      # step over two ticks without filtering the measured wheel or trim.
+      prior = self.base_demand
+      smooth = highway or (steady and 8. <= CS.vEgo < 22.)
+      base_curve = getattr(getattr(model_data, 'action', None), 'desiredCurvature', None) if smooth else None
+      self.base_demand = base_curve if base_curve is not None and math.isfinite(base_curve) else None
+      if self.base_demand is not None and prior is not None:
+        change = (self.base_demand - prior)*CS.vEgo**2
+        if 0. < abs(change) < .04 and change*ff > 0.:
+          ff -= math.copysign(min(abs(ff), .5*abs(change), .04-abs(change)), ff)
       # latAccelOffset corrects roll compensation bias from device roll misalignment relative to car roll
       ff -= self.torque_params.latAccelOffset
       # TODO jerk is weighted by lat_delay for legacy reasons, but should be made independent of it
@@ -317,12 +347,9 @@ class FrogPilotCamryTorque(LatControl):
 
     # TODO left is positive in this convention
     steer = self.curve_exit.update(-output_torque, desired_curvature, measurement, CS.vEgo, exiting)
-    highway = steady and CS.vEgo >= 22.
-    steer = self.rebound.update(steer, highway)
-    if highway:
-      probs = getattr(model_data, 'laneLineProbs', ())
-      highway = (len(probs) >= 3 and .90 <= probs[1] <= 1. and .90 <= probs[2] <= 1. and
-                 not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True)))
-    steer = self.yield_to_driver(self.rebound.damp_increase(steer, highway), active, CS, lat_delay)
+    steer = self.rebound.update(steer, steady and CS.vEgo >= 22.)
+    steer = self.rebound.damp_increase(steer, highway)
+    steer = self.rebound.split_increase(steer, highway and self.base_demand is not None)
+    steer = self.yield_to_driver(steer, active, CS, lat_delay)
     pid_log.output = float(steer)
     return float(steer), 0.0, pid_log

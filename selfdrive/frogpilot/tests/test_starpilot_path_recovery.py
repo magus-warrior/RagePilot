@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 30
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 31
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1760,3 +1760,75 @@ def test_midpoint_feedback_unwinds_before_opposing_turn_when_already_converging(
   assert max(values) == pytest.approx(.0001)
   assert values[-1] == pytest.approx(.0001)
   assert r.update(replace(obs, now=2.405, frame=48, model_time=2.4, override=True))[0] == 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_midpoint_feedback_shares_small_rises_without_storing_a_command(side):
+  from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import SteeringRebound
+
+  r = SteeringRebound()
+  def step(u, eligible=True):
+    return side*r.split_increase(side*u, eligible)
+
+  assert step(.10) == .10
+  assert step(.118) == pytest.approx(.109)
+  assert step(.118) == .118
+  assert step(.10) == .10
+  assert step(.118) == pytest.approx(.109)
+  assert step(.105) == .105
+  assert step(-.12) == -.12
+  assert step(-.136, False) == -.136
+  assert step(-.152) == -.152
+  assert step(-.23) == -.23
+  assert step(0.) == 0.
+  assert step(.01) == .01
+  assert step(.79) == .79
+  assert step(.805) == .805
+
+
+@pytest.mark.parametrize('speed', [8., 15., 22., 25., 35.])
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('veto', ['none', 'override', 'blink', 'blind', 'weak', 'fault', 'gas', 'brake',
+                                  'clip', 'lane_change', 'invalid', 'bad_model', 'inactive'])
+def test_midpoint_feedback_shares_only_small_steady_model_increases(side, speed, veto):
+  from openpilot.selfdrive.frogpilot.tests.test_frogpilot_camry_steering import controller
+
+  ctrl = controller()
+  ctrl.update_live_torque_params(2., 0., 0.)
+  cs = NS(vEgo=speed, canValid=True, steeringPressed=False, steeringTorque=0., gearShifter='drive',
+          steeringAngleDeg=side*2., steeringRateDeg=0., leftBlindspot=False, rightBlindspot=False,
+          leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, standstill=False,
+          steerFaultTemporary=False, steerFaultPermanent=False)
+  m = model(offset=side*.28, path_bias=0.)
+  m.action = NS(desiredCurvature=0.)
+  params = NS(roll=0., angleOffsetDeg=0.)
+  vm = NS(calc_curvature=lambda angle, v, roll: 0.)
+
+  def step(base, trim=0., check=False):
+    m.action.desiredCurvature = side*base/speed**2
+    if check and veto == 'bad_model':
+      m.action.desiredCurvature = math.nan
+    _, _, state = ctrl.update(not (check and veto == 'inactive'), cs, vm, params, True,
+                              side*(base+trim)/speed**2, check and veto == 'clip', .42, None, m, None)
+    return side*state.f
+
+  assert step(.04) == pytest.approx(.04)
+  if veto == 'override': cs.steeringPressed = True
+  if veto == 'blink': cs.rightBlinker = True
+  if veto == 'blind': cs.leftBlindspot = True
+  if veto == 'weak': m.laneLineProbs[2] = .8
+  if veto == 'fault': cs.steerFaultTemporary = True
+  if veto == 'gas': cs.gasPressed = True
+  if veto == 'brake': cs.brakePressed = True
+  if veto == 'lane_change': m.meta.laneChangeState = 'preLaneChange'
+  if veto == 'invalid': cs.canValid = False
+  ff = step(.06, .01, True)
+  if veto == 'none':
+    assert ff == pytest.approx(.06)
+    assert step(.06, .01) == pytest.approx(.07)
+    assert step(.06) == pytest.approx(.06)
+    assert step(.04) == pytest.approx(.04)
+    assert step(.11) == pytest.approx(.11)
+  else:
+    assert ff == pytest.approx(0. if veto == 'inactive' else .07)
+    assert ctrl.base_demand is None and ctrl.rebound.last_demand is None
