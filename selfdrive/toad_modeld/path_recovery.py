@@ -57,7 +57,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 29
+  VERSION = 30
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -303,6 +303,11 @@ class PathRecovery:
       bound = min(bound, obs.outside_margin, .06 / obs.speed**2)
     response_distance = max(12., min(45., obs.speed * 1.25))
     target = direction * min(bound, 2 * bias / response_distance**2)
+    if obs.traffic_centering and obs.midpoint and obs.curvature * direction < 0. and closing_distance > 0.:
+      # In slow traffic an opposing model turn can end the midpoint at
+      # MAX_BASE_CURVATURE. Ease back as heading shows a return.
+      remaining = max(0., self.MAX_BASE_CURVATURE - abs(obs.curvature))
+      target = direction * min(abs(target), remaining)
     accel_rate = self.LAT_ACCEL_RATE / obs.speed**2
     step = min(self.CURVATURE_RATE, accel_rate) * dt
     # At low speed the normal ramp can take several seconds. Only speed up
@@ -528,6 +533,9 @@ class CamryCenteringFeedback:
     self.can_keep_observation = False
     self.fresh_return = False
     self.lag_start = None
+    self.midpoint_active = False
+    self.pending_release = None
+    self.release_checks = self.release_misses = 0
 
   def record(self, stamp, steer, active):
     if not active or not math.isfinite(steer) or abs(steer) >= .8:
@@ -555,18 +563,34 @@ class CamryCenteringFeedback:
                .005 <= self.latest[0] - self.older[0] <= .015 and
                .014 <= now - self.older[0] <= .026 and self.latest[0] < stamp and
                round(self.older[1] * TOYOTA_STEER_COMMAND_SCALE) == output.toadPilotHighTorqueTargetCan == sent)
-    # Only classify a mismatch as resolved once both returns were exact
-    # and the latest request is within the usual 1% of the new return.
+    # A persistent discrepancy still stops centering even if individual
+    # commands arrive on time.
     if limited and paired:
       if self.lag_start is None:
         self.lag_start = now
     else:
       self.lag_start = None
-    aligned = (limited and exact and self.previous_exact and self.lag_start is not None and
-               0. <= now - self.lag_start < .10 and abs(self.latest[1] - output.steer) <= .01)
+    # The pending request is one control tick newer than the exact
+    # return. The Camry can release up to 25 CAN units in that tick.
+    # Only continue an existing midpoint correction on a same-sign
+    # release. Require its exact acknowledgement on the next tick.
+    missed = self.pending_release is not None and (not exact or self.older != self.pending_release)
+    if missed:
+      self.release_misses += 1
+    self.pending_release = None
+    aligned = False
+    if limited and not missed and exact and self.previous_exact and self.lag_start is not None and 0. <= now - self.lag_start < .10:
+      pending = round(self.latest[1] * TOYOTA_STEER_COMMAND_SCALE)
+      if abs(self.latest[1] - output.steer) <= .01:
+        aligned = True
+      elif self.midpoint_active and pending * sent > 0 and 0 < abs(sent) - abs(pending) <= 25:
+        aligned = True
+        self.pending_release = self.latest
+        self.release_checks += 1
+    self.midpoint_active = False
     self.previous_matched, self.previous_exact = matched, exact
     self.output_time = stamp
-    return not (advancing and matched) or (limited and not aligned), paired, aligned
+    return missed or not (advancing and matched) or (limited and not aligned), paired, aligned
 
 
 class StrongLaneConfirmation:
@@ -1168,7 +1192,8 @@ class ModelPathRecovery:
       reason = 'timing' if gap else 'reference_change' if single or target else 'direction_change' if ordinary else gate or state
       self.last_run = dict(count=self.run_count, start=round(self.run_start, 3), last=round(self.run_stamp, 3),
                            ticks=self.run_ticks, peak_mps2=round(self.run_peak, 5), start_left_m=round(self.run_offset, 3),
-                           reason=reason, paired=bool(matched_output), limited=bool(limited))
+                           reason=reason, paired=bool(matched_output), limited=bool(limited),
+                           release_checks=self.feedback.release_checks, release_misses=self.feedback.release_misses)
       self.run_start = self.run_stamp = None
       self.run_ticks = 0
       self.run_peak = 0.
@@ -1208,4 +1233,5 @@ class ModelPathRecovery:
                    'path_recovery_active': bool(trim), 'path_recovery_curvature_delta': trim,
                    'path_recovery_lane_offset_m': geometry.lane_offset if geometry.valid else None,
                    'path_recovery_path_bias_m': geometry.path_bias if geometry.valid else None}
+    self.feedback.midpoint_active = bool(midpoint and ordinary and self.recovery.confirmed and not self.recovery.path_fallback)
     return curvature + trim

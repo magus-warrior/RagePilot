@@ -142,6 +142,7 @@ class FrogPilotCamryTorque(LatControl):
     self.curve_exit = CurveExit()
     self.error_filter = SteeringErrorFilter()
     self.traffic_filter = SteeringErrorFilter()
+    self.traffic_speed = None
     self.driver_hold_frames = 0
     self.driver_direction = 0.
     self.return_limit = None
@@ -219,7 +220,7 @@ class FrogPilotCamryTorque(LatControl):
     # At city speeds the low-speed gain amplifies small wheel and model
     # increments. On a nearly straight road they can trip the steering
     # feedback check on each new model frame and reset a centering ramp.
-    steady = (active and 3. <= CS.vEgo <= 35. and not curvature_limited and
+    steady = (active and 2. <= CS.vEgo <= 35. and not curvature_limited and
               getattr(CS, 'canValid', False) and not (CS.steerFaultTemporary or CS.steerFaultPermanent) and
               abs(desired_curvature)*CS.vEgo**2 <= (.5 if CS.vEgo >= 22. else .25) and abs(getattr(CS, 'steeringRateDeg', math.inf)) <= 6. and
               not (CS.steeringPressed or self.driver_hold_frames or self.return_limit is not None) and
@@ -232,6 +233,10 @@ class FrogPilotCamryTorque(LatControl):
     if steady and CS.vEgo < 8.:
       steady = (getattr(CS, 'gearShifter', None) == 'drive' and not getattr(CS, 'standstill', True) and
                 min(probs[1], probs[2]) >= .90 and abs(desired_curvature) <= .004)
+      # A speed discontinuity invalidates the stored acceleration samples.
+      if self.traffic_speed is not None and abs(CS.vEgo - self.traffic_speed) > .5:
+        steady = False
+    self.traffic_speed = CS.vEgo if steady and CS.vEgo < 8. else None
     if not active:
       self.error_filter.update(0., False)
       self.traffic_filter.update(0., False)
@@ -264,12 +269,16 @@ class FrogPilotCamryTorque(LatControl):
       model_target = getattr(getattr(model_data, 'action', None), 'desiredCurvature', None) if traffic else None
       traffic = model_target is not None and math.isfinite(model_target) and abs(model_target) <= .004
       base = model_target * CS.vEgo**2 if traffic else 0.
+      crawl = traffic and CS.vEgo < 5.
       target = self.traffic_filter.update(base, traffic, 3)
       raw_error = setpoint - measurement
       error = self.error_filter.update(raw_error, steady and CS.vEgo >= 8., 3 if CS.vEgo < 22. else 5)
       if traffic:
-        # Cap the proportional change at one percent of steering scale.
-        allowance = .01 * self.torque_params.latAccelFactor / (self.torque_params.kp + low_speed_factor)
+        # At walking speeds the proportional gain can turn a single
+        # camera update into several Toyota command steps. Spread only
+        # the model change over three ticks, with a 2% proportional cap
+        # below 5 m/s and the original 1% cap above it.
+        allowance = (.02 if crawl else .01) * self.torque_params.latAccelFactor / (self.torque_params.kp + low_speed_factor)
         error += max(-allowance, min(allowance, target - base))
         if error * raw_error <= 0.:
           error = 0.

@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 29
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 30
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1666,3 +1666,97 @@ def test_midpoint_crawl_finishes_return_through_acquisition_band(side):
       assert side*request > 0.
     elif i >= 125:
       assert request == 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['release', 'full_step', 'increase', 'reversal', 'too_far', 'new_run', 'timing',
+                                  'prior_clip', 'clip', 'expired', 'wrong_next', 'clipped_next', 'missing_next', 'repeat'])
+def test_midpoint_feedback_requires_exact_return_before_and_after_one_toyota_release_step(side, case):
+  from openpilot.selfdrive.car.toyota.values import CarControllerParams
+
+  params = CarControllerParams(NS(flags=0, lateralTuning=NS(which=lambda: 'torque')))
+  assert params.STEER_DELTA_DOWN == 25 and params.STEER_DELTA_UP == 15
+  f = ModelPathRecovery().feedback
+  sent = 12 if case == 'reversal' else 200
+  step = {'full_step': 25, 'increase': -16, 'too_far': 26}.get(case, 20)
+  pending = sent - step
+  f.record(10., side*sent/1500, True)
+  f.record(10.01, side*sent/1500, True)
+  previous = camry_packet(side*sent)
+  if case == 'prior_clip':
+    previous.toadPilotHighTorqueTargetCan += 1
+  f.check(camry_packet(side*sent), 10.005, 10.009, True, False)
+  f.check(previous, 10.015, 10.019, True, False)
+  f.record(10.02, side*pending/1500, True)
+  f.midpoint_active = case != 'new_run'
+  if case == 'expired':
+    f.lag_start = 9.925
+  current = camry_packet(side*sent)
+  if case == 'clip':
+    current.toadPilotHighTorqueTargetCan += 1
+  blocked, _, aligned = f.check(current, 10.018 if case == 'timing' else 10.025, 10.029, True, True)
+  if case in ('increase', 'reversal', 'too_far', 'new_run', 'timing', 'prior_clip', 'clip', 'expired'):
+    assert blocked and not aligned and f.release_checks == 0
+    return
+  assert aligned and not blocked and f.release_checks == 1
+  f.record(10.03, side*pending/1500, True)
+  out = camry_packet(side*(pending+1 if case == 'wrong_next' else pending))
+  if case == 'clipped_next':
+    out.toadPilotHighTorqueTargetCan += 1
+  blocked, _, _ = f.check(out, 10.025 if case == 'repeat' else 10.035, 10.039, case != 'missing_next', False)
+  assert blocked == (case not in ('release', 'full_step'))
+  assert f.release_misses == int(blocked)
+  assert f.pending_release is None
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('speed', [1.99, 2., 2.5, 4.99, 5.])
+def test_midpoint_feedback_walking_speed_smooths_model_steps_only(side, speed):
+  from openpilot.selfdrive.frogpilot.tests.test_frogpilot_camry_steering import controller
+
+  ctrl = controller()
+  cs = NS(vEgo=speed, canValid=True, steeringPressed=False, steeringTorque=0., gearShifter='drive',
+          steeringAngleDeg=side*2., steeringRateDeg=0., leftBlindspot=False, rightBlindspot=False,
+          leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False,
+          standstill=False, steerFaultTemporary=False, steerFaultPermanent=False)
+  m = model(offset=side*.28, path_bias=0.)
+  m.action = NS(desiredCurvature=0.)
+  params = NS(roll=0., angleOffsetDeg=0.)
+  wheel = 0.
+  vm = NS(calc_curvature=lambda angle, v, roll: -side*wheel if angle else 0.)
+
+  def step(trim=0.):
+    return side*ctrl.update(True, cs, vm, params, True, m.action.desiredCurvature+side*trim,
+                            False, .42, None, m, None)[2].p
+
+  for _ in range(3):
+    step()
+  gain = speed**2 + (15.-.2*speed)**2
+  m.action.desiredCurvature = side*.0006
+  cap = 0. if speed < 2. else (.02 if speed < 5. else .01)*ctrl.torque_params.latAccelFactor
+  assert step() == pytest.approx(gain*.0006-cap)
+  assert step() == pytest.approx(gain*.0006-min(cap, gain*.0002))
+  assert step() == pytest.approx(gain*.0006)
+  assert step(.0001) == pytest.approx(gain*.0007)
+  wheel = .0002
+  assert step() == pytest.approx(gain*.0004)
+  cs.steeringPressed = True
+  m.action.desiredCurvature = side*.0001
+  assert step() == pytest.approx(-gain*.0001)
+  assert not ctrl.traffic_filter.errors
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_midpoint_feedback_unwinds_before_opposing_turn_when_already_converging(side):
+  r = PathRecovery()
+  values = []
+  for i in range(240):
+    k = -side*.0014
+    obs = observation(.005+i*.01, frame=i//5, model_time=(i//5)*.05, speed=3., curvature=k,
+                      lane_offset=side*.28, path_bias=0., lane_slope=-side*.002, traffic_centering=True,
+                      track_lane=True, verified_frame=True, midpoint=True)
+    values.append(side*r.update(obs)[0])
+  assert min(values) == 0.
+  assert max(values) == pytest.approx(.0001)
+  assert values[-1] == pytest.approx(.0001)
+  assert r.update(replace(obs, now=2.405, frame=48, model_time=2.4, override=True))[0] == 0.
