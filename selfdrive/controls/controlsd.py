@@ -903,7 +903,7 @@ class Controls:
       model_time=self.sm.logMonoTime['modelV2'] * 1e-9, model_valid=valid,
       enabled=recovery_enabled(self.CP, self.LaC, self.frogpilot_toggles),
       active=lateral_active and (CS.vEgo >= 5. or traffic_centering) and not CS.brakePressed,
-      traffic_centering=traffic_centering,
+      traffic_centering=traffic_centering, lane_first=not getattr(CS, "gasPressed", False),
       override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited, conditional=True,
       matched_output=paired, clearance_allowed=clearance_allowed,
       confidence_pct=getattr(self, "lane_confidence_pct", 90),

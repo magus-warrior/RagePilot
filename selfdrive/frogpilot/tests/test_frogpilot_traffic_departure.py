@@ -12,6 +12,7 @@ def traffic_stop(tmp_path, monkeypatch):
   fixture, sm, toggles = planner_setup(tmp_path)
   planner = source.LongitudinalPlanner(fixture.core.CP.original)
   toggles.toadpilot_improved_stop_and_go = True
+  toggles.toadpilot_responsive_takeoff = True
   toggles.vEgoStopping = .25
   start = 1_000_000_000
   now = [start]
@@ -404,3 +405,152 @@ def test_departure_compares_motion_per_track_when_vision_match_moves_back():
   assert step(11, [second, first]) == .5
   first.vLead = .58
   assert step(12, [first, second]) is None
+
+
+def launch_case(traffic_stop):
+  sm, step = traffic_stop
+  controls, model = sm['controlsState'], sm['modelV2']
+  controls.enabled, controls.experimentalMode, controls.personality = True, False, 'aggressive'
+  model.action.desiredAcceleration, model.action.shouldStop = .16, False
+  sm['frogpilotPlan'].accelerationJerk = 100./6.
+  sm['frogpilotPlan'].speedJerk = 2.5/6.
+  lead = sm['radarState'].leadOne
+
+  def advance(i):
+    lead.dRel, lead.vLead, lead.aLeadK = 4.2+.03*i+.001*i*i, .4+.06*i, .9
+    lead.vRel = lead.vLead
+    if i == 8:
+      controls.longControlState = 'pid'
+    return step(i)
+
+  return sm, advance
+
+
+@pytest.mark.parametrize('case', ['ordinary', 'standard', 'relaxed', 'coast', 'gas', 'brake', 'model_stop', 'force', 'other',
+                                  'stop', 'turn', 'steer', 'experimental', 'standing', 'blinker', 'disengage', 'lane_change'])
+def test_confirmed_launch_only_on_clear_stationary_departure(traffic_stop, case):
+  sm, advance = launch_case(traffic_stop)
+  controls, cs, model = sm['controlsState'], sm['carState'], sm['modelV2']
+  values = [advance(i).aTarget for i in range(13)]
+  assert max(values[:6]) <= .5 and values[7] == pytest.approx(.5)
+  assert .5 < values[-1] <= 1.25
+  if case in ('standard', 'relaxed'): controls.personality = case
+  if case == 'gas': cs.gasPressed = True
+  if case == 'brake': cs.brakePressed = True
+  if case == 'coast': sm['frogpilotCarState'].forceCoast = True
+  if case == 'model_stop': model.action.shouldStop = True
+  if case == 'force': controls.forceDecel = True
+  if case == 'stop': sm['frogpilotPlan'].redLight = True
+  if case == 'turn': model.action.desiredCurvature = -.01
+  if case == 'steer': cs.steeringPressed = True
+  if case == 'experimental': controls.experimentalMode = True
+  if case == 'standing': cs.standstill = False
+  if case == 'blinker': cs.rightBlinker = True
+  if case == 'disengage': controls.enabled = False
+  if case == 'lane_change': model.meta.laneChangeState = 'laneChangeStarting'
+  if case == 'other':
+    radar = sm['radarState']
+    radar.leadTwo = radar.leadOne
+    radar.leadTwo.vLead = radar.leadTwo.vRel = 0.
+  a = advance(13).aTarget
+  if case == 'ordinary':
+    assert values[-1] <= a <= values[-1]+.07501 and a <= .70001
+  else:
+    assert a <= .50001
+
+
+@pytest.mark.parametrize('case', ['stale', 'same_sample', 'falling', 'slower', 'braking', 'bad_velocity', 'new_id',
+                                  'disabled', 'negative_plan', 'unconfirmed', 'timeout', 'normal'])
+def test_confirmed_launch_requires_continuing_motion_and_positive_plan(case):
+  departure = TrafficLeadDeparture()
+  lead = SimpleNamespace(status=True, radar=True, radarTrackId=4, modelProb=1., dRel=4.5, yRel=0.,
+                         vLead=1., vRel=1., aLeadK=.8)
+  t = 1_000_000_000
+  for i in range(11):
+    lead.vLead = lead.vRel = 1.+i*.05
+    lead.dRel = 4.5+i*.06
+    stamp = t+i*50_000_000
+    departure.update(allowed=True, standstill=True, speed=0., leads=[lead], radar_time=stamp)
+    target = departure.confirmed_launch(True, [lead], .42)
+    if i < 7:
+      assert target is None
+  assert target == pytest.approx(.70)
+  if case == 'falling': lead.dRel -= .1
+  if case == 'slower': lead.vLead = lead.vRel = 1.3
+  if case == 'braking': lead.aLeadK = -.2
+  if case == 'bad_velocity': lead.vRel = float('nan')
+  if case == 'new_id': lead.radarTrackId = 75
+  if case == 'unconfirmed': departure.reset()
+  stamp += {'stale': 150_000_000, 'same_sample': 0, 'timeout': 2_000_000_000}.get(case, 50_000_000)
+  departure.update(allowed=True, standstill=True, speed=0., leads=[lead], radar_time=stamp)
+  target = departure.confirmed_launch(case != 'disabled', [lead], -.1 if case == 'negative_plan' else .42)
+  if case == 'normal':
+    assert target == pytest.approx(.70)
+  else:
+    assert target is None
+
+
+@pytest.mark.parametrize('case', ['valid', 'change', 'repeated', 'unmatched', 'slowing', 'stationary', 'short',
+                                  'cut_in', 'mixed', 'weak', 'signal', 'model_stop', 'stale', 'gas', 'brake',
+                                  'standard', 'relaxed', 'red', 'partial', 'slow', 'close_fast'])
+def test_confirmed_launch_crawl_coast_needs_two_fresh_rising_radar_updates(tmp_path, case):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_traffic_pickup import traffic_inputs
+
+  p, sm, _ = traffic_inputs(tmp_path, speed=3.8, gap=14.7, relative=-.1, accel=-.4)
+  sm['frogpilotPlan'].tFollow = .77
+  sm['modelV2'].action.desiredAcceleration = -.25
+  a, b = sm['radarState'].leadOne, sm['radarState'].leadTwo
+  a.aLeadK = b.aLeadK = 1.
+  sm.logMonoTime = dict.fromkeys(sm, 1_000_000_000)
+  p._traffic_response(sm, 3.8, 22., 1_005_000_000)
+  assert not p.crawl_coast
+  sm.logMonoTime = dict.fromkeys(sm, 1_050_000_000)
+  for lead in (a, b):
+    lead.vLead = lead.vLeadK = 3.75
+    lead.vRel = -.05
+  if case == 'change': a.radarTrackId = 78
+  if case == 'repeated': sm.logMonoTime['radarState'] = 1_000_000_000
+  if case == 'unmatched': a.radar = False
+  if case == 'slowing': b.aLeadK = -.2
+  if case == 'stationary': a.vLead = 0.
+  if case == 'short': a.dRel = b.dRel = 10.
+  if case == 'cut_in': b.dRel -= 2.
+  if case == 'mixed': b.modelProb = 0.
+  if case == 'weak': a.modelProb = .8
+  if case == 'signal': sm['carState'].leftBlinker = True
+  if case == 'model_stop': sm['modelV2'].action.shouldStop = True
+  if case == 'stale': sm.logMonoTime['modelV2'] -= 150_000_000
+  if case == 'gas': sm['carState'].gasPressed = True
+  if case == 'brake': sm['carState'].brakePressed = True
+  if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+  if case == 'red': sm['frogpilotPlan'].redLight = True
+  if case == 'partial': sm['frogpilotPlan'].trafficModeBlend = .9
+  if case == 'slow': a.vLead = 3.66
+  if case == 'close_fast': a.vLead, a.vRel = 2.7, -1.1
+  p._traffic_response(sm, 3.8, 22., 1_055_000_000)
+  assert p.crawl_coast == (1. if case == 'valid' else 0.)
+
+
+@pytest.mark.parametrize('gap', [4.5, 4.92, 5.47, 6.25])
+def test_confirmed_launch_holds_when_lead_stops_again_before_wheel_motion(traffic_stop, gap):
+  sm, advance = launch_case(traffic_stop)
+  _, step = traffic_stop
+  for i in range(15):
+    plan = advance(i)
+  assert plan.aTarget > .5 and not plan.shouldStop
+  lead = sm['radarState'].leadOne
+  lead.vLeadK = lead.vLead = lead.vRel = 0.
+  lead.aLeadK, lead.dRel = -3., gap
+  sm['modelV2'].action.shouldStop = True
+  sm['modelV2'].action.desiredAcceleration = -1.
+  for frame in range(15, 24):
+    plan = step(frame)
+    assert plan.shouldStop and plan.aTarget <= 0. and not plan.allowThrottle
+  sm['modelV2'].action.shouldStop = False
+  sm['modelV2'].action.desiredAcceleration = .2
+  lead.vLeadK = lead.vLead = lead.vRel = 1.
+  lead.aLeadK = .8
+  for frame in range(24, 32):
+    lead.dRel += .05
+    plan = step(frame)
+  assert not plan.shouldStop and plan.aTarget >= .5 and plan.allowThrottle

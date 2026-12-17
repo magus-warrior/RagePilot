@@ -52,10 +52,12 @@ class Observation:
   verified_frame: bool = False
   traffic_centering: bool = False
   highway_bias: bool = False
+  midpoint: bool = False
+  path_consistent: bool = False
 
 
 class PathRecovery:
-  VERSION = 27
+  VERSION = 28
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -85,10 +87,15 @@ class PathRecovery:
     self.confidence_floor = confidence_percent(confidence_pct) / 100.
     self.previous_time = None
     self.previous_frame = None
+    self.midpoint_samples = deque(maxlen=24)
     self.reset()
 
   def reset(self):
     self.traffic_centering = False
+    self.midpoint = False
+    self.midpoint_samples.clear()
+    self.path_since = None
+    self.path_fallback = False
     self.early_start = self.early_paired_since = None
     self.early_frames = 0
     self.early_min_width = self.early_max_width = 0.
@@ -165,7 +172,11 @@ class PathRecovery:
     fresh_frame = self.previous_frame is None or obs.frame > self.previous_frame
     skipped = fresh_frame and self.previous_frame is not None and obs.frame != self.previous_frame + 1
     self.previous_frame = obs.frame
-    # Only intervene when the car and the predicted path remain off-center on
+    # In an unambiguous lane the camera midpoint sets the position target.
+    # Keep the original path agreement rule for uncertain geometry and wide lanes.
+    if obs.midpoint != self.midpoint:
+      self.reset()
+    # With model guidance, the car and predicted path must remain off-center on
     # the same side. A path already recovering toward center needs no trim.
     # After confirmation, keep the correction until the car is nearer center.
     # A brief weak path bias retains confirmation and lets the trim fade.
@@ -178,9 +189,8 @@ class PathRecovery:
     inside_gap = obs.wide_target_left_m * obs.lane_offset > 0.
     center_target = 0. if inside_gap else self.CENTER_TARGET_M
     lane_threshold = center_target if self.confirmed else (self.PATH_RELEASE_BAND_M if inside_gap else self.DEAD_BAND_M)
-    persistent_bias = (abs(obs.lane_offset) > lane_threshold
-                       and abs(obs.path_bias) > path_threshold
-                       and obs.lane_offset * obs.path_bias < 0)
+    path_agrees = abs(obs.path_bias) > path_threshold and obs.lane_offset * obs.path_bias < 0.
+    persistent_bias = abs(obs.lane_offset) > lane_threshold and (obs.midpoint or path_agrees)
     if not persistent_bias:
       self.reset()
       return 0., 'centered_or_recovering'
@@ -193,6 +203,7 @@ class PathRecovery:
       self.reset()
       self.evidence_direction = direction
       self.traffic_centering = obs.traffic_centering
+      self.midpoint = obs.midpoint
       self.outside = outside
       self.evidence_time = obs.model_time
     if outside and fresh_frame:
@@ -210,6 +221,40 @@ class PathRecovery:
       early_ready = True
     if obs.traffic_centering and not (self.confirmed or obs.verified_frame):
       early_ready = False
+    if obs.midpoint:
+      # Time alone cannot confirm a midpoint. A gap, jump or gradual widening
+      # starts a new measurement. A pause can keep observations only.
+      samples = self.midpoint_samples
+      bend = abs(obs.curvature) > self.MAX_BASE_CURVATURE or abs(obs.curvature)*obs.speed**2 > .50
+      # Keep an already supported ordinary correction through a gentle
+      # turn. A sharper bend still needs the full second of lane evidence.
+      early_turn = obs.track_lane and obs.strong_confirmed and path_agrees and obs.early_allowed
+      if obs.traffic_centering:
+        frames, duration = 13, .60
+      elif bend and not (early_turn or (self.confirmed and obs.track_lane and path_agrees)):
+        frames, duration = 21, 1.
+      else:
+        frames, duration = 8, .35
+      if fresh_frame:
+        jump = samples and (skipped or not .01 <= obs.model_time-samples[-1][0] <= .10
+                            or abs(obs.lane_offset-samples[-1][1]) > .08
+                            or abs(obs.lane_width-samples[-1][2]) > .15)
+        if jump or not (obs.path_consistent and path_agrees and abs(obs.path_bias) >= .20):
+          self.path_since = None
+        elif self.path_since is None:
+          self.path_since = obs.model_time
+        if jump or any(abs(obs.lane_width-width) > .15 for _, _, width in samples):
+          samples.clear()
+        samples.append((obs.model_time, obs.lane_offset, obs.lane_width))
+      ready = len(samples) >= frames and obs.model_time-samples[0][0] >= duration-1e-6
+      # A gradual width change invalidates the midpoint history. Keep
+      # an existing ordinary correction only if the independent path has
+      # supported it for a full second. Never bridge a jump or a pause.
+      self.path_fallback = (not ready and self.confirmed and not obs.traffic_centering and
+                            not obs.evidence_only and obs.verified_frame and self.path_since is not None and
+                            obs.model_time-self.path_since >= self.CONFIRM_SECONDS)
+      regular = (ready and (self.confirmed or obs.verified_frame)) or self.path_fallback
+      early_ready = regular and obs.verified_frame
     if not (regular or early_ready):
       self.trim = 0.
       self.confirmed = False
@@ -232,7 +277,11 @@ class PathRecovery:
     lane_error = max(0., abs(obs.lane_offset) - center_target - closing_distance)
     path_support = min(1., max(0., (abs(obs.path_bias) - self.DEAD_BAND_M) / self.DEAD_BAND_M))
     bias = lane_error * path_support
-    if obs.track_lane:
+    if obs.midpoint and not self.path_fallback:
+      # Use measured heading to discount a return already in progress.
+      # The model still supplies base curvature and all turn limits apply.
+      bias = lane_error
+    elif obs.track_lane:
       # Taper toward zero as the predicted path approaches the center.
       # Cap the error by the remaining predicted offset to avoid adding
       # a large correction when the model is already bringing us back.
@@ -256,7 +305,7 @@ class PathRecovery:
     # At low speed the normal ramp can take several seconds. Only speed up
     # the first part of a growing correction on verified two-line returns.
     # Keep the first step, release rate and steady target unchanged.
-    if (obs.verified_frame and 0. < dt <= .015 and accel_rate > self.CURVATURE_RATE
+    if (not obs.midpoint and obs.verified_frame and 0. < dt <= .015 and accel_rate > self.CURVATURE_RATE
         and 0. < direction*self.trim < min(abs(target), self.INITIAL_TRIM_LIMIT)):
       support = min(1., max(0., (min(lane_error, abs(obs.path_bias)) - self.DEAD_BAND_M) / self.DEAD_BAND_M))
       rate = self.CURVATURE_RATE + support * (min(self.INITIAL_CURVATURE_RATE, accel_rate) - self.CURVATURE_RATE)
@@ -264,11 +313,20 @@ class PathRecovery:
     # A confirmed freeway bias can lose most of its response to brief
     # pauses. Build just the initial portion sooner on exact returns.
     # Keep the original first tick, final target and release unchanged.
-    if (obs.highway_bias and not (outside or obs.wide_target_left_m) and
+    if (obs.highway_bias and not (obs.midpoint or outside or obs.wide_target_left_m) and
         0. < dt <= .015 and 0. < direction*self.trim < direction*target and
         closing_distance < .05 and min(abs(obs.lane_offset), abs(obs.path_bias)) >= .15):
       initial = .012 / obs.speed**2
       step = max(step, min(3. * step, initial - abs(self.trim)))
+    if obs.midpoint and not self.path_fallback and 0. < dt <= .015:
+      # Recheck wheel feedback on each faster step. Wind back at least
+      # as quickly as we built up when heading predicts a return.
+      rate = min(self.INITIAL_CURVATURE_RATE, 3.*accel_rate)
+      if closing_distance > 0. and abs(target) < abs(self.trim):
+        step = max(step, rate*dt)
+      elif obs.verified_frame and 0. < direction*self.trim < direction*target and lane_error >= .10:
+        initial = min(.5*self.MAX_CURVATURE, (.028 if bend else .012)/obs.speed**2)
+        step = max(step, min(rate*dt, initial-abs(self.trim)))
     self.trim += max(-step, min(step, target-self.trim))
     self.trim = max(-bound, min(bound, self.trim))
     state = 'recovering' if bias > 0 else ('releasing' if self.trim else 'waiting_for_path_bias')
@@ -306,6 +364,7 @@ class LaneGeometry:
   stable_shape: bool = False
   boundary_curvatures: tuple[float, float] = (0., 0.)
   parallel_lane: bool = False
+  clear_midpoint: bool = False
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -405,7 +464,14 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     parallel = (strong and condition == 'consistent' and 3.6 < max(widths) <= 3.85 and spread <= .10
                 and max(uncertainty) <= .20 and all(.10 <= abs(b) <= .50 for b in biases))
     curves = (0., 0.)
-    if strong and stable_shape:
+    # Check the two painted boundaries independently of the predicted path.
+    # A split, an opening, or inconsistent near and far shape is ambiguous.
+    clear_midpoint = (confidence >= .90 and max(uncertainty) <= .20 and
+                      min(widths) >= 2.7 and max(widths) <= 3.85 and spread <= .15 and
+                      abs(slope) <= .04 and max(map(abs, biases)) <= .50 and
+                      not any(b*offset > 0. and abs(b) > PathRecovery.DEAD_BAND_M for b in biases) and
+                      abs(centers[-1] - (offset-camera_offset + lookahead*(slope+quadratic*lookahead))) <= .25)
+    if (strong and stable_shape) or clear_midpoint:
       # Use the same 0–10 m fit independently on each boundary.
       def boundary_curvature(side):
         ys = [pair[side] for pair in boundaries[:5]]
@@ -414,7 +480,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
         return 2.*q / math.hypot(1., tangent)**3
       curves = (boundary_curvature(0), boundary_curvature(1))
     return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
-                        strong and stable_shape, stable_shape, curves, parallel)
+                        strong and stable_shape, stable_shape, curves, parallel, clear_midpoint)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -694,13 +760,14 @@ class ModelPathRecovery:
     self.pause_start = self.tracking_gap_start = None
     self.parallel_pause = None
     self.traffic_command_frame = None
+    self.midpoint_ticks = 0
     self.previous_stamp = None
     self.previous_width = None
     self.corridor_condition = 'unavailable'
 
   def update(self, model, *, speed, curvature, now, model_time, model_valid,
              enabled, active, override, blinker, limited=False, conditional=False, matched_output=False, clearance_allowed=False,
-             confidence_pct=90, driver_time=None, driver_torque=0., traffic_centering=False):
+             confidence_pct=90, driver_time=None, driver_torque=0., traffic_centering=False, lane_first=False):
     started = self.recovery.evidence_time
     prior_frame_time = self.previous_stamp
     reset_reason = None
@@ -797,17 +864,25 @@ class ModelPathRecovery:
       # Re-publishing a frame with a different timestamp cannot renew its evidence.
       self.corridor_condition = 'repeated_frame'
     geometry = self.geometry
+    midpoint = (lane_first and conditional and enabled and active and fresh and driver_time is not None
+                and (clearance_allowed or traffic_centering) and 2. <= speed <= 35.
+                and not (override or blinker or lane_change or turning or self.wide.side or self.wide.direction or self.wide_target)
+                and geometry.clear_midpoint and not (geometry.wide and geometry.wide.opening)
+                and self.corridor_condition in ('consistent', 'path_crossing') and 0. <= now-model_time <= .10
+                and PathRecovery.turn_allowed(curvature, speed, geometry.lane_offset, geometry.lane_curvature))
+    if midpoint and (abs(curvature) > PathRecovery.MAX_BASE_CURVATURE or abs(curvature)*speed**2 > .50):
+      midpoint = (geometry.lane_offset*curvature < 0. and abs(curvature)*speed**2 <= 1.5 and
+                  all(.5 <= k/curvature <= 2. for k in geometry.boundary_curvatures))
     # Slow traffic cannot use single-line clearance, a selected side or
     # the confidence slider to qualify weak geometry. A skipped frame,
     # change of direction or jump restarts the visual confirmation.
     if traffic_centering:
       active = (active and conditional and 2. <= speed < 5. and fresh and driver_time is not None and
-                geometry.strong_corridor and geometry.confidence >= .90 and geometry.wide is None and
-                self.corridor_condition == 'consistent' and
-                abs(geometry.lane_offset) >= .15 and abs(geometry.path_bias) >= .10 and
+                geometry.confidence >= .90 and geometry.wide is None and abs(geometry.lane_offset) >= .15 and
+                (midpoint or (geometry.strong_corridor and self.corridor_condition == 'consistent' and abs(geometry.path_bias) >= .10)) and
                 self.feedback.fresh_return and self.feedback.can_keep_observation and 0. <= now-model_time <= .10)
     # Navigation is a veto only. A reported junction cannot acquire or inherit a side.
-    condition = self.corridor_condition
+    condition = 'consistent' if midpoint else self.corridor_condition
     if not enabled:
       condition = 'disabled'
     elif not fresh:
@@ -835,13 +910,13 @@ class ModelPathRecovery:
     parallel = (started is not None and geometry.parallel_lane and self.feedback.fresh_return and self.wide.opened is None
                 and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE)
     tracking_gap = (conditional and not matched_output and self.feedback.can_keep_observation
-                    and (geometry.strong_corridor or bend_measurement or parallel) and driver_time is not None
+                    and (midpoint or geometry.strong_corridor or bend_measurement or parallel) and driver_time is not None
                     and not self.wide.side and not self.wide.direction and not self.wide_target
                     and turn_allowed and ((clearance_allowed and speed >= 5.) or (traffic_centering and active)))
     # A matched return while limited can precede an unpaired one.
     # Count only consecutive unpaired time against 50 ms, and keep a
     # separate 100 ms ceiling on the whole uninterrupted pause.
-    if (conditional and active and self.corridor_condition == 'consistent'
+    if (conditional and active and (midpoint or self.corridor_condition == 'consistent')
         and ((limited and matched_output) or tracking_gap)):
       if self.pause_start is None:
         self.pause_start = now
@@ -991,6 +1066,13 @@ class ModelPathRecovery:
         highway_bias = verified and duration >= .65
       elif lateral <= 1.5 and curvature * geometry.lane_offset < 0. and duration >= PathRecovery.CONFIRM_SECONDS:
         highway_bias = all(.5 <= k/curvature <= 2. for k in geometry.boundary_curvatures)
+    midpoint = midpoint and not (target or choosing or self.wide.side or self.wide.direction)
+    if midpoint:
+      consistent = True
+      verified = (matched_output and not limited and self.feedback.previous_exact and self.feedback.fresh_return
+                  and 0. <= now-model_time <= .05
+                  and (self.recovery.confirmed or (self.traffic_command_frame if traffic_centering else history.last_command_frame) != frame))
+      active = active and self.feedback.can_keep_observation and (matched_output or paused)
     trim, state = self.recovery.update(Observation(
       now=now, model_time=model_time, frame=frame, speed=speed, curvature=curvature,
       lane_offset=geometry.lane_offset-target, path_bias=bias, wide_target_left_m=target,
@@ -999,10 +1081,10 @@ class ModelPathRecovery:
       active=active and (not (limited or tracking_gap) or paused),
       override=override or choosing, evidence_only=paused,
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
-      highway_bias=highway_bias,
+      highway_bias=highway_bias, midpoint=midpoint, path_consistent=self.corridor_condition == 'consistent',
       traffic_centering=traffic_centering, early_allowed=(traffic_centering or clearance_allowed) and matched_output,
       strong_confirmed=strong_confirmed or rechecked or persistent_ready,
-      verified_frame=(verified and (strong_confirmed or persistent_ready)) or traffic_verified,
+      verified_frame=verified if midpoint else ((verified and (strong_confirmed or persistent_ready)) or traffic_verified),
       keep_early_measurement=(strong_allowed or traffic_centering) and tracking_gap and paused,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
       lane_curvature=geometry.lane_curvature))
@@ -1027,6 +1109,8 @@ class ModelPathRecovery:
         self.single_ticks += 1
       else:
         self.paired_ticks += 1
+        if midpoint and not self.recovery.path_fallback:
+          self.midpoint_ticks += 1
         if approach_ready:
           self.approach_ticks += 1
         if margin > 0.:
@@ -1083,7 +1167,9 @@ class ModelPathRecovery:
 
     self.status = {'centering_last_run': self.last_run, 'centering_run_ticks': self.run_ticks,
                    'path_recovery_gate': gate, 'centering_last_reset': self.last_reset,
-                   'centering_evidence_frames': self.recovery.early_frames,
+                   'centering_reference': 'line' if single else 'wide' if target else 'midpoint' if midpoint and not self.recovery.path_fallback else 'model',
+                   'midpoint_ticks': self.midpoint_ticks,
+                   'centering_evidence_frames': len(self.recovery.midpoint_samples) if midpoint else self.recovery.early_frames,
                    'path_recovery_version': PathRecovery.VERSION,
                    'lane_confidence_pct': self.confidence_pct, 'visible_line_check': self.line_check,
                    'wide_lane_last_end': self.wide.last_end, 'wide_lane_cue': self.wide.cue, 'wide_lane_ready': self.wide.opened is not None,

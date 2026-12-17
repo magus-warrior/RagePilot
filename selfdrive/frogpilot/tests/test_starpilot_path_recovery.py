@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 27
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 28
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1514,3 +1514,91 @@ def test_freeway_bend_initial_response_only_unwinds_supported_inside_offset(side
     assert outputs[116]-outputs[115] == pytest.approx(.00135)
   else:
     assert outputs[116]-outputs[115] <= .00045001
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('speed,curve', [(3.5, 0.), (15., 0.), (30., 0.), (25., .0016)])
+@pytest.mark.parametrize('prediction', [0., .07, -.22])
+def test_lane_first_tracks_measured_midpoint_independently_of_path(side, speed, curve, prediction):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r = ModelPathRecovery()
+  m = model(offset=.28*side, path_bias=prediction*side)
+  k = -side*curve
+  for line in [*m.laneLines, m.position]:
+    line.y = [y+.5*k*x*x for x, y in zip(line.x, line.y)]
+  results = []
+  for i in range(310):
+    value = paired_step(r, m, i, speed=speed, curvature=k, traffic_centering=speed < 5.,
+                        blocked=i == 140, lane_first=True)
+    results.append((value-k)*side)
+  first = 100 if curve else 60 if speed < 5. else 35
+  assert not any(results[:first])
+  assert any(results[first:first+6])
+  assert not results[140]
+  assert results[-1] > 0.
+  assert min(results) >= 0. and max(results) <= min(.0015, .12/speed**2)+1e-12
+  assert r.status['centering_reference'] == 'midpoint'
+  assert r.status['path_recovery_path_bias_m'] == pytest.approx(side*prediction)
+  assert r.status['midpoint_ticks'] == sum(bool(value) for value in results)
+
+
+@pytest.mark.parametrize('case', ['low_prob', 'uncertain', 'edge', 'split', 'heading', 'override', 'blinker', 'lane_change',
+                                   'turn', 'clearance', 'stale', 'feedback', 'invalid', 'wrong_bend', 'frame_gap', 'wide', 'large'])
+def test_lane_first_releases_on_ambiguity_or_lost_authority(case):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=.28, path_bias=0.)
+  for i in range(110):
+    value = paired_step(r, m, i, lane_first=True)
+  assert value > 0.
+  args = {}
+  if case == 'low_prob': m.laneLineProbs[1] = .89
+  if case == 'uncertain': m.laneLineStds[2] = .3
+  if case == 'edge':
+    m.roadEdges, m.roadEdgeStds = [m.position], [.1]
+  if case == 'split': m.laneLines[2].y[-4] += .2
+  if case == 'heading': m = model(offset=.28, path_bias=0., slope=-.03)
+  if case == 'override': args['override'] = True
+  if case == 'blinker': args['blinker'] = True
+  if case == 'lane_change': m.meta.laneChangeState = 'laneChangeStarting'
+  if case == 'turn': m.meta.turnDirection = 'left'
+  if case == 'clearance': args['clearance_allowed'] = False
+  if case == 'stale': args['model_valid'] = False
+  if case == 'feedback': args['blocked'] = True
+  if case == 'invalid': args['valid'] = False
+  if case == 'wrong_bend': args['curvature'] = -.0018
+  if case == 'wide': m.laneLines[2].y = [y+.65 for y in m.laneLines[2].y]
+  if case == 'large': m = model(offset=.51, path_bias=0.)
+  first = 120 if case == 'frame_gap' else 110
+  # Closing heading should unwind at the bounded release rate. Authority
+  # loss or ambiguous geometry must drop the lane request immediately.
+  release_rate = min(PathRecovery.INITIAL_CURVATURE_RATE, 3.*PathRecovery.LAT_ACCEL_RATE/15.**2)
+  ticks = math.ceil(value/(.01*release_rate)) + 1
+  a = [paired_step(r, m, i, lane_first=True, **args) - args.get('curvature', 0.) for i in range(first, first+ticks)]
+  if case == 'heading':
+    assert a[-1] == 0. and a[0] < value
+    assert all(0. <= b <= a0 for a0, b in zip(a, a[1:]))
+  else:
+    assert not any(a)
+
+
+@pytest.mark.parametrize('case', ['supported', 'neutral', 'pause', 'jump', 'skipped'])
+def test_lane_first_gradual_width_drift_requires_independent_path_support(case):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r = ModelPathRecovery()
+  m = model(offset=.30, path_bias=0. if case == 'neutral' else -.28)
+  for i in range(145):
+    request = paired_step(r, m, i, lane_first=True)
+  assert request > 0.
+  for i in range(145, 155):
+    if i in (145, 150):
+      for j, sign in ((1, -1), (2, 1)):
+        shift = .09 if case == 'jump' else .045
+        m.laneLines[j].y = [y+sign*shift for y in m.laneLines[j].y]
+    request = paired_step(r, m, i+(5 if case == 'skipped' else 0), lane_first=True, blocked=case == 'pause' and i == 150)
+    if i >= 150:
+      assert (request > 0.) == (case == 'supported')
+      if case == 'supported':
+        assert r.status['centering_reference'] == 'model'

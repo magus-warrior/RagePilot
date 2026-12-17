@@ -68,6 +68,7 @@ def recovery_snapshot(params_memory, now):
     age = now - status['published_at_unix']
     if 0 <= age <= 1.2:
       return dict(age_s=round(age, 3), state=status['path_recovery_state'],
+                  reference=status.get('centering_reference'), midpoint_ticks=status.get('midpoint_ticks'),
                   last_reset=status.get('centering_last_reset'), last_run=status.get('centering_last_run'),
                   run_ticks=status.get('centering_run_ticks'), approach_ticks=status.get('centering_approach_ticks'),
                   gate=status.get('path_recovery_gate'), early_frames=status.get('centering_evidence_frames'),

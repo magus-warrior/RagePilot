@@ -147,6 +147,39 @@ class TrafficLeadDeparture:
     self.waiting_pair = self.alternate = self.last_motion = None
     self.switched_at = None
     self.switch_motion = {}
+    self.launch_sample = None
+
+  def confirmed_launch(self, allowed, leads, planned_accel):
+    """Build on an existing positive release while the same car pulls away."""
+    previous, self.launch_sample = self.launch_sample, None
+    if not (allowed and self.confirmed and self.switched_at is None and
+            0. < planned_accel < 1.25 and self.last_sample-self.first_sample <= 1_600_000_000):
+      return None
+    # Use the weaker evidence from duplicate radar returns. A different car,
+    # a slow roll or a falling range must not inherit the departure ramp.
+    active = [lead for lead in leads if lead.status]
+    if not active or not all(lead.radar and lead.radarTrackId in self.track_ids and
+                             abs(lead.yRel) <= .75 and 4.5 <= lead.dRel <= 8. and
+                             .8 <= lead.vLead <= 4. and .4 <= lead.aLeadK <= 3. and
+                             abs(lead.vRel-lead.vLead) <= .15 and abs(lead.dRel-self.last_motion[0]) <= .35 and
+                             abs(lead.vLead-self.last_motion[2]) <= .4 for lead in active):
+      return None
+    gap, speed = min(lead.dRel for lead in active), min(lead.vLead for lead in active)
+    ids = {lead.radarTrackId for lead in active}
+    target = self.MAX_CREEP_ACCEL
+    if previous is not None:
+      stamp, tracks, distance, velocity, last = previous
+      elapsed = (self.last_sample-stamp)*1e-9
+      if (0. < elapsed <= .1 and not ids.isdisjoint(tracks) and
+          0. <= gap-distance <= .4 and 0. <= speed-velocity <= .4):
+        # Keep the extra request within two normal Toyota rate-limit
+        # steps. Taper back to the planner before the time limit.
+        remaining = 1.6 - (self.last_sample-self.first_sample)*1e-9
+        rise = 1.5*elapsed if gap > distance and speed > velocity else 0.
+        target = min(1.25, last+rise, .5+(gap-4.5), .5+.8*(speed-.8),
+                     max(self.MAX_CREEP_ACCEL, planned_accel)+min(.20, remaining))
+    self.launch_sample = self.last_sample, ids, gap, speed, target
+    return target if target > self.MAX_CREEP_ACCEL else None
 
   @staticmethod
   def _waiting_pair(leads, stamp, previous):

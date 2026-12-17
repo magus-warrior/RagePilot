@@ -499,6 +499,29 @@ def traffic_reversal_preview(leads, speed, follow, model_accel):
   return preview
 
 
+def crawl_coast_weight(leads, speed, follow, accel, model_accel, planned):
+  """Ease residual braking only when the slowing car ahead is accelerating again."""
+  if not (3. <= speed < 7. and .5 <= follow <= 1. and -1.2 < accel < 0. and
+          -1.2 < planned < -.1 and -.95 < model_accel <= .25 and leads[0].status):
+    return 0.
+  weight = interp(model_accel, [-.95, -.45], [0., 1.])
+  for lead in leads:
+    if not lead.status:
+      continue
+    if not traffic_radar_match(lead, leads[0], speed) or not .45 < lead.aLeadK < 2.:
+      return 0.
+    # Do not credit projected acceleration or a smaller standstill buffer.
+    # Retain an extra second of closure beyond the full following reference.
+    relative = min(lead.vRel, lead.vLead-speed)
+    if not -1. < relative < 2.:
+      return 0.
+    closing = max(0., -relative)
+    spare = lead.dRel - desired_follow_distance(speed, speed-closing, follow) - closing
+    weight = min(weight, interp(spare, [2., 4.], [0., 1.]), interp(relative, [-1., -.3], [0., 1.]),
+                 interp(lead.aLeadK, [.45, .90], [0., 1.]))
+  return weight
+
+
 def traffic_pull_away_weight(leads, speed, follow, accel, model_accel):
   """Weight for releasing a mild braking plan behind a confirmed accelerating lead."""
   if not (4. <= speed < 14. and .75 <= follow <= 1. and -.5 < accel < .5 and
@@ -661,6 +684,7 @@ class LongitudinalPlanner:
     self.traffic_radar = None
     self.traffic_preview = (0., 0.)
     self.traffic_recovery = 0.
+    self.crawl_coast = 0.
     self.planned_cruise_speed = 0.0
 
     self.coordinator = LongitudinalCoordinator()
@@ -716,6 +740,7 @@ class LongitudinalPlanner:
 
   def _traffic_response(self, sm, speed, cruise, now):
     self.traffic_recovery = 0.
+    self.crawl_coast = 0.
     self.traffic_preview = (0., 0.)
     previous = self.traffic_radar
     self.traffic_radar = None
@@ -761,7 +786,10 @@ class LongitudinalPlanner:
     # or immediately on a lead change, a stale observation or a veto.
     if full and -.25 <= self.a_desired < .25 and (self.a_desired < 0. or (paired and previous[7] > 0.)):
       recovery = traffic_pull_away_weight(leads, speed, fp.tFollow, cs.aEgo, model.action.desiredAcceleration)
-    self.traffic_radar = stamp, tracks, comfort, opening, offset, braking, release, recovery
+    coast = crawl_coast_weight(leads, speed, fp.tFollow, cs.aEgo, model.action.desiredAcceleration, self.a_desired) if full else 0.
+    self.traffic_radar = stamp, tracks, comfort, opening, offset, braking, release, recovery, coast, leads[0].vLead
+    if paired and coast and previous[8] and leads[0].vLead > previous[9]:
+      self.crawl_coast = min(coast, previous[8])
     if not paired:
       return 0., 0.
     self.traffic_recovery = min(previous[7], recovery)
@@ -873,6 +901,7 @@ class LongitudinalPlanner:
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
     traffic_comfort = traffic_opening = 0.
+    self.crawl_coast = 0.
     if (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl
         and not (experimental_mode or reset_state or radarless_model or self.fcw)):
       traffic_comfort, traffic_opening = self._traffic_response(sm, v_ego, v_cruise, time.monotonic_ns())
@@ -1032,6 +1061,14 @@ class LongitudinalPlanner:
       # on an opening gap beyond the full buffer and the model wants to go.
       if -.25 <= self.a_desired < 0. and model.action.desiredAcceleration > 0.:
         release_weight = max(release_weight, traffic_opening)
+
+    # The normal rolling checks start at 4 m/s. The paired crawl check
+    # also covers the last part of a slowdown below that threshold. Reduce
+    # only the cost of leaving a prior negative trajectory. The solver keeps
+    # the present state, obstacles, braking authority and selected gap.
+    if (self.crawl_coast > 0. and traffic_blend == 1. and self.allow_throttle and
+        traffic_braking_target == 0. and not self.fcw):
+      release_weight = max(release_weight, .60*self.crawl_coast)
 
     opening_weight = moving_allowance = surplus = 0.
     if (traffic_opening > 0. and self.allow_throttle and 0. < self.a_desired < self.model_accel_limits[1]
@@ -1223,7 +1260,21 @@ class LongitudinalPlanner:
       speed=max(0.0, cs.vEgo), leads=(self.lead_one, self.lead_two), radar_time=radar_time,
       model_departing=(creep_allowed and not model.action.shouldStop and model.action.desiredAcceleration > 0. and
                        0 <= plan_send.logMonoTime - longitudinalPlan.modelMonoTime <= TrafficLeadDeparture.MAX_SAMPLE_GAP_NS))
+    # The release decision and moving handoff remain independent. Advance
+    # only a positive, already released standstill plan in Aggressive traffic.
+    controls = sm['controlsState']
     if creep_accel is not None:
+      services = ['carState', 'carControl', 'controlsState', 'frogpilotPlan', 'frogpilotCarState', 'radarState', 'modelV2']
+      eligible = (cs.standstill and abs(cs.vEgo) < .05 and not cs.steeringPressed and abs(cs.steeringAngleDeg) <= 20.
+                  and controls.enabled and not controls.experimentalMode and controls.longControlState == LongCtrlState.pid
+                  and controls.personality == log.LongitudinalPersonality.aggressive
+                  and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False) is True
+                  and not (longitudinalPlan.shouldStop or model.action.shouldStop or sm['frogpilotCarState'].forceCoast)
+                  and model.action.desiredAcceleration > .05 and abs(model.action.desiredCurvature) <= .004
+                  and model.meta.turnDirection == 'none' and sm.all_checks(services)
+                  and all(0 < sm.logMonoTime.get(k, 0) <= plan_send.logMonoTime and
+                          plan_send.logMonoTime-sm.logMonoTime[k] <= 150_000_000 for k in services))
+      launch = self.traffic_lead_departure.confirmed_launch(eligible, (self.lead_one, self.lead_two), longitudinalPlan.aTarget)
       cruise_accel = (self.planned_cruise_speed - max(0.0, cs.vEgo)) / (self.CP.longitudinalActuatorDelay + DT_MDL)
       creep_target = min(creep_accel, cruise_accel, self.model_accel_limits[1])
       if longitudinalPlan.shouldStop or longitudinalPlan.aTarget < creep_target:
@@ -1235,6 +1286,8 @@ class LongitudinalPlanner:
       else:
         self.departure_reference = None
       longitudinalPlan.aTarget = float(creep_target if longitudinalPlan.shouldStop else max(longitudinalPlan.aTarget, creep_target))
+      if launch is not None:
+        longitudinalPlan.aTarget = max(longitudinalPlan.aTarget, min(launch, cruise_accel, self.model_accel_limits[1]))
       longitudinalPlan.shouldStop = False
       longitudinalPlan.hasLead = True
       longitudinalPlan.longitudinalPlanSource = ('lead0' if self.lead_one.status and
@@ -1244,7 +1297,6 @@ class LongitudinalPlanner:
 
     # A short-lived switch to cruise can otherwise release a stationary
     # hold even when the next model plan requests stopping again.
-    controls = sm['controlsState']
     stationary = (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and
                   self.CP.openpilotLongitudinalControl and getattr(frogpilot_toggles, 'conditional_experimental_mode', False) and
                   controls.enabled and sm['carControl'].longActive and cs.standstill and cs.gearShifter == 'drive' and
@@ -1257,6 +1309,21 @@ class LongitudinalPlanner:
       cruise=self.allow_throttle and not (controls.forceDecel or fp.forcingStop or fp.redLight or fp.mapStopActive or fp.stopSignConfirmed)
       and not (model.action.longitudinalValid and model.action.shouldStop)
       and math.isfinite(longitudinalPlan.aTarget) and longitudinalPlan.aTarget > 0.)
+    # A lead can stop again after confirming a release but before our
+    # wheels turn. The previous solution may still request acceleration.
+    # Keep the stationary hold while both radar and model report a stop.
+    if (creep_accel is None and cs.standstill and abs(cs.vEgo) < .05 and
+        getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and
+        getattr(frogpilot_toggles, 'toadpilot_improved_stop_and_go', False) is True and not radarless_model and
+        controls.personality == log.LongitudinalPersonality.aggressive and controls.enabled and sm['carControl'].longActive and
+        sm['frogpilotCarState'].trafficMode and fp.trafficModeBlend >= .95 and cs.canValid and cs.gearShifter == 'drive' and
+        not (cs.brakePressed or cs.gasPressed or cs.brakeHoldActive or cs.parkingBrake) and
+        model.action.longitudinalValid and model.action.shouldStop and plan_send.valid and
+        sm.all_checks(['carState', 'carControl', 'modelV2', 'radarState', 'controlsState', 'frogpilotCarState', 'frogpilotPlan']) and
+        0 <= plan_send.logMonoTime-stamp <= 150_000_000 and 0 <= plan_send.logMonoTime-radar_time <= 150_000_000):
+      holding |= any(lead.status and lead.radar and lead.radarTrackId >= 0 and .95 <= lead.modelProb <= 1. and
+                     0. < lead.dRel <= STOP_DISTANCE+1. and abs(lead.yRel) <= 1. and abs(lead.vLead) < .25 and
+                     abs(lead.vRel) < .25 for lead in (self.lead_one, self.lead_two))
     if holding:
       longitudinalPlan.shouldStop = True
       longitudinalPlan.aTarget = min(0., longitudinalPlan.aTarget)
