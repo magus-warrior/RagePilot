@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 32
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 33
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -1899,3 +1899,197 @@ def test_camry_bend_filter_requires_steady_verified_lines_and_no_tightening(side
   else:
     assert ff == pytest.approx(base+trim)
     assert ctrl.base_demand is None
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('speed', [12., 15., 22., 25., 35.])
+def test_midpoint_model_step_is_separate_from_trim_and_wheel_feedback(side, speed):
+  from openpilot.selfdrive.frogpilot.tests.test_frogpilot_camry_steering import controller
+
+  ctrl = controller()
+  ctrl.update_live_torque_params(2., 0., 0.)
+  cs = NS(vEgo=speed, canValid=True, steeringPressed=False, steeringTorque=0., gearShifter='drive',
+          steeringAngleDeg=side*2., steeringRateDeg=0., leftBlindspot=False, rightBlindspot=False,
+          leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, standstill=False,
+          steerFaultTemporary=False, steerFaultPermanent=False)
+  m = model(offset=side*.28, path_bias=-side*.24)
+  params = NS(roll=0., angleOffsetDeg=0.)
+  vm = NS(calc_curvature=lambda angle, v, roll: -side*.01/v**2 if angle else 0.)
+
+  def step(base, trim=0., eligible=True):
+    m.action = NS(desiredCurvature=side*base/speed**2)
+    state = ctrl.update(True, cs, vm, params, False, side*(base+trim)/speed**2,
+                        False, .42, None, m, None, centering=eligible)[2]
+    assert state.actualLateralAccel == pytest.approx(side*.01)
+    assert state.desiredLateralAccel == pytest.approx(side*(base+trim))
+    return side*state.f
+
+  for _ in range(15):
+    assert step(.04) == pytest.approx(.04)
+  # The current trim is added and removed immediately, even with a full
+  # straight-road history. A large change discards the previous model.
+  assert step(.055, .007) == pytest.approx(.048)
+  assert step(.055) == pytest.approx(.042)
+  assert [step(.055) for _ in range(13)] == pytest.approx([.043+i*.001 for i in range(13)])
+  assert step(.004) == pytest.approx(.004)
+  assert len(ctrl.straight_samples) == 1
+  assert step(.034) == pytest.approx(.019)
+  assert step(.064) == pytest.approx(.044)  # capped at .02
+  assert step(.064, eligible=False) == pytest.approx(.064)
+  assert not ctrl.model_samples and not ctrl.straight_samples
+
+  # Turn entry and exit must not inherit a straight or bend history.
+  assert step(.04) == pytest.approx(.04)
+  for _ in range(5):
+    assert step(.21) == pytest.approx(.21)
+  assert not ctrl.straight_samples
+  if speed >= 22.:
+    assert step(.23, .007) == pytest.approx(.221)
+    assert step(.23) == pytest.approx(.218)
+    assert [step(.23) for _ in range(3)] == pytest.approx([.222, .226, .230])
+  else:
+    assert step(.215, .007) == pytest.approx(.218)
+    assert step(.215) == pytest.approx(.212)
+    assert step(.235) == pytest.approx(.225)
+    assert len(ctrl.model_samples) == 1
+  assert step(.012) == pytest.approx(.012)
+  assert not ctrl.model_samples and len(ctrl.straight_samples) == 1
+
+
+@pytest.mark.parametrize('case', ['driver', 'brake', 'pedal', 'signal', 'weak', 'blind', 'turn', 'lane_change',
+                                  'fault', 'can', 'clip', 'fast_wheel', 'speed', 'inactive', 'bad_model', 'no_midpoint'])
+def test_midpoint_model_step_clears_history_on_veto(case):
+  from openpilot.selfdrive.frogpilot.tests.test_frogpilot_camry_steering import controller
+
+  ctrl = controller()
+  cs = NS(vEgo=15., canValid=True, steeringPressed=False, steeringTorque=0., gearShifter='drive',
+          steeringAngleDeg=0., steeringRateDeg=0., leftBlindspot=False, rightBlindspot=False,
+          leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, standstill=False,
+          steerFaultTemporary=False, steerFaultPermanent=False)
+  m = model()
+  m.action = NS(desiredCurvature=.0002)
+  params = NS(roll=0., angleOffsetDeg=0.)
+  vm = NS(calc_curvature=lambda angle, v, roll: 0.)
+  for _ in range(5):
+    ctrl.update(True, cs, vm, params, False, .0002, False, .42, None, m, None, centering=True)
+  assert len(ctrl.straight_samples) == 5
+  if case == 'driver': cs.steeringPressed = True
+  if case == 'brake': cs.brakePressed = True
+  if case == 'pedal': cs.gasPressed = True
+  if case == 'signal': cs.leftBlinker = True
+  if case == 'weak': m.laneLineProbs[2] = .84
+  if case == 'blind': cs.rightBlindspot = True
+  if case == 'turn': m.meta.turnDirection = 'right'
+  if case == 'lane_change': m.meta.laneChangeState = 'laneChangeStarting'
+  if case == 'fault': cs.steerFaultTemporary = True
+  if case == 'can': cs.canValid = False
+  if case == 'fast_wheel': cs.steeringRateDeg = 8.
+  if case == 'speed': cs.vEgo = 11.9
+  if case == 'bad_model': m.action.desiredCurvature = math.nan
+  ctrl.update(case != 'inactive', cs, vm, params, False, .00021, case == 'clip', .42, None, m, None,
+              centering=case != 'no_midpoint')
+  assert not ctrl.model_samples and not ctrl.straight_samples
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('veto', ['lane_first', 'override', 'blinker', 'active', 'valid', 'clearance_allowed', 'model_valid', 'blocked'])
+def test_midpoint_filter_requires_live_paired_ordinary_guidance(side, veto):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=side*.28, path_bias=-side*.22)
+  for i in range(110):
+    paired_step(r, m, i, lane_first=True)
+  assert r.tracking_midpoint
+  options = {'lane_first': True, veto: veto in ('override', 'blinker', 'blocked')}
+  paired_step(r, m, 110, **options)
+  assert not r.tracking_midpoint
+
+
+@pytest.mark.parametrize('entry', [True, False])
+def test_midpoint_switch_records_reference_without_claiming_a_direction_change(entry):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=.28, path_bias=-.22)
+  for i in range(110):
+    paired_step(r, m, i, lane_first=not entry)
+  assert r.recovery.confirmed
+  paired_step(r, m, 110, lane_first=entry)
+  assert r.status['centering_last_reset']['reason'] == ('midpoint_entry' if entry else 'midpoint_exit')
+  if not r.recovery.trim:
+    assert r.status['centering_last_run']['reason'] == ('midpoint_entry' if entry else 'midpoint_exit')
+
+
+@pytest.mark.parametrize('case', ['steady', 'short', 'gap', 'width', 'unpaired', 'opposing_path', 'lost'])
+def test_midpoint_filter_observes_steady_lane_before_use(case):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=.26, path_bias=-.21)
+  for i in range(35):
+    paired_step(r, m, i, lane_first=True)
+    assert not r.tracking_midpoint
+  if case == 'short':
+    return
+  if case == 'width':
+    m.laneLines[2].y = [y+.22 for y in m.laneLines[2].y]
+  elif case == 'lost':
+    m.laneLineProbs[1] = .1
+  elif case == 'opposing_path':
+    m = model(offset=.26, path_bias=.23)
+  paired_step(r, m, 40 if case == 'gap' else 35, lane_first=True, error=28 if case == 'unpaired' else 0)
+  assert r.tracking_midpoint == (case == 'steady')
+
+
+@pytest.mark.parametrize('weak_line', [1, 2])
+def test_midpoint_filter_waits_for_eight_reliable_frames_after_faded_paint(weak_line):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=.26, path_bias=-.21)
+  for i in range(100):
+    paired_step(r, m, i, lane_first=True)
+  assert r.tracking_midpoint
+  for i in range(100, 141):
+    m.laneLineProbs[weak_line] = .84 if i < 105 else .95
+    # Ordinary midpoint guidance remains available at the selected floor.
+    assert paired_step(r, m, i, lane_first=True) > 0.
+    assert r.tracking_midpoint == (i == 140)
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('speed,base,expected', [(13.45, .20, False), (13.45, -.20, True), (13.45, .10, True),
+                                                 (25., .42, False), (25., -.42, True), (25., .28, True)])
+def test_midpoint_filter_reserves_room_for_correction_into_bend(side, speed, base, expected):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=side*.28, path_bias=-side*.21)
+  k = side*base/speed**2
+  for line in [*m.laneLines, m.position]:
+    line.y = [y+.5*k*x*x for x, y in zip(line.x, line.y)]
+  for i in range(80):
+    paired_step(r, m, i, speed=speed, curvature=k, lane_first=True)
+  assert r.tracking_midpoint == expected
+  assert r.recovery.trim * side > 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('v,expected', [(15., True), (25., False)])
+def test_midpoint_model_step_uses_city_confidence_only_in_town(side, v, expected):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=side*.26, path_bias=-side*.21)
+  m.laneLineProbs[1] = .87
+  for i in range(90):
+    paired_step(r, m, i, lane_first=True, speed=v)
+  assert r.tracking_midpoint == expected
+  assert r.recovery.trim * side > 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_midpoint_model_step_bounds_freeway_target_and_releases_on_feedback_loss(side):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=side*.28, path_bias=-side*.22)
+  for i in range(330):
+    value = paired_step(r, m, i, lane_first=True, speed=25.)
+  assert side*value*25.**2 == pytest.approx(.045)
+  assert paired_step(r, m, 330, lane_first=True, speed=25., blocked=True) == 0.
+  assert not r.tracking_midpoint

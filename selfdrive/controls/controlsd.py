@@ -1009,7 +1009,8 @@ class Controls:
         actuators.curvature = self.desired_curvature
         actuators.steer, actuators.steeringAngleDeg, lac_log = self.LaC.update(
           CC.latActive, CS, self.VM, lp, self.steer_limited, self.desired_curvature, self.curvature_limited,
-          self.LaC.delay(self.sm), self.sm['liveLocationKalman'], model_v2, self.frogpilot_toggles)
+          self.LaC.delay(self.sm), self.sm['liveLocationKalman'], model_v2, self.frogpilot_toggles,
+          centering=self.starpilot_path_recovery.tracking_midpoint and self.desired_curvature == target)
       else:
         # Steering PID loop and lateral MPC
         toadpilot_config = config_from_toggles(self.frogpilot_toggles)

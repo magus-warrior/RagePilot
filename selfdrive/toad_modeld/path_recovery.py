@@ -58,7 +58,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 32
+  VERSION = 33
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -72,6 +72,7 @@ class PathRecovery:
   MAX_UNWIND_CURVATURE = .004
   MAX_UNWIND_LAT_ACCEL = 1.5
   MAX_LAT_ACCEL = .12
+  HIGHWAY_MIDPOINT_ACCEL = .045
   CURVATURE_RATE = .0003
   LAT_ACCEL_RATE = .045
   INITIAL_CURVATURE_RATE = .0006
@@ -247,9 +248,9 @@ class PathRecovery:
         elif self.path_since is None:
           self.path_since = obs.model_time
         width_tolerance = .10 if obs.confidence < .90 else .15
-        if jump or any(abs(obs.lane_width-width) > width_tolerance for _, _, width in samples):
+        if jump or any(abs(obs.lane_width-width) > width_tolerance for _, _, width, _ in samples):
           samples.clear()
-        samples.append((obs.model_time, obs.lane_offset, obs.lane_width))
+        samples.append((obs.model_time, obs.lane_offset, obs.lane_width, obs.confidence))
       ready = len(samples) >= frames and obs.model_time-samples[0][0] >= duration-1e-6
       # The independent two-line history can span a change from path
       # guidance to midpoint. Recheck both boundaries and the return
@@ -310,6 +311,11 @@ class PathRecovery:
       bound = min(bound, obs.outside_margin, .06 / obs.speed**2)
     response_distance = max(12., min(45., obs.speed * 1.25))
     target = direction * min(bound, 2 * bias / response_distance**2)
+    # Longer uninterrupted freeway corrections can build a large step
+    # when feedback cuts out. Bound the target before the existing ramp
+    # so crossing the speed or curvature threshold never snaps the trim.
+    if obs.midpoint and obs.speed >= 22. and abs(obs.curvature)*obs.speed**2 <= .50:
+      target = direction * min(abs(target), self.HIGHWAY_MIDPOINT_ACCEL / obs.speed**2)
     if obs.traffic_centering and obs.midpoint and obs.curvature * direction < 0. and closing_distance > 0.:
       # In slow traffic an opposing model turn can end the midpoint at
       # MAX_BASE_CURVATURE. Ease back as heading shows a return.
@@ -805,6 +811,7 @@ class ModelPathRecovery:
     self.parallel_pause = None
     self.traffic_command_frame = None
     self.midpoint_ticks = 0
+    self.tracking_midpoint = False
     self.previous_stamp = None
     self.previous_width = None
     self.corridor_condition = 'unavailable'
@@ -813,6 +820,8 @@ class ModelPathRecovery:
              enabled, active, override, blinker, limited=False, conditional=False, matched_output=False, clearance_allowed=False,
              confidence_pct=90, driver_time=None, driver_torque=0., traffic_centering=False, lane_first=False):
     started = self.recovery.evidence_time
+    previous_midpoint = self.recovery.midpoint
+    previous_direction = self.recovery.evidence_direction
     prior_frame_time = self.previous_stamp
     reset_reason = None
     if traffic_centering:
@@ -1185,6 +1194,10 @@ class ModelPathRecovery:
       gate = 'unpaired_feedback' if tracking_gap else 'limited_feedback'
     # The status heartbeat can miss a complete reset and restart. Preserve
     # the last timer loss even if the next sample already says confirming.
+    reference_changed = (started is not None and self.recovery.evidence_time is not None and
+                         previous_direction == self.recovery.evidence_direction and previous_midpoint != self.recovery.midpoint)
+    if reference_changed and not reset_reason:
+      reset_reason = 'midpoint_entry' if self.recovery.midpoint else 'midpoint_exit'
     if started is not None and started != self.recovery.evidence_time:
       self.reset_count += 1
       elapsed = max(0., prior_frame_time - started) if prior_frame_time is not None else None
@@ -1199,7 +1212,7 @@ class ModelPathRecovery:
     gap = self.run_stamp is not None and not 0. < now - self.run_stamp <= .03
     if self.run_start is not None and (not ordinary or gap or trim * self.run_peak < 0.):
       self.run_count += 1
-      reason = 'timing' if gap else 'reference_change' if single or target else 'direction_change' if ordinary else gate or state
+      reason = 'timing' if gap else 'reference_change' if single or target else 'direction_change' if ordinary else gate or reset_reason or state
       self.last_run = dict(count=self.run_count, start=round(self.run_start, 3), last=round(self.run_stamp, 3),
                            ticks=self.run_ticks, peak_mps2=round(self.run_peak, 5), start_left_m=round(self.run_offset, 3),
                            reason=reason, paired=bool(matched_output), limited=bool(limited),
@@ -1243,5 +1256,20 @@ class ModelPathRecovery:
                    'path_recovery_active': bool(trim), 'path_recovery_curvature_delta': trim,
                    'path_recovery_lane_offset_m': geometry.lane_offset if geometry.valid else None,
                    'path_recovery_path_bias_m': geometry.path_bias if geometry.valid else None}
+    # Smooth only the model component of an ordinary two-line request.
+    # Avoid switching the filter on and off with each dip in paint
+    # confidence. This history cannot authorize a centering request.
+    # Leave headroom for the entire ramp before smoothing into a turn.
+    # Otherwise the growing trim can itself switch the filter off.
+    steady_limit = .5 if speed >= 22. else .25
+    room = curvature*geometry.lane_offset <= 0. or abs(curvature)*speed**2 + PathRecovery.MAX_LAT_ACCEL <= steady_limit
+    # In town use the existing two-line floor only on the straight.
+    floor = .85 if 12. <= speed < 22. and abs(curvature)*speed**2 <= .12 and abs(curvature) <= .00065 else .90
+    samples = self.recovery.midpoint_samples
+    self.tracking_midpoint = (midpoint and active and speed >= 12. and room
+                              and not (limited or paused or geometry.wide or self.recovery.path_fallback)
+                              and matched_output and self.feedback.fresh_return and self.corridor_condition == 'consistent'
+                              and len(samples) >= 8 and model_time-samples[-8][0] >= .30
+                              and all(samples[-i][3] >= floor for i in range(1, 9)))
     self.feedback.midpoint_active = bool(midpoint and ordinary and self.recovery.confirmed and not self.recovery.path_fallback)
     return curvature + trim

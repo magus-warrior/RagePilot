@@ -156,6 +156,8 @@ class FrogPilotCamryTorque(LatControl):
     self.error_filter = SteeringErrorFilter()
     self.traffic_filter = SteeringErrorFilter()
     self.traffic_speed = None
+    self.model_samples = deque(maxlen=5)
+    self.straight_samples = deque(maxlen=15)
     self.base_demand = None
     self.driver_hold_frames = 0
     self.driver_direction = 0.
@@ -229,7 +231,7 @@ class FrogPilotCamryTorque(LatControl):
       self.return_limit = None
     return steer
 
-  def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles):
+  def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles, *, centering=False):
     pid_log = log.ControlsState.LateralTorqueState.new_message()
     # At city speeds the low-speed gain amplifies small wheel and model
     # increments. On a nearly straight road they can trip the steering
@@ -264,6 +266,28 @@ class FrogPilotCamryTorque(LatControl):
       probs = getattr(model_data, 'laneLineProbs', ())
       highway = (len(probs) >= 3 and .90 <= probs[1] <= 1. and .90 <= probs[2] <= 1. and
                  not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True)))
+    # Spread small 20 Hz changes in model curvature across the 100 Hz
+    # steering loop. Never store the midpoint correction or wheel feedback.
+    tracking = (centering and steady and CS.vEgo >= 12. and base is not None and math.isfinite(base)
+                and abs(base)*CS.vEgo**2 <= .5 and (CS.vEgo < 22. or highway))
+    straight = tracking and abs(base)*CS.vEgo**2 <= .12 and abs(base) <= .00065
+    samples = self.straight_samples if straight else self.model_samples
+    # Discard the other history on turn entry or exit. On a straight,
+    # use up to 15 ticks (70 ms mean delay), on a gentle bend at most 5.
+    if straight:
+      self.model_samples.clear()
+    else:
+      self.straight_samples.clear()
+    model_delta = 0.
+    if tracking:
+      step_limit = .04 if highway or straight else .01
+      if samples and abs(base - samples[-1])*CS.vEgo**2 >= step_limit:
+        samples.clear()
+      samples.append(base)
+      delta = (sum(samples) / len(samples) - base) * CS.vEgo**2
+      model_delta = max(-.02, min(.02, delta))
+    else:
+      samples.clear()
     if not active:
       self.base_demand = None
       self.error_filter.update(0., False)
@@ -299,7 +323,9 @@ class FrogPilotCamryTorque(LatControl):
       base = model_target * CS.vEgo**2 if traffic else 0.
       crawl = traffic and CS.vEgo < 5.
       target = self.traffic_filter.update(base, traffic, 3)
-      raw_error = setpoint - measurement
+      # Near zero use the same model input for both terms so a model
+      # sign change does not make the two terms alternate each frame.
+      raw_error = setpoint - measurement + (model_delta if straight else 0.)
       error = self.error_filter.update(raw_error, steady and CS.vEgo >= 8., 3 if CS.vEgo < 22. else 5)
       if traffic:
         # At walking speeds the proportional gain can turn a single
@@ -321,7 +347,12 @@ class FrogPilotCamryTorque(LatControl):
       smooth = highway or (steady and 8. <= CS.vEgo < 22.)
       base_curve = getattr(getattr(model_data, 'action', None), 'desiredCurvature', None) if smooth else None
       self.base_demand = base_curve if base_curve is not None and math.isfinite(base_curve) else None
-      if self.base_demand is not None and prior is not None:
+      if len(samples) >= 2:
+        # On a bend keep the sign of the current feedforward. Large
+        # changes and the first tick still take the normal path below.
+        filtered = ff + model_delta
+        ff = filtered if straight or ff * filtered > 0. else 0.
+      elif self.base_demand is not None and prior is not None:
         change = (self.base_demand - prior)*CS.vEgo**2
         if 0. < abs(change) < .04 and change*ff > 0.:
           ff -= math.copysign(min(abs(ff), .5*abs(change), .04-abs(change)), ff)
