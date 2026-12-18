@@ -911,6 +911,7 @@ class Controls:
     )
     status = self.starpilot_path_recovery.status
     status['centering_feedback_aligned'] = aligned
+    status['centering_junction_remaining_s'] = round(max(0., getattr(self, 'no_junction_until', 0.) - now), 3)
     if status['centering_condition'] == 'inactive' and lateral_active:
       status['centering_condition'] = 'brake' if CS.brakePressed else 'slow'
     return result
@@ -1378,6 +1379,21 @@ class Controls:
 
     self.CS_prev = CS
 
+    # The preferences thread can go several seconds between reads. Pick
+    # up the latest shared-memory report after sending carControl, before
+    # waiting for the next carState. Leave all disk-backed reads off-loop.
+    if isinstance(self.LaC, FrogPilotCamryTorque) and self.sm.frame % round(.1 / DT_CTRL) == 0:
+      self._refresh_camry_junction()
+
+  def _refresh_camry_junction(self):
+    try:
+      report = params_memory.get("ToadPilotHealth")
+    except OSError:
+      report = None
+    # Reading an unchanged report again must never renew its lifetime.
+    now = time.monotonic()
+    self.no_junction_until = clear_junction_until(report, time.time(), now)
+
   def read_personality_param(self):
     try:
       return int(self.params.get('LongitudinalPersonality'))
@@ -1392,7 +1408,6 @@ class Controls:
       if isinstance(self.LaC, FrogPilotCamryTorque):
         # Read preferences outside the 100 Hz steering loop.
         self.lane_confidence_pct = confidence_percent(self.params.get(LANE_CONFIDENCE_KEY))
-        self.no_junction_until = clear_junction_until(params_memory.get("ToadPilotHealth"), time.time(), time.monotonic())
       if self.CP.notCar:
         self.joystick_mode = self.params.get_bool("JoystickDebugMode")
       time.sleep(0.1)

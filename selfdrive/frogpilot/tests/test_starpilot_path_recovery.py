@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 33
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 34
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2093,3 +2093,62 @@ def test_midpoint_model_step_bounds_freeway_target_and_releases_on_feedback_loss
   assert side*value*25.**2 == pytest.approx(.045)
   assert paired_step(r, m, 330, lane_first=True, speed=25., blocked=True) == 0.
   assert not r.tracking_midpoint
+
+
+@pytest.mark.parametrize('camry', [True, False])
+def test_camry_junction_refresh_follows_publish_even_when_preferences_stall(monkeypatch, camry):
+  import json
+  from openpilot.selfdrive.controls import controlsd
+
+  ctrl = controlsd.Controls.__new__(controlsd.Controls)
+  ctrl.LaC = controlsd.FrogPilotCamryTorque.__new__(controlsd.FrogPilotCamryTorque) if camry else object()
+  ctrl.sm = NS(frame=0)
+  ctrl.CP = NS(passive=True)
+  ctrl.no_junction_until = 0.
+  ctrl.data_sample = lambda: None
+  ctrl.update_events = ctrl.update_frogpilot_variables = lambda cs: None
+  ctrl.state_control = lambda cs: (None, None)
+  published, reads = [], []
+  ctrl.publish_logs = lambda *args: published.append(ctrl.sm.frame)
+  monkeypatch.setattr(controlsd, 'cloudlog', NS(timestamp=lambda label: None))
+  monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: 30.+ctrl.sm.frame*.01, time=lambda: 50.+ctrl.sm.frame*.01))
+
+  def get(key):
+    assert key == 'ToadPilotHealth'
+    assert published[-1] == ctrl.sm.frame
+    reads.append(ctrl.sm.frame)
+    stamp = 50. + min(2, ctrl.sm.frame//100)
+    return json.dumps(dict(published_at_unix=stamp, onroad=True, junction_inputs_valid=True, junction=None))
+
+  monkeypatch.setattr(controlsd, 'params_memory', NS(get=get))
+  for frame in range(361):
+    ctrl.sm.frame = frame
+    ctrl.step()
+    expected = 31.5 + min(2, frame//100) if camry and frame < 350 else 0.
+    assert ctrl.no_junction_until == pytest.approx(expected)
+  assert reads == (list(range(0, 361, 10)) if camry else [])
+
+
+@pytest.mark.parametrize('invalid', ['junction', 'inputs', 'offroad', 'missing', 'malformed', 'error', 'future', 'stale'])
+def test_camry_junction_refresh_revokes_previous_clearance(monkeypatch, invalid):
+  import json
+  from openpilot.selfdrive.controls import controlsd
+
+  ctrl = controlsd.Controls.__new__(controlsd.Controls)
+  ctrl.no_junction_until = 31.
+  report = dict(published_at_unix=49., onroad=invalid != 'offroad', junction_inputs_valid=invalid != 'inputs',
+                junction={'distance': 15.} if invalid == 'junction' else None)
+  if invalid == 'future':
+    report['published_at_unix'] = 50.01
+  if invalid == 'stale':
+    report['published_at_unix'] = 48.5
+
+  def get(key):
+    if invalid == 'error':
+      raise OSError
+    return {'malformed': b'{', 'missing': None}.get(invalid, json.dumps(report))
+
+  monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: 30., time=lambda: 50.))
+  monkeypatch.setattr(controlsd, 'params_memory', NS(get=get))
+  ctrl._refresh_camry_junction()
+  assert ctrl.no_junction_until == 0.
