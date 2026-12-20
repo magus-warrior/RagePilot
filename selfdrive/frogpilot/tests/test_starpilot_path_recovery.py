@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 36
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 37
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2313,3 +2313,109 @@ def test_v36_city_release_preserves_original_tracking_gate(speed, side):
   assert not r.tracking_midpoint and trim*side > 0.
   assert paired_step(r, m, 110, speed=speed, lane_first=True, blocked=True) == 0.
   assert not r.tracking_midpoint
+
+
+def city_limits():
+  from openpilot.selfdrive.car.toyota.values import CarControllerParams
+  return CarControllerParams(NS(flags=0, lateralTuning=NS(which=lambda: 'torque')))
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+@pytest.mark.parametrize('previous, requested, expected', [
+  (24, 48, 39), (150, 174, 165), (11, 27, 26), (11, 25, 25), (150, 165, 165),
+  (172, 144, 147), (172, 147, 147), (172, 140, 140), (96, 70, 70),
+  (150, 0, 0), (150, -50, -50), (0, 60, 60), (740, 790, 790),
+])
+def test_v37_city_matches_integer_toyota_command_without_queuing(sign, previous, requested, expected):
+  from openpilot.selfdrive.car import apply_meas_steer_torque_limits
+  r, limits = ModelPathRecovery(), city_limits()
+  r.city_ready = True
+  r.feedback.latest = (10., sign*previous/1500.)
+  r.feedback.returned_can = sign*previous
+  result = r.pace_city_request(sign*requested/1500., 0., limits)
+  assert round(result*1500) == sign*expected
+  if expected != requested:
+    assert r.recovery.city_paced
+    assert apply_meas_steer_torque_limits(sign*requested, sign*previous, 0., limits) == sign*expected
+  if expected > previous and requested < 750 and previous:
+    assert abs(result-sign*previous/1500.) <= .01
+  assert r.pace_city_request(sign*requested/1500., 0., limits) == sign*requested/1500.
+
+
+@pytest.mark.parametrize('case', ['clean', 'driver', 'inactive', 'feedback', 'not_exact', 'blind', 'signal',
+                                  'weak', 'turn', 'slow', 'highway', 'pedal', 'blocked', 'invalid'])
+def test_v37_only_confirmed_city_midpoint_can_pace(case):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  r, m = ModelPathRecovery(), model(offset=.23, path_bias=-.18)
+  for i in range(110):
+    paired_step(r, m, i, speed=15., lane_first=True)
+  assert r.city_ready
+  args = dict(speed=15., lane_first=True)
+  if case == 'driver': args['override'] = True
+  if case == 'inactive': args['active'] = False
+  if case == 'feedback': args['error'] = 20
+  if case == 'not_exact': args['error'] = 1
+  if case == 'blind': args['clearance_allowed'] = False
+  if case == 'signal': args['blinker'] = True
+  if case == 'weak': m.laneLineProbs[1] = .82
+  if case == 'turn': args['curvature'] = .003
+  if case == 'slow': args['speed'] = 11.99
+  if case == 'highway': args['speed'] = 22.
+  if case == 'pedal': args['lane_first'] = False
+  if case == 'blocked': args['blocked'] = True
+  if case == 'invalid': args['valid'] = False
+  paired_step(r, m, 110, **args)
+  result = r.pace_city_request(174/1500., 0., city_limits())
+  assert round(result*1500) == (165 if case == 'clean' else 174)
+  assert r.recovery.city_paced == (case == 'clean')
+  paired_step(r, m, 111, speed=15., lane_first=True, override=True)
+  assert not r.recovery.city_paced and not r.city_ready
+
+
+@pytest.mark.parametrize('previous,returned,motor', [(180, 150, 0.), (410, 410, -100.), (160, 150, math.nan)])
+def test_v37_cannot_assume_unreachable_pending_packet(previous, returned, motor):
+  r = ModelPathRecovery()
+  r.city_ready = True
+  r.feedback.latest = (10., previous/1500.)
+  r.feedback.returned_can = returned
+  assert r.pace_city_request((previous+30)/1500., motor, city_limits()) == (previous+30)/1500.
+  assert not r.recovery.city_paced
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('paced', [False, True])
+def test_v37_build_up_ceiling_only_after_pacing_and_only_this_run(side, paced):
+  r = PathRecovery()
+  for i in range(81):
+    trim, _ = r.update(observation(i*.05, speed=15., lane_offset=.24*side, path_bias=-.19*side,
+                                    midpoint=True, path_consistent=True, verified_frame=True))
+    if i == 10:
+      r.city_paced = paced
+  assert trim*side*225 == pytest.approx(PathRecovery.PACED_CITY_ACCEL if paced else PathRecovery.MAX_LAT_ACCEL)
+  assert r.update(observation(4.05, speed=15., override=True))[0] == 0.
+  assert not r.city_paced
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+@pytest.mark.parametrize('case', ['steady', 'unpaced', 'jump', 'weak', 'widening', 'unverified', 'gap'])
+def test_v37_retains_only_verified_width_history_after_pacing(sign, case):
+  r = PathRecovery(70)
+  widths = [3.18]*10 + [3.25, 3.27, 3.31, 3.30, 3.32, 3.31, 3.32, 3.30, 3.33, 3.31, 3.34]
+  if case == 'jump':
+    widths[-1] = 3.50
+  if case == 'widening':
+    widths[10:] = [3.24 + i*.01 for i in range(11)]
+  for i, width in enumerate(widths):
+    x = observation(i*.05, speed=16., lane_offset=sign*.23, path_bias=-sign*.15, lane_width=width,
+                    confidence=.88 if case == 'weak' and i == 11 else .95,
+                    midpoint=True, path_consistent=True, verified_frame=case != 'unverified' or i < 20)
+    if case == 'gap' and i == 20:
+      x = replace(x, frame=i+1)
+    if i == 19:
+      assert r.confirmed
+      r.city_paced = case != 'unpaced'
+    trim, _ = r.update(x)
+  if case == 'steady':
+    assert sign*trim > 0. and len(r.midpoint_samples) == 11
+  else:
+    assert trim == 0.

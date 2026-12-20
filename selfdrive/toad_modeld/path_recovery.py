@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import math
 from bisect import bisect_right
 
+from openpilot.selfdrive.car import apply_meas_steer_torque_limits
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE
 from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
 from openpilot.selfdrive.toad_modeld.wide_lane import WideLaneChoice, WideLaneEvidence
@@ -58,7 +59,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 36
+  VERSION = 37
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -73,6 +74,7 @@ class PathRecovery:
   MAX_UNWIND_LAT_ACCEL = 1.5
   MAX_LAT_ACCEL = .12
   HIGHWAY_MIDPOINT_ACCEL = .045
+  PACED_CITY_ACCEL = .035
   CURVATURE_RATE = .0003
   LAT_ACCEL_RATE = .045
   INITIAL_CURVATURE_RATE = .0006
@@ -107,6 +109,7 @@ class PathRecovery:
     self.outside_frames = 0
     self.outside_stamp = None
     self.confirmed = False
+    self.city_paced = False
     self.trim = 0.
 
   def _check_width_history(self, obs, tolerance, frames, duration, bend, path_agrees):
@@ -119,14 +122,17 @@ class PathRecovery:
 
     # An older width can disagree with a complete recent measurement.
     # Only retain consecutive high-confidence evidence in an already
-    # confirmed ordinary freeway lane. A jump clears everything upstream.
-    if (self.confirmed and obs.verified_frame and obs.speed >= 22. and not bend
+    # confirmed freeway lane or a rate-limited city correction. A jump
+    # still clears the entire history before this check.
+    city = self.city_paced and 12. <= obs.speed < 22.
+    if (self.confirmed and obs.verified_frame and (obs.speed >= 22. or city) and not bend
         and obs.path_consistent and path_agrees and abs(obs.path_bias) >= .10
         and obs.confidence >= .90 and 2.7 <= obs.lane_width <= 3.6 and not obs.wide_target_left_m):
       for _ in range(i+1):
         samples.popleft()
       if (len(samples) >= frames-1 and obs.model_time-samples[0][0] >= duration-1e-6
-          and all(confidence >= .90 for _, _, _, confidence in samples)):
+          and all(confidence >= .90 for _, _, _, confidence in samples)
+          and (not city or max(x[2] for x in samples) - min(x[2] for x in samples) <= .10)):
         # A sustained opening or narrowing still needs reconfirmation.
         widths = [samples[-j][2] for j in range(frames-1, 0, -1)] + [obs.lane_width]
         steps = [b-a for a, b in zip(widths, widths[1:])]
@@ -343,6 +349,10 @@ class PathRecovery:
     # so crossing the speed or curvature threshold never snaps the trim.
     if obs.midpoint and obs.speed >= 22. and abs(obs.curvature)*obs.speed**2 <= .50:
       target = direction * min(abs(target), self.HIGHWAY_MIDPOINT_ACCEL / obs.speed**2)
+    # After an actual rate constraint, limit further buildup in this run.
+    # Use the existing ramp to avoid a step when the ceiling changes.
+    if self.city_paced and obs.midpoint and 12. <= obs.speed < 22. and abs(obs.curvature)*obs.speed**2 <= .50:
+      target = direction * min(abs(target), self.PACED_CITY_ACCEL / obs.speed**2)
     if obs.traffic_centering and obs.midpoint and obs.curvature * direction < 0. and closing_distance > 0.:
       # In slow traffic an opposing model turn can end the midpoint at
       # MAX_BASE_CURVATURE. Ease back as heading shows a return.
@@ -861,6 +871,8 @@ class ModelPathRecovery:
     self.traffic_command_frame = None
     self.midpoint_ticks = 0
     self.tracking_midpoint = False
+    self.city_ready = False
+    self.city_rise_ticks = self.city_release_ticks = 0
     self.previous_stamp = None
     self.previous_width = None
     self.corridor_condition = 'unavailable'
@@ -1331,4 +1343,44 @@ class ModelPathRecovery:
                               and len(samples) >= 8 and model_time-samples[-8][0] >= .30
                               and all(samples[-i][3] >= floor for i in range(1, 9)))
     self.feedback.midpoint_active = bool(midpoint and ordinary and self.recovery.confirmed and not self.recovery.path_fallback)
+    if not self.feedback.midpoint_active or not 12. <= speed < 22.:
+      self.recovery.city_paced = False
+    self.city_ready = (self.feedback.midpoint_active and 12. <= speed < 22. and clearance_allowed
+                       and not (limited or paused or geometry.wide) and matched_output and self.feedback.fresh_return
+                       and self.feedback.previous_exact and geometry.confidence >= .90
+                       and self.corridor_condition == 'consistent' and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
+                       and abs(curvature + trim)*speed**2 <= .25)
+    self.status.update(midpoint_city_rise_ticks=self.city_rise_ticks, midpoint_city_release_ticks=self.city_release_ticks,
+                       midpoint_city_paced=self.recovery.city_paced)
     return curvature + trim
+
+  def pace_city_request(self, steer, motor_torque, limits):
+    """Bound the next same-direction request using the pending Toyota packet."""
+    eligible, self.city_ready = self.city_ready, False
+    f = self.feedback
+    if not (eligible and f.latest is not None and f.returned_can is not None and f.blocked_by is None
+            and math.isfinite(motor_torque) and math.isfinite(steer) and math.isfinite(f.latest[1])):
+      return steer
+    scale = TOYOTA_STEER_COMMAND_SCALE
+    previous = round(f.latest[1] * scale)
+    requested = round(steer * scale)
+    if previous * requested <= 0 or max(abs(previous), abs(requested)) >= .5 * scale:
+      return steer
+    # The latest published command is a tick ahead of the exact return.
+    # Do not project through an existing mismatch or motor torque limit.
+    if apply_meas_steer_torque_limits(previous, f.returned_can, motor_torque, limits) != previous:
+      return steer
+    delta = abs(requested) - abs(previous)
+    if delta >= limits.STEER_DELTA_UP and abs(steer)*scale > abs(previous) + limits.STEER_DELTA_UP - .03:
+      # Leave a fraction of a CAN unit for the normalized float comparison.
+      magnitude = abs(previous) + limits.STEER_DELTA_UP - .03
+      self.city_rise_ticks += 1
+    elif limits.STEER_DELTA_DOWN < -delta <= limits.STEER_DELTA_DOWN + 6 and abs(requested) > .05 * scale:
+      # Match the same small releases as the freeway controller. The
+      # existing feedback check requires the exact return on the next tick.
+      magnitude = abs(previous) - limits.STEER_DELTA_DOWN
+      self.city_release_ticks += 1
+    else:
+      return steer
+    self.recovery.city_paced = True
+    return math.copysign(magnitude / scale, steer)

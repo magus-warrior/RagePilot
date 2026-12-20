@@ -21,6 +21,7 @@ from openpilot.common.swaglog import cloudlog
 
 from openpilot.selfdrive.car.car_helpers import get_car_interface, get_startup_event
 from openpilot.selfdrive.car.gm.values import CC_ONLY_CAR, GMFlags
+from openpilot.selfdrive.car.toyota.values import CarControllerParams as ToyotaControllerParams
 from openpilot.selfdrive.controls.lib.alertmanager import AlertManager, set_offroad_alert
 from openpilot.selfdrive.controls.lib.drive_helpers import VCruiseHelper, clip_curvature, posted_cruise_target
 from openpilot.selfdrive.controls.lib.events import ET, EVENTS, Events
@@ -203,6 +204,7 @@ class Controls:
     elif self.CP.lateralTuning.which() == 'torque':
       if self.CP.carName == "toyota" and self.CP.carFingerprint == TOADPILOT_FINGERPRINT:
         self.LaC = FrogPilotCamryTorque(self.CP, self.CI)
+        self.camry_torque_limits = ToyotaControllerParams(self.CP)
       else:
         self.LaC = LatControlTorque(self.CP, self.CI)
 
@@ -1012,6 +1014,12 @@ class Controls:
           CC.latActive, CS, self.VM, lp, self.steer_limited, self.desired_curvature, self.curvature_limited,
           self.LaC.delay(self.sm), self.sm['liveLocationKalman'], model_v2, self.frogpilot_toggles,
           centering=self.starpilot_path_recovery.tracking_midpoint and self.desired_curvature == target)
+        if (CC.latActive and self.desired_curvature == target and not self.curvature_limited
+            and not self.LaC.driver_hold_frames and self.LaC.return_limit is None and CS.canValid
+            and not (CS.steeringPressed or CS.gasPressed or CS.brakePressed or CS.leftBlinker or CS.rightBlinker)):
+          actuators.steer = self.starpilot_path_recovery.pace_city_request(
+            actuators.steer, CS.steeringTorqueEps, self.camry_torque_limits)
+          lac_log.output = actuators.steer
       else:
         # Steering PID loop and lateral MPC
         toadpilot_config = config_from_toggles(self.frogpilot_toggles)
