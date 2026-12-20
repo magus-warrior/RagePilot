@@ -399,7 +399,11 @@ class FrogPilotCamryTorque(LatControl):
       # TODO jerk is weighted by lat_delay for legacy reasons, but should be made independent of it
       ff += get_friction(error, lateral_accel_deadzone, FRICTION_THRESHOLD, self.torque_params, True) * self.torque_params.latAccelFactor
 
-      freeze_integrator = steer_limited_by_safety or CS.steeringPressed or self.return_limit is not None or CS.vEgo < 5
+      # A driver press can leave a delayed zero hold after the sensor returns
+      # to neutral. Do not build integral against a command that can still
+      # be suppressed by yield_to_driver, including the last held tick.
+      freeze_integrator = (steer_limited_by_safety or CS.steeringPressed or self.driver_hold_frames > 0 or
+                           self.return_limit is not None or CS.vEgo < 5.)
       output_lataccel = self.pid.update(pid_log.error,
                                        -measurement_rate,
                                         feedforward=ff,

@@ -98,6 +98,40 @@ def heading_evidence(sm, now, speed):
   return data
 
 
+def torque_evidence(sm, now):
+  """Sample one active PID calculation. The returned command has its own clock."""
+  def recent(service):
+    stamp = sm.logMonoTime.get(service, 0)
+    if stamp > 0 and sm.valid.get(service) and sm.alive.get(service) and 0. <= now - stamp * 1e-9 <= .03:
+      return stamp
+    return None
+
+  stamp = recent('controlsState')
+  if stamp is None:
+    return None
+  controls = sm['controlsState']
+  state = controls.lateralControlState
+  if state.which() != 'torqueState' or not state.torqueState.active:
+    return None
+  pid = state.torqueState
+  # Keep the controller's native units. Output includes pacing and driver
+  # override, while P/I/D/F describe the calculation before those steps.
+  terms = dict(p=pid.p, i=pid.i, d=pid.d, f=pid.f, output=pid.output,
+               desired_mps2=pid.desiredLateralAccel, wheel_mps2=pid.actualLateralAccel)
+  if not all(map(math.isfinite, terms.values())):
+    return None
+  result = dict(controls_ns=stamp, model_ns=controls.lateralPlanMonoTime, saturated=pid.saturated,
+                **{k: finite(v) for k, v in terms.items()})
+  output_stamp = recent('carOutput')
+  if output_stamp is not None:
+    out = sm['carOutput'].actuatorsOutput
+    target, returned = out.toadPilotHighTorqueTargetCan, out.steerOutputCan
+    if math.isfinite(target) and math.isfinite(returned):
+      result.update(output_ns=output_stamp, target_can=target, returned_can=returned,
+                    steer_request=out.toadPilotSteerRequest)
+  return result
+
+
 def recovery_snapshot(params_memory, now):
   # Steering status is a slower heartbeat. Preserve its age separately.
   try:
@@ -184,6 +218,7 @@ def driving_sample(sm, now, cs=None, confidence_pct=90):
   fp_plan = sm['frogpilotPlan'] if sm.alive['frogpilotPlan'] and sm.valid['frogpilotPlan'] else None
   return dict(t=round(time.time(), 3), mono=round(now, 3), speed=finite(cs.vEgo),
     heading=heading_evidence(sm, now, cs.vEgo) if cc.latActive else None,
+    torque=torque_evidence(sm, now) if cs.canValid and cc.latActive else None,
     lane=lane_position(model), path_evidence=path_evidence(sm, now, cs.vEgo, confidence_pct),
     left_blinker=bool(cs.leftBlinker), right_blinker=bool(cs.rightBlinker),
     standstill=bool(cs.standstill), wheel_speed_mps=finite(cs.vEgoRaw),
