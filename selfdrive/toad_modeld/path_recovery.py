@@ -58,7 +58,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 34
+  VERSION = 35
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -108,6 +108,31 @@ class PathRecovery:
     self.outside_stamp = None
     self.confirmed = False
     self.trim = 0.
+
+  def _check_width_history(self, obs, tolerance, frames, duration, bend, path_agrees):
+    samples = self.midpoint_samples
+    for i in range(len(samples)-1, -1, -1):
+      if abs(obs.lane_width - samples[i][2]) > tolerance:
+        break
+    else:
+      return
+
+    # An older width can disagree with a complete recent measurement.
+    # Only retain consecutive high-confidence evidence in an already
+    # confirmed ordinary freeway lane. A jump clears everything upstream.
+    if (self.confirmed and obs.verified_frame and obs.speed >= 22. and not bend
+        and obs.path_consistent and path_agrees and abs(obs.path_bias) >= .10
+        and obs.confidence >= .90 and 2.7 <= obs.lane_width <= 3.6 and not obs.wide_target_left_m):
+      for _ in range(i+1):
+        samples.popleft()
+      if (len(samples) >= frames-1 and obs.model_time-samples[0][0] >= duration-1e-6
+          and all(confidence >= .90 for _, _, _, confidence in samples)):
+        # A sustained opening or narrowing still needs reconfirmation.
+        widths = [samples[-j][2] for j in range(frames-1, 0, -1)] + [obs.lane_width]
+        steps = [b-a for a, b in zip(widths, widths[1:])]
+        if min(steps) < -.01 and max(steps) > .01:
+          return
+    samples.clear()
 
   def _early_confirmation(self, obs, fresh_frame, skipped):
     """Advance the same ramp only for a large bias in a steady two-line lane."""
@@ -248,8 +273,10 @@ class PathRecovery:
         elif self.path_since is None:
           self.path_since = obs.model_time
         width_tolerance = .10 if obs.confidence < .90 else .15
-        if jump or any(abs(obs.lane_width-width) > width_tolerance for _, _, width, _ in samples):
+        if jump:
           samples.clear()
+        else:
+          self._check_width_history(obs, width_tolerance, frames, duration, bend, path_agrees)
         samples.append((obs.model_time, obs.lane_offset, obs.lane_width, obs.confidence))
       ready = len(samples) >= frames and obs.model_time-samples[0][0] >= duration-1e-6
       # The independent two-line history can span a change from path
@@ -549,6 +576,7 @@ class CamryCenteringFeedback:
     self.midpoint_active = False
     self.pending_release = None
     self.release_checks = self.release_misses = 0
+    self.checked_at = self.target_can = self.returned_can = self.blocked_by = None
 
   def record(self, stamp, steer, active):
     if not active or not math.isfinite(steer) or abs(steer) >= .8:
@@ -600,6 +628,27 @@ class CamryCenteringFeedback:
         aligned = True
         self.pending_release = self.latest
         self.release_checks += 1
+    # A heartbeat may arrive after a new request has already started.
+    # Record which check interrupted the ramp with the actual packet.
+    self.checked_at = now
+    self.target_can = round(output.toadPilotHighTorqueTargetCan) if coherent else None
+    self.returned_can = round(output.steerOutputCan) if coherent else None
+    self.blocked_by = None
+    if missed:
+      self.blocked_by = 'release_miss'
+    elif not coherent:
+      self.blocked_by = 'invalid_return'
+    elif not advancing:
+      self.blocked_by = 'repeated_return'
+    elif not matched:
+      self.blocked_by = 'target_error'
+    elif limited and not aligned:
+      if not (exact and self.previous_exact):
+        self.blocked_by = 'inexact_pair'
+      elif self.lag_start is None or now - self.lag_start >= .10:
+        self.blocked_by = 'sustained_limit'
+      else:
+        self.blocked_by = 'pending_step'
     self.midpoint_active = False
     self.previous_matched, self.previous_exact = matched, exact
     self.output_time = stamp
@@ -1217,6 +1266,16 @@ class ModelPathRecovery:
                            ticks=self.run_ticks, peak_mps2=round(self.run_peak, 5), start_left_m=round(self.run_offset, 3),
                            reason=reason, paired=bool(matched_output), limited=bool(limited),
                            release_checks=self.feedback.release_checks, release_misses=self.feedback.release_misses)
+      # Save the last decision before the next control tick replaces
+      # the pending request. Never combine it with an old return.
+      if self.feedback.checked_at == now:
+        pending = self.feedback.latest
+        self.last_run.update(blocked_by=self.feedback.blocked_by,
+                             pending_can=round(pending[1] * TOYOTA_STEER_COMMAND_SCALE) if pending else None,
+                             target_can=self.feedback.target_can, returned_can=self.feedback.returned_can,
+                             frame=frame, model_time=round(model_time, 6) if fresh else None,
+                             lane_slope=round(geometry.lane_slope, 6) if fresh and geometry.valid else None,
+                             end_left_m=round(geometry.lane_offset, 3) if fresh and geometry.valid else None)
       self.run_start = self.run_stamp = None
       self.run_ticks = 0
       self.run_peak = 0.

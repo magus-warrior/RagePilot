@@ -34,7 +34,20 @@ class SteeringRebound:
 
   def __init__(self):
     self.previous = self.older = self.last_highway = None
-    self.last_demand = None
+    self.last_demand = self.last_request = None
+
+  def limit_rise(self, steer, eligible):
+    # Keep small increases within the Toyota 15/1500 rise.
+    # The 0.009 step leaves room for rounding at both ends. Apply
+    # the current request immediately on release and reversal.
+    previous = self.last_request
+    if not eligible or not 0. < abs(steer) < .5:
+      self.last_request = None
+      return steer
+    if previous is not None and previous * steer > 0.:
+      steer = math.copysign(min(abs(steer), abs(previous) + .009), steer)
+    self.last_request = steer
+    return steer
 
   def split_increase(self, steer, eligible):
     # Share a small same-direction rise between two control ticks.
@@ -285,7 +298,10 @@ class FrogPilotCamryTorque(LatControl):
         samples.clear()
       samples.append(base)
       delta = (sum(samples) / len(samples) - base) * CS.vEgo**2
-      model_delta = max(-.02, min(.02, delta))
+      # Allow the existing average to cover an alternating near-zero
+      # model step. Keep the tighter bound for a one-sided turn.
+      limit = .03 if highway and straight and max(samples) > 0. > min(samples) else .02
+      model_delta = max(-limit, min(limit, delta))
     else:
       samples.clear()
     if not active:
@@ -323,9 +339,10 @@ class FrogPilotCamryTorque(LatControl):
       base = model_target * CS.vEgo**2 if traffic else 0.
       crawl = traffic and CS.vEgo < 5.
       target = self.traffic_filter.update(base, traffic, 3)
-      # Near zero use the same model input for both terms so a model
-      # sign change does not make the two terms alternate each frame.
-      raw_error = setpoint - measurement + (model_delta if straight else 0.)
+      # Use the small filtered model step in the error as well as
+      # feedforward on steady freeway bends. The wheel and current
+      # midpoint correction stay outside the model history.
+      raw_error = setpoint - measurement + (model_delta if straight or (tracking and highway) else 0.)
       error = self.error_filter.update(raw_error, steady and CS.vEgo >= 8., 3 if CS.vEgo < 22. else 5)
       if traffic:
         # At walking speeds the proportional gain can turn a single
@@ -389,6 +406,13 @@ class FrogPilotCamryTorque(LatControl):
     steer = self.rebound.update(steer, steady and CS.vEgo >= 22.)
     steer = self.rebound.damp_increase(steer, highway)
     steer = self.rebound.split_increase(steer, highway and self.base_demand is not None)
+    # In traffic even a single small increase can repeatedly interrupt
+    # a new correction. Use the same validity checks as the model filter.
+    model_curve = getattr(getattr(model_data, 'action', None), 'desiredCurvature', None)
+    low_speed = (steady and CS.vEgo < 12. and min(probs[1], probs[2]) >= .90
+                 and getattr(CS, 'gearShifter', None) == 'drive' and not getattr(CS, 'standstill', True)
+                 and model_curve is not None and math.isfinite(model_curve) and abs(model_curve) <= .0015)
+    steer = self.rebound.limit_rise(steer, (tracking and highway) or low_speed)
     steer = self.yield_to_driver(steer, active, CS, lat_delay)
     pid_log.output = float(steer)
     return float(steer), 0.0, pid_log

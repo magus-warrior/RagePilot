@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 34
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 35
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2152,3 +2152,120 @@ def test_camry_junction_refresh_revokes_previous_clearance(monkeypatch, invalid)
   monkeypatch.setattr(controlsd, 'params_memory', NS(get=get))
   ctrl._refresh_camry_junction()
   assert ctrl.no_junction_until == 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_v35_steady_highway_rise_tracks_toyota_and_drops_without_carryover(side):
+  from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import SteeringRebound
+
+  r = SteeringRebound()
+  def step(request, eligible=True):
+    return side*r.limit_rise(side*request, eligible)
+
+  # The returned +68 is one tick behind +96 on the recorded bend.
+  first = step(68/1500)
+  next_request = step(96/1500)
+  assert 0. < next_request-first <= .01
+  assert round(next_request*1500)-68 <= 15
+  assert step(.02) == .02
+  assert step(-.09) == -.09
+  assert step(-.17, False) == -.17
+  assert step(-.20) == -.20
+  assert step(-.26) == pytest.approx(-.209)
+  assert step(0.) == 0.
+  assert step(.31) == .31
+  assert step(.50) == .50
+  assert step(.08) == .08
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['recent', 'too_short', 'jump', 'weak', 'gap', 'turn', 'unverified', 'opposite',
+                                   'blocked', 'drifting_width', 'widening', 'low_speed', 'stale'])
+def test_v35_midpoint_width_needs_complete_current_measurement(side, case):
+  r = PathRecovery(70)
+  # A change of 16 cm over the history, only 8 cm at each step.
+  # The early sample gives way to eight recent frames when all qualify.
+  for i in range(25):
+    width = 3.12 if i < (18 if case == 'too_short' else 15) else 3.20
+    if i == 24:
+      width = 3.37 if case == 'jump' else 3.28
+    if case == 'recent' and i == 20:
+      width = 3.22
+    if case == 'drifting_width' and i >= 20:
+      width = 3.2 + .04*(i-19)
+    current = i == 24
+    sample = observation(i*.05, lane_offset=side*.22, path_bias=-side*.13, lane_width=width,
+                         speed=18. if case == 'low_speed' else 29., confidence=.86 if case == 'weak' and i == 20 else .99,
+                         midpoint=True, path_consistent=True, verified_frame=True)
+    if current:
+      if case == 'gap': sample = replace(sample, frame=i+1)
+      if case == 'turn': sample = replace(sample, curvature=side*.0017)
+      if case == 'unverified': sample = replace(sample, verified_frame=False)
+      if case == 'opposite': sample = replace(sample, path_bias=side*.13)
+      if case == 'blocked': sample = replace(sample, evidence_only=True)
+      if case == 'stale': sample = replace(sample, now=sample.now+.25)
+    trim, _ = r.update(sample)
+    if i == 19 or (i == 23 and case != 'drifting_width'):
+      assert trim*side > 0.
+    if i == 23 and case == 'drifting_width':
+      assert trim == 0.
+  if case == 'recent':
+    assert trim*side > 0. and len(r.midpoint_samples) == 10
+  else:
+    assert trim == 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_v35_feedback_snapshot_keeps_pending_step_and_matched_packet(side):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=side*.22, path_bias=-side*.16)
+  for i in range(104):
+    assert paired_step(r, m, i, speed=29., lane_first=True)*side >= 0.
+  assert r.run_ticks > 0
+  f = r.feedback
+  now = 10.005+104*.01
+  blocked, paired, _ = f.check(camry_packet(150), now-.004, now, True, False)
+  assert strong_step(r, m, 104, speed=29., lane_first=True, limited=blocked, matched_output=paired)*side > 0.
+  f.record(now+.001, 178/1500., True)
+  now = 10.005+105*.01
+  blocked, paired, _ = f.check(camry_packet(150), now-.004, now, True, True)
+  assert blocked and paired
+  result = strong_step(r, m, 105, speed=29., lane_first=True, limited=blocked, matched_output=paired)
+  assert result == 0.
+  end = r.status['centering_last_run']
+  assert end['target_can'] == end['returned_can'] == 150
+  assert end['pending_can'] == 178 and end['frame'] == 21
+  assert end['model_time'] == pytest.approx(11.05) and end['end_left_m'] == pytest.approx(side*.22)
+  assert end['reason'] == 'limited_feedback'
+  assert end['blocked_by'] == 'pending_step'
+
+
+@pytest.mark.parametrize('speed', [4.2, 6., 10.4, 30.])
+@pytest.mark.parametrize('case', ['brake', 'pedal', 'driver', 'signal', 'blind', 'turn', 'weak', 'clip', 'fault', 'inactive'])
+def test_v35_pacing_clears_on_maneuver_or_lost_support(speed, case):
+  from openpilot.selfdrive.frogpilot.tests.test_frogpilot_camry_steering import controller
+
+  ctrl = controller()
+  ctrl.update_live_torque_params(2., 0., 0.)
+  cs = NS(vEgo=speed, canValid=True, steeringPressed=False, steeringTorque=0., gearShifter='drive',
+          steeringAngleDeg=0., steeringRateDeg=0., leftBlindspot=False, rightBlindspot=False,
+          leftBlinker=False, rightBlinker=False, brakePressed=False, gasPressed=False, standstill=False,
+          steerFaultTemporary=False, steerFaultPermanent=False)
+  params = NS(roll=0., angleOffsetDeg=0.)
+  vm = NS(calc_curvature=lambda angle, v, roll: 0.)
+  m = model(offset=.28, path_bias=-.24)
+  m.action = NS(desiredCurvature=.00015)
+  ctrl.update(True, cs, vm, params, False, .00015, False, .42, None, m, None, centering=speed >= 12.)
+  assert ctrl.rebound.last_request is not None
+  if case == 'brake': cs.brakePressed = True
+  if case == 'pedal': cs.gasPressed = True
+  if case == 'driver': cs.steeringPressed = True
+  if case == 'signal': cs.leftBlinker = True
+  if case == 'blind': cs.rightBlindspot = True
+  if case == 'turn': m.meta.turnDirection = 'right'
+  if case == 'weak': m.laneLineProbs[1] = .89
+  if case == 'fault': cs.steerFaultTemporary = True
+  ctrl.update(case != 'inactive', cs, vm, params, False, .0003, case == 'clip', .42, None, m, None,
+              centering=speed >= 12.)
+  assert ctrl.rebound.last_request is None
