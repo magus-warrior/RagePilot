@@ -59,7 +59,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 38
+  VERSION = 39
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -112,6 +112,7 @@ class PathRecovery:
     self.confirmed = False
     self.city_paced = False
     self.trim = 0.
+    self.midpoint_advance = 0.
 
   def _check_width_history(self, obs, tolerance, frames, duration, bend, path_agrees):
     samples = self.midpoint_samples
@@ -332,14 +333,12 @@ class PathRecovery:
                                  confidence=round(obs.confidence, 5), loss=loss)
       if mismatch is not None:
         self.midpoint_check.update(mismatch)
-    if not (regular or early_ready):
+    if not (regular or early_ready) or obs.evidence_only:
       self.trim = 0.
+      self.midpoint_advance = 0.
       self.confirmed = False
     if obs.evidence_only:
-      # The visual observation is still valid, but this tick has no steering
-      # authority. Drop all trim and require a new unrestricted model frame.
-      self.trim = 0.
-      self.confirmed = False
+      # Preserve only the measurement. Require a fresh unrestricted return.
       return 0., 'paused'
     # Feedback can settle on a later control tick of a new camera frame.
     # Only verified camera evidence with a fresh exact return can use it.
@@ -409,15 +408,39 @@ class PathRecovery:
         closing_distance < .05 and min(abs(obs.lane_offset), abs(obs.path_bias)) >= .15):
       initial = .012 / obs.speed**2
       step = max(step, min(3. * step, initial - abs(self.trim)))
+    if not (obs.midpoint and not self.path_fallback and 0. < direction*self.trim < direction*target):
+      self.midpoint_advance = 0.
     if obs.midpoint and not self.path_fallback and 0. < dt <= .015:
       # Recheck wheel feedback on each faster step. Wind back at least
       # as quickly as we built up when heading predicts a return.
       rate = min(self.INITIAL_CURVATURE_RATE, 3.*accel_rate)
       if closing_distance > 0. and abs(target) < abs(self.trim):
         step = max(step, rate*dt)
-      elif obs.verified_frame and obs.confidence >= .90 and 0. < direction*self.trim < direction*target and lane_error >= .10:
-        initial = min(.5*self.MAX_CURVATURE, (.028 if bend else .012)/obs.speed**2)
-        step = max(step, min(rate*dt, initial-abs(self.trim)))
+      elif 0. < direction*self.trim < direction*target:
+        current = abs(self.trim)
+        limit = .5 * self.MAX_LAT_ACCEL / obs.speed**2
+        if obs.verified_frame and obs.confidence >= .90:
+          if lane_error >= .10:
+            initial = min(.5*self.MAX_CURVATURE, (.028 if bend else .012)/obs.speed**2)
+            step = max(step, min(rate*dt, initial-current))
+          # The base turn can still point toward the nearer line even when
+          # the path predicts a persistent offset. Advance only the part
+          # that unwinds this turn, up to straight or the fitted lane curve.
+          if (12. <= obs.speed < 22. and not (bend or outside or self.city_paced or obs.wide_target_left_m or obs.traffic_centering)
+              and 2.7 <= obs.lane_width <= 3.6 and obs.path_consistent and path_agrees
+              and abs(obs.path_bias) >= max(.15, abs(obs.lane_offset)) and lane_error >= .075 and closing_distance < self.CENTER_TARGET_M):
+            outward = min(-direction * obs.curvature, direction * (obs.lane_curvature - obs.curvature))
+            early = min(rate*dt, min(outward, limit, abs(target)) - current)
+            if early > step:
+              self.midpoint_advance += early - step
+              step = early
+        # Count this advance against normal growth at half the acceleration
+        # allowance. This balance can only reduce growth, never slow release.
+        if self.midpoint_advance:
+          withheld = min(self.midpoint_advance, step, max(0., current + step - limit))
+          step -= withheld
+          self.midpoint_advance -= withheld
+          self.midpoint_check['advance_mps2'] = round(self.midpoint_advance * obs.speed**2, 6)
     self.trim += max(-step, min(step, target-self.trim))
     self.trim = max(-bound, min(bound, self.trim))
     if obs.midpoint and not self.path_fallback:
