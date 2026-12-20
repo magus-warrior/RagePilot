@@ -98,6 +98,7 @@ class PathRecovery:
     self.traffic_centering = False
     self.midpoint = False
     self.midpoint_samples.clear()
+    self.midpoint_check = None
     self.path_since = None
     self.path_fallback = False
     self.early_start = self.early_paired_since = None
@@ -120,6 +121,8 @@ class PathRecovery:
     else:
       return
 
+    mismatch = dict(prior_width_m=round(samples[i][2], 5), tolerance_m=tolerance,
+                    recent_frames=len(samples)-i)  # Includes the new observation.
     # An older width can disagree with a complete recent measurement.
     # Only retain consecutive high-confidence evidence in an already
     # confirmed freeway lane or a rate-limited city correction. A jump
@@ -139,6 +142,7 @@ class PathRecovery:
         if min(steps) < -.01 and max(steps) > .01:
           return
     samples.clear()
+    return mismatch
 
   def _early_confirmation(self, obs, fresh_frame, skipped):
     """Advance the same ramp only for a large bias in a steady two-line lane."""
@@ -270,6 +274,7 @@ class PathRecovery:
         frames, duration = self.EARLY_FRAMES, self.EARLY_SECONDS
       else:
         frames, duration = 8, .35
+      loss = mismatch = None
       if fresh_frame:
         jump = samples and (skipped or not .01 <= obs.model_time-samples[-1][0] <= .10
                             or abs(obs.lane_offset-samples[-1][1]) > .08
@@ -280,11 +285,22 @@ class PathRecovery:
           self.path_since = obs.model_time
         width_tolerance = .10 if obs.confidence < .90 else .15
         if jump:
+          if skipped:
+            loss = 'skipped_frame'
+          elif not .01 <= obs.model_time-samples[-1][0] <= .10:
+            loss = 'frame_timing'
+          elif abs(obs.lane_offset-samples[-1][1]) > .08:
+            loss = 'offset_jump'
+          else:
+            loss = 'width_jump'
           samples.clear()
         else:
-          self._check_width_history(obs, width_tolerance, frames, duration, bend, path_agrees)
+          mismatch = self._check_width_history(obs, width_tolerance, frames, duration, bend, path_agrees)
+          if mismatch is not None:
+            loss = 'width_history'
         samples.append((obs.model_time, obs.lane_offset, obs.lane_width, obs.confidence))
       ready = len(samples) >= frames and obs.model_time-samples[0][0] >= duration-1e-6
+      window_ready = ready
       # The independent two-line history can span a change from path
       # guidance to midpoint. Recheck both boundaries and the return
       # before starting from zero, never carry a command through a pause.
@@ -299,6 +315,23 @@ class PathRecovery:
                             obs.model_time-self.path_since >= self.CONFIRM_SECONDS)
       regular = (ready and (self.confirmed or obs.verified_frame)) or self.path_fallback
       early_ready = regular and obs.verified_frame
+      # Diagnostics only. A new sample count need not reset evidence_time,
+      # and an independent measurement can satisfy the ordinary window early.
+      if obs.evidence_only:
+        check = 'feedback_pause'
+      elif self.path_fallback:
+        check = 'path_fallback'
+      elif not ready:
+        check = 'frame_count' if len(samples) < frames else 'frame_span'
+      elif not regular:
+        check = 'verified_return'
+      else:
+        check = 'window_ready' if window_ready else 'independent_history'
+      self.midpoint_check = dict(check=check, frames=len(samples), need_frames=frames, need_s=duration,
+                                 span_s=round(obs.model_time-samples[0][0], 4) if samples else None,
+                                 confidence=round(obs.confidence, 5), loss=loss)
+      if mismatch is not None:
+        self.midpoint_check.update(mismatch)
     if not (regular or early_ready):
       self.trim = 0.
       self.confirmed = False
@@ -387,6 +420,12 @@ class PathRecovery:
         step = max(step, min(rate*dt, initial-abs(self.trim)))
     self.trim += max(-step, min(step, target-self.trim))
     self.trim = max(-bound, min(bound, self.trim))
+    if obs.midpoint and not self.path_fallback:
+      # Keep the display state compatible. A heading discount can fully
+      # account for the remaining offset without consulting the path bias.
+      self.midpoint_check['heading_return_m'] = round(closing_distance, 5)
+      if not lane_error:
+        self.midpoint_check['check'] = 'heading_return' if closing_distance else 'center_target'
     state = 'recovering' if bias > 0 else ('releasing' if self.trim else 'waiting_for_path_bias')
     return self.trim, state
 
@@ -424,6 +463,8 @@ class LaneGeometry:
   parallel_lane: bool = False
   clear_midpoint: bool = False
   path_centered: bool = False
+  min_width_m: float | None = None
+  max_width_m: float | None = None
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -559,7 +600,8 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
         return 2.*q / math.hypot(1., tangent)**3
       curves = (boundary_curvature(0), boundary_curvature(1))
     return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
-                        strong and stable_shape, stable_shape, curves, parallel, clear_midpoint, max_bias <= 1e-6)
+                        strong and stable_shape, stable_shape, curves, parallel, clear_midpoint, max_bias <= 1e-6,
+                        min(widths), max(widths))
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -873,6 +915,7 @@ class ModelPathRecovery:
     self.last_run = None
     self.reset_count = 0
     self.last_reset = None
+    self.last_midpoint_loss = None
     self.frame = None
     self.bend_continuous = self.bend_recheck = self.inside_bend = False
     self.geometry = LaneGeometry()
@@ -896,6 +939,8 @@ class ModelPathRecovery:
     previous_midpoint = self.recovery.midpoint
     previous_direction = self.recovery.evidence_direction
     prior_frame_time = self.previous_stamp
+    prior_check = self.recovery.midpoint_check
+    active_input = active
     reset_reason = None
     if traffic_centering:
       clearance_allowed = False
@@ -1281,6 +1326,35 @@ class ModelPathRecovery:
       self.last_reset = dict(count=self.reset_count, reason=reason, mono=round(now, 3) if math.isfinite(now) else None,
                              measured_s=round(elapsed, 3) if elapsed is not None and math.isfinite(elapsed) else None,
                              paired=bool(matched_output), limited=bool(limited))
+    # The heartbeat is slower than the camera. Capture a lost measurement
+    # before a new reference or the next sample overwrites the evidence.
+    check = self.recovery.midpoint_check
+    if prior_check and prior_check['frames']:
+      if check is None:
+        loss = reset_reason or gate or state
+        if loss == 'inactive' and active_input and midpoint:
+          loss = self.feedback.blocked_by if self.feedback.checked_at == now else None
+          loss = loss or 'steering_feedback'
+        elif loss == 'centered_or_recovering':
+          loss = None
+      elif check['loss']:
+        loss = check['loss']
+      elif (prior_check['need_frames'] < check['need_frames'] and
+            check['check'] in ('frame_count', 'frame_span')):
+        loss = 'longer_window'
+      else:
+        loss = None
+      if loss:
+        self.last_midpoint_loss = dict(
+          reason=loss, frame=frame, mono=round(now, 3) if math.isfinite(now) else None,
+          before=prior_check['frames'], after=check['frames'] if check else 0,
+          need_before=prior_check['need_frames'], need_after=check['need_frames'] if check else None,
+          prior_confidence=prior_check['confidence'], confidence=round(geometry.confidence, 5) if geometry.valid else None,
+          width_m=round(geometry.lane_width, 5) if geometry.valid else None,
+          min_width_m=round(geometry.min_width_m, 5) if geometry.min_width_m is not None else None,
+          max_width_m=round(geometry.max_width_m, 5) if geometry.max_width_m is not None else None)
+        if check and 'prior_width_m' in check:
+          self.last_midpoint_loss.update({k: check[k] for k in ('prior_width_m', 'tolerance_m', 'recent_frames')})
     # A feedback pause can drop all trim without clearing lane evidence.
     # Report each completed ordinary two-line request independently of
     # evidence resets. Keep only the latest record between heartbeats.
@@ -1293,12 +1367,15 @@ class ModelPathRecovery:
                            ticks=self.run_ticks, peak_mps2=round(self.run_peak, 5), start_left_m=round(self.run_offset, 3),
                            reason=reason, paired=bool(matched_output), limited=bool(limited),
                            release_checks=self.feedback.release_checks, release_misses=self.feedback.release_misses)
+      if check is not None:
+        self.last_run['midpoint_check'] = check
       # Save the last decision before the next control tick replaces
       # the pending request. Never combine it with an old return.
       if self.feedback.checked_at == now:
         pending = self.feedback.latest
         self.last_run.update(blocked_by=self.feedback.blocked_by,
                              pending_can=round(pending[1] * TOYOTA_STEER_COMMAND_SCALE) if pending else None,
+                             pending_raw_can=round(pending[1] * TOYOTA_STEER_COMMAND_SCALE, 4) if pending else None,
                              target_can=self.feedback.target_can, returned_can=self.feedback.returned_can,
                              frame=frame, model_time=round(model_time, 6) if fresh else None,
                              lane_slope=round(geometry.lane_slope, 6) if fresh and geometry.valid else None,
@@ -1320,6 +1397,7 @@ class ModelPathRecovery:
                    'centering_reference': 'line' if single else 'wide' if target else 'midpoint' if midpoint and not self.recovery.path_fallback else 'model',
                    'midpoint_ticks': self.midpoint_ticks,
                    'centering_evidence_frames': len(self.recovery.midpoint_samples) if midpoint else self.recovery.early_frames,
+                   'centering_midpoint_check': check, 'centering_last_midpoint_loss': self.last_midpoint_loss,
                    'path_recovery_version': PathRecovery.VERSION,
                    'lane_confidence_pct': self.confidence_pct, 'visible_line_check': self.line_check,
                    'wide_lane_last_end': self.wide.last_end, 'wide_lane_cue': self.wide.cue, 'wide_lane_ready': self.wide.cue is not None,
