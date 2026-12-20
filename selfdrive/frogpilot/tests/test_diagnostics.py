@@ -83,7 +83,9 @@ class DiagnosticsTests(unittest.TestCase):
     status.update(path_recovery_gate='lane_offset', centering_evidence_frames=0, visible_line_check='edge_margin', one_line_request_ticks=9, two_line_request_ticks=21, strong_lane_early_ticks=5,
                   retained_lane_ticks=4,
                   wide_lane_side='right', wide_lane_source='tug', wide_lane_opening=False, wide_lane_target_left_m=-.30,
-                  wide_lane_min_gap_m=1.545, wide_lane_request_ticks=7)
+                  wide_lane_min_gap_m=1.545, wide_lane_request_ticks=7, wide_lane_frames=13,
+                  wide_lane_baseline_m=3.09, wide_lane_baseline_age_s=2., wide_lane_min_width_m=4.05,
+                  wide_lane_max_width_m=4.15, wide_lane_blocked_by=None, midpoint_city_bend_ticks=8)
     params['ToadPilotSteeringStatus'] = json.dumps(status)
     snapshot = recovery_snapshot(params, 100.5)
     self.assertEqual((snapshot['gate'], snapshot['early_frames']), ('lane_offset', 0))
@@ -93,6 +95,9 @@ class DiagnosticsTests(unittest.TestCase):
     self.assertEqual((snapshot['line_check'], snapshot['one_line_ticks'], snapshot['two_line_ticks']), ('edge_margin', 9, 21))
     self.assertEqual(tuple(snapshot[k] for k in ('wide_side','wide_source','wide_opening','wide_target_left_m','wide_min_gap_m','wide_ticks')),
                      ('right','tug',False,-.30,1.545,7))
+    self.assertEqual(tuple(snapshot[k] for k in ('wide_baseline_m', 'wide_baseline_age_s', 'wide_min_width_m',
+                                                 'wide_max_width_m', 'wide_frames', 'wide_blocked_by', 'city_bend_ticks')),
+                     (3.09, 2., 4.05, 4.15, 13, None, 8))
     self.assertIsNone(recovery_snapshot(params, 102.))
     self.assertIsNone(recovery_snapshot(params, 99.))
     self.assertIsNone(recovery_snapshot({'ToadPilotSteeringStatus': b'{'}, 101.))

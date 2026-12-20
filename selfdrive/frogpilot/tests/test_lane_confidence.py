@@ -5,14 +5,14 @@ from openpilot.selfdrive.frogpilot.tests.test_single_line_clearance import scene
 from openpilot.selfdrive.toad_modeld.path_recovery import LANE_CONFIDENCE_KEY, ModelPathRecovery, confidence_percent
 
 
-@pytest.mark.parametrize('value', [None, b'', b'69', b'91', b'-1', b'070', b'0.7', b'70%', b'80 ', 0, 70.0, True])
+@pytest.mark.parametrize('value', [None, b'', b'59', b'91', b'-1', b'070', b'0.7', b'70%', b'80 ', 0, 70.0, True])
 def test_corrupt_preference_uses_original_floor(value):
   assert confidence_percent(value) == 90
 
 
 def test_confidence_survives_manager_transition(tmp_path):
   p = Params(str(tmp_path))
-  for pct in [70, 81, 90]:
+  for pct in [60, 69, 70, 81, 90]:
     p.put(LANE_CONFIDENCE_KEY, str(pct))
     p.clear_all(ParamKeyType.CLEAR_ON_MANAGER_START)
     assert confidence_percent(p.get(LANE_CONFIDENCE_KEY)) == pct
@@ -52,3 +52,19 @@ def test_lower_threshold_keeps_other_checks(event):
   if event == 'signal': args['blinker'] = True
   if event == 'junction': args['clearance_allowed'] = False
   assert step(r, m, 160, confidence_pct=70, **args) == 0.
+
+
+@pytest.mark.parametrize('paired', [False, True])
+@pytest.mark.parametrize('side', [-1, 1])
+def test_minimum_preference_is_inclusive_but_does_not_accept_a_weaker_line(side, paired):
+  r, m = ModelPathRecovery(), scene(side)
+  if paired:
+    m.laneLineProbs[1:3] = [.60, .60]
+  idx = 1 if side > 0 else 2
+  m.laneLineProbs[idx] = .60
+  for tick in range(210):
+    request = step(r, m, tick, confidence_pct=60)
+  assert r.status['lane_confidence_pct'] == 60 and request*side > 0.
+  m.laneLineProbs[idx] = .599
+  assert step(r, m, 210, confidence_pct=60) == 0.
+  assert not r.status['path_recovery_confirmed']

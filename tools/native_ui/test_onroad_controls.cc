@@ -35,22 +35,25 @@ static void checkLaneConfidence() {
   QApplication::processEvents();
   auto *slider = control.findChild<QSlider*>();
   auto *reset = control.findChild<QPushButton*>("resetLaneConfidence");
-  check(slider && reset && slider->value() == 90 && slider->minimum() == 70 && slider->maximum() == 90,
+  check(slider && reset && slider->value() == 90 && slider->minimum() == 60 && slider->maximum() == 90,
         "Lane confidence range and fallback");
-  slider->setValue(70);
-  check(params.get(key) == "70", "Save lane confidence");
+  slider->setValue(60);
+  check(params.get(key) == "60", "Save lane confidence");
   LaneConfidenceControl again;
-  check(again.findChild<QSlider*>()->value() == 70, "Reopen at saved confidence");
+  check(again.findChild<QSlider*>()->value() == 60, "Reopen at saved confidence");
   control.grab().save("lane-confidence.png");
   slider->setSliderDown(true);
   slider->setSliderPosition(81);
-  check(params.get(key) == "70", "No settings writes during drag");
+  check(params.get(key) == "60", "No settings writes during drag");
   slider->setSliderDown(false);
   check(params.get(key) == "81", "Save intermediate percent on release");
   reset->click();
   check(slider->value() == 90 && params.get(key) == "90", "Quick reset to 90 percent");
   check(drive_status::confidenceFloor({{"lane_confidence_pct", 70}}) == .70f &&
-        drive_status::confidenceFloor({{"lane_confidence_pct", 69}}) == .90f &&
+        drive_status::confidenceFloor({{"lane_confidence_pct", 60}}) == .60f &&
+        drive_status::confidenceFloor({{"lane_confidence_pct", 69}}) == .69f &&
+        drive_status::confidenceFloor({{"lane_confidence_pct", 59}}) == .90f &&
+        drive_status::confidenceFloor({{"lane_confidence_pct", 91}}) == .90f &&
         drive_status::confidenceFloor({}) == .90f, "HUD respects the controller threshold");
   control.hide();
   params.remove(key);
@@ -342,32 +345,32 @@ int main(int argc, char **argv) {
   checkLaneConfidence();
   checkDriveIcons();
   checkDestinationSearch();
-  QJsonObject wide{{"path_recovery_enabled", true}, {"lane_confidence_pct", 70}, {"wide_lane_ready", true}, {"wide_lane_cue", "choose"}};
-  check(wideLaneHint(wide, .1, .86, .89, 3.8f).contains("Tug"), "Prompt only during a wide lane choice");
+  QJsonObject wide{{"path_recovery_enabled", true}, {"lane_confidence_pct", 60}, {"wide_lane_ready", true}, {"wide_lane_cue", "choose"}};
+  check(wideLaneHint(wide, .1, .60, .60, 4.1f).contains("Tug"), "Prompt only during a wide lane choice");
   for (int side : {-1, 1}) {
     wide["wide_lane_cue"] = side > 0 ? "left" : "right";
-    const auto label = wideLaneHint(wide, .2, .96, .93, 3.8f);
+    const auto label = wideLaneHint(wide, .2, .96, .93, 4.1f);
     check(label.contains(side > 0 ? "Left selected" : "Right selected"), "Show controller selection");
     check(!drive_status::icons(drive_status::Lane::Standby, drive_status::Speed::Lead, 160, label, true).isNull(), "Wide lane tile");
-    check(wideLaneHint(wide, .2, .84, .98, 3.8f).isEmpty() && wideLaneHint(wide, .1, .99, .84, 3.8f).isEmpty(), "Both lines required");
-    check(wideLaneHint(wide, 1.3, .96, .96, 3.8f).isEmpty() && wideLaneHint(wide, -.1, .96, .96, 3.8f).isEmpty(), "Expire old cue");
+    check(wideLaneHint(wide, .2, .599, .98, 4.1f).isEmpty() && wideLaneHint(wide, .1, .99, .599, 4.1f).isEmpty(), "Both lines required");
+    check(wideLaneHint(wide, 1.3, .96, .96, 4.1f).isEmpty() && wideLaneHint(wide, -.1, .96, .96, 4.1f).isEmpty(), "Expire old cue");
   }
   wide["wide_lane_opening"] = true;
-  check(wideLaneHint(wide, .2, .96, .97, 3.8f).isEmpty(), "A widening cannot confirm a branch");
+  check(wideLaneHint(wide, .2, .96, .97, 4.1f).isEmpty(), "A widening cannot confirm a branch");
   wide["wide_lane_cue"] = "choose";
-  check(wideLaneHint(wide, .2, .96, .97, 3.8f).isEmpty(), "No side prompt while paint separates");
+  check(wideLaneHint(wide, .2, .96, .97, 4.1f).isEmpty(), "No side prompt while paint separates");
   wide["wide_lane_opening"] = false;
-  for (float width : {3.55f, 4.3f}) {
+  for (float width : {3.55f, 3.99f, 4.3f}) {
     check(wideLaneHint(wide, .2, .96, .97, width).isEmpty(), "Require a wide current lane");
   }
   wide["wide_lane_ready"] = false;
-  check(wideLaneHint(wide, .2, .96, .97, 3.8f).isEmpty(), "No unconfirmed choice");
+  check(wideLaneHint(wide, .2, .96, .97, 4.1f).isEmpty(), "No unconfirmed choice");
   wide["wide_lane_ready"] = true;
-  check(wideLaneHint(wide, .45, .96, .97, 3.8f).isEmpty(), "Expire abandoned prompts");
+  check(wideLaneHint(wide, .45, .96, .97, 4.1f).isEmpty(), "Expire abandoned prompts");
   wide["lane_confidence_pct"] = 90;
-  check(wideLaneHint(wide, .2, .88, .98, 3.8f).isEmpty(), "Honor higher lane confidence");
+  check(wideLaneHint(wide, .2, .88, .98, 4.1f).isEmpty(), "Honor higher lane confidence");
   wide.remove("wide_lane_cue");
-  check(wideLaneHint(wide, .2, .99, .99, 3.8f).isEmpty(), "No old-controller prompt");
+  check(wideLaneHint(wide, .2, .99, .99, 4.1f).isEmpty(), "No old-controller prompt");
   QJsonObject nav{{"kind", "fork"}, {"source", "route"}, {"side", "right"}};
   QJsonObject health{{"onroad", true}, {"junction", nav}};
   check(junctionHint(health, .1).contains("right"), "Show the active route");

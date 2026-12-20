@@ -22,7 +22,7 @@ def confidence_percent(value):
   """Settings are canonical integer percentages. Fall back to the original floor."""
   if isinstance(value, bytes) and len(value) == 2 and value.isdigit():
     value = int(value)
-  return value if type(value) is int and 70 <= value <= 90 else 90
+  return value if type(value) is int and 60 <= value <= 90 else 90
 
 
 @dataclass(frozen=True)
@@ -59,7 +59,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 37
+  VERSION = 38
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -423,6 +423,7 @@ class LaneGeometry:
   boundary_curvatures: tuple[float, float] = (0., 0.)
   parallel_lane: bool = False
   clear_midpoint: bool = False
+  path_centered: bool = False
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -461,8 +462,11 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     # A widening or narrowing lane can indicate a merge or a fork even when
     # each individual width and the model's paint probabilities look plausible.
     spread = max(widths) - min(widths)
-    strong = confidence >= .85 and max(uncertainty) <= .25
-    opening = (strong and min(widths) >= 2.7 and max(widths) <= 4.8 and widths[-1] >= 3.7
+    # Both lines already meet the configured probability. Keep the tighter
+    # position uncertainty for a wide lane and the independent early gate.
+    precise = max(uncertainty) <= .25
+    strong = confidence >= .85 and precise
+    opening = (precise and min(widths) >= 2.7 and max(widths) <= 4.8 and widths[-1] >= 3.7
                and widths[-1]-widths[0] > .15 and all(b >= a-.05 for a, b in zip(widths, widths[1:])))
     rejected = any(not 2.6 <= width <= 4.2 for width in widths) or spread > .35
     if rejected and not opening:
@@ -481,9 +485,10 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     # A centred path can straddle the midpoint by millimetres. Apply
     # the existing neutral band to all three samples together. A real
     # crossing still vetoes a side, including after a tug.
-    neutral = max(map(abs, biases)) <= PathRecovery.PATH_RELEASE_BAND_M
-    if (strong and (opening or (min(widths) >= 3.7 and spread <= .15))
-        and abs(centers[0]+camera_offset) <= .50 and max(map(abs, biases)) <= .50
+    max_bias = max(map(abs, biases))
+    neutral = max_bias <= PathRecovery.PATH_RELEASE_BAND_M
+    if (precise and (opening or (min(widths) >= 3.7 and spread <= .15))
+        and abs(centers[0]+camera_offset) <= .50 and max_bias <= .50
         and (opening or neutral or all(b*biases[-1] > 0. for b in biases[:2]))
         and (neutral or not (min(biases) < -1e-6 and max(biases) > 1e-6))):
       wide = WideLaneEvidence(*boundaries[0], opening,
@@ -499,6 +504,10 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     quadratic = sum(w*y for w, y in zip(quadratic_basis, centers)) / 546.875
     offset = mean_y - 5.*slope + 12.5*quadratic + camera_offset
     slope -= 10.*quadratic
+    # Mirrored float32 lane coordinates need not cancel exactly. An
+    # effectively tangent lane must not trigger a faster release on one side.
+    if abs(slope) <= 1e-7:
+      slope = 0.
     bias = biases[-1]
     if not all(math.isfinite(v) for v in (offset, bias, slope)):
       return LaneGeometry()
@@ -509,7 +518,9 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     condition = 'consistent'
     if spread > .25:
       condition = 'changing_width'
-    elif any(b*bias <= 0. for b in biases[:2]):
+    elif min(map(abs, biases)) <= 1e-6 or any(b*bias <= 0. for b in biases[:2]):
+      # A path touching center to within float32 precision supplies
+      # no signed support. Independent midpoint eligibility is unchanged.
       condition = 'path_crossing'
     if wide and (abs(offset) > .50 or (offset*bias > 0. and min(abs(offset), abs(bias)) > .03)):
       wide = None
@@ -536,7 +547,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
                   any(prob >= .90 and std <= .18 for prob, std in zip(probabilities, uncertainty)))
     clear_midpoint = ((max(uncertainty) <= (.25 if stable_width else .20) or asymmetric) and
                       min(widths) >= 2.7 and max(widths) <= 3.85 and spread <= .15 and
-                      abs(slope) <= .04 and max(map(abs, biases)) <= .50 and
+                      abs(slope) <= .04 and max_bias <= .50 and
                       not any(b*offset > 0. and abs(b) > PathRecovery.DEAD_BAND_M for b in biases) and
                       abs(centers[-1] - (offset-camera_offset + lookahead*(slope+quadratic*lookahead))) <= .25)
     if (strong and stable_shape) or clear_midpoint:
@@ -548,7 +559,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
         return 2.*q / math.hypot(1., tangent)**3
       curves = (boundary_curvature(0), boundary_curvature(1))
     return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
-                        strong and stable_shape, stable_shape, curves, parallel, clear_midpoint)
+                        strong and stable_shape, stable_shape, curves, parallel, clear_midpoint, max_bias <= 1e-6)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -871,7 +882,8 @@ class ModelPathRecovery:
     self.traffic_command_frame = None
     self.midpoint_ticks = 0
     self.tracking_midpoint = False
-    self.city_ready = False
+    self.city_ready = self.city_bend = False
+    self.city_bend_ticks = 0
     self.city_rise_ticks = self.city_release_ticks = 0
     self.previous_stamp = None
     self.previous_width = None
@@ -948,7 +960,10 @@ class ModelPathRecovery:
       self.inside_bend = bend and g.strong_corridor
       self.bend_recheck = False
       if clearance_allowed and active and not (override or blinker or turning or lane_change):
-        self.lane_width.update(model_time, self.geometry.lane_width if self.geometry.condition == 'consistent' else None)
+        # A path exactly on the midpoint supplies no signed correction
+        # evidence but the two measured boundaries still give a width.
+        measured = g.condition == 'consistent' or (g.condition == 'path_crossing' and g.path_centered)
+        self.lane_width.update(model_time, g.lane_width if measured else None)
       else:
         self.lane_width = LaneWidth()
       self.boundary = self.line_check = None
@@ -1307,7 +1322,13 @@ class ModelPathRecovery:
                    'centering_evidence_frames': len(self.recovery.midpoint_samples) if midpoint else self.recovery.early_frames,
                    'path_recovery_version': PathRecovery.VERSION,
                    'lane_confidence_pct': self.confidence_pct, 'visible_line_check': self.line_check,
-                   'wide_lane_last_end': self.wide.last_end, 'wide_lane_cue': self.wide.cue, 'wide_lane_ready': self.wide.opened is not None,
+                   'wide_lane_last_end': self.wide.last_end, 'wide_lane_cue': self.wide.cue, 'wide_lane_ready': self.wide.cue is not None,
+                   'wide_lane_blocked_by': self.wide.blocked_by, 'wide_lane_frames': len(self.wide.frames),
+                   'wide_lane_baseline_frames': len(self.wide.ordinary), 'wide_lane_baseline_cleared_mono': self.wide.cleared_at,
+                   'wide_lane_baseline_m': self.wide.ordinary_width if self.wide.ordinary_stamp is not None else None,
+                   'wide_lane_baseline_age_s': model_time-self.wide.ordinary_stamp if self.wide.ordinary_stamp is not None else None,
+                   'wide_lane_min_width_m': geometry.wide.min_width if geometry.wide else None,
+                   'wide_lane_max_width_m': geometry.wide.max_width if geometry.wide else None,
                    'wide_lane_request_ticks': self.wide_ticks,
                    'wide_lane_opening': bool(geometry.wide and geometry.wide.opening),
                    'wide_lane_side': {1: 'left', -1: 'right'}.get(self.wide.side),
@@ -1334,7 +1355,7 @@ class ModelPathRecovery:
     # Otherwise the growing trim can itself switch the filter off.
     steady_limit = .5 if speed >= 22. else .25
     room = curvature*geometry.lane_offset <= 0. or abs(curvature)*speed**2 + PathRecovery.MAX_LAT_ACCEL <= steady_limit
-    # In town use the existing two-line floor only on the straight.
+    # Keep the model smoothing confidence separate from lane eligibility.
     floor = .85 if 12. <= speed < 22. and abs(curvature)*speed**2 <= .12 and abs(curvature) <= .00065 else .90
     samples = self.recovery.midpoint_samples
     self.tracking_midpoint = (midpoint and active and speed >= 12. and room
@@ -1345,13 +1366,30 @@ class ModelPathRecovery:
     self.feedback.midpoint_active = bool(midpoint and ordinary and self.recovery.confirmed and not self.recovery.path_fallback)
     if not self.feedback.midpoint_active or not 12. <= speed < 22.:
       self.recovery.city_paced = False
+    demand = abs(curvature + trim) * speed**2
+    self.city_bend = demand > .25
     self.city_ready = (self.feedback.midpoint_active and 12. <= speed < 22. and clearance_allowed
                        and not (limited or paused or geometry.wide) and matched_output and self.feedback.fresh_return
                        and self.feedback.previous_exact and geometry.confidence >= .90
                        and self.corridor_condition == 'consistent' and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
-                       and abs(curvature + trim)*speed**2 <= .25)
+                       and demand <= .50)
+    if self.city_ready and self.city_bend:
+      # Crossing the straight-road threshold can expose a full torque
+      # step mid-correction. Only continue an already paced, settled ramp
+      # on a mild bend with both lines supporting the turn. Require the
+      # measured heading to close at least 10 cm/s and the model path to
+      # predict at least 5 cm of recovery without crossing the midpoint.
+      closing_speed = -math.copysign(1., geometry.lane_offset) * geometry.lane_slope * speed
+      self.city_ready = (self.recovery.city_paced and curvature*trim > 0. and closing_speed >= .10
+                         and abs(self.run_peak) >= PathRecovery.PACED_CITY_ACCEL-1e-6
+                         and abs(trim)*speed**2 <= PathRecovery.PACED_CITY_ACCEL+1e-6
+                         and len(samples) >= PathRecovery.EARLY_FRAMES
+                         and model_time-samples[0][0] >= PathRecovery.EARLY_SECONDS-1e-6
+                         and .10 <= abs(geometry.path_bias) <= abs(geometry.lane_offset) - PathRecovery.CENTER_TARGET_M
+                         and geometry.lane_offset*geometry.path_bias < 0.
+                         and all(.5 <= k/curvature <= 2. for k in geometry.boundary_curvatures))
     self.status.update(midpoint_city_rise_ticks=self.city_rise_ticks, midpoint_city_release_ticks=self.city_release_ticks,
-                       midpoint_city_paced=self.recovery.city_paced)
+                       midpoint_city_paced=self.recovery.city_paced, midpoint_city_bend_ticks=self.city_bend_ticks)
     return curvature + trim
 
   def pace_city_request(self, steer, motor_torque, limits):
@@ -1371,10 +1409,17 @@ class ModelPathRecovery:
     if apply_meas_steer_torque_limits(previous, f.returned_can, motor_torque, limits) != previous:
       return steer
     delta = abs(requested) - abs(previous)
+    if self.city_bend:
+      # Never delay an unwind. Check the exact motor-limited packet before
+      # reducing an increase, using the same motor sample as the pending check.
+      if (requested * self.geometry.lane_offset >= 0 or delta < limits.STEER_DELTA_UP or
+          abs(apply_meas_steer_torque_limits(requested, previous, motor_torque, limits)) != abs(previous) + limits.STEER_DELTA_UP):
+        return steer
     if delta >= limits.STEER_DELTA_UP and abs(steer)*scale > abs(previous) + limits.STEER_DELTA_UP - .03:
       # Leave a fraction of a CAN unit for the normalized float comparison.
       magnitude = abs(previous) + limits.STEER_DELTA_UP - .03
       self.city_rise_ticks += 1
+      self.city_bend_ticks += int(self.city_bend)
     elif limits.STEER_DELTA_DOWN < -delta <= limits.STEER_DELTA_DOWN + 6 and abs(requested) > .05 * scale:
       # Match the same small releases as the freeway controller. The
       # existing feedback check requires the exact return on the next tick.

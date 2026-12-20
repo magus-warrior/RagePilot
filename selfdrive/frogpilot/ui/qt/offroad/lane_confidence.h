@@ -32,7 +32,7 @@ public:
     layout->addLayout(header);
     slider = new QSlider(Qt::Horizontal, this);
     slider->setAccessibleName(tr("Minimum lane line confidence in percent"));
-    slider->setRange(70, 90);
+    slider->setRange(60, 90);
     slider->setPageStep(5);
     slider->setTracking(false);
     slider->setFixedHeight(94);
@@ -41,7 +41,7 @@ public:
       "QSlider::sub-page:horizontal {background: #3294e9; border-radius: 7px;}"
       "QSlider::handle:horizontal {background: white; border: 5px solid #3294e9; width: 52px; margin: -24px 0; border-radius: 31px;}");
     layout->addWidget(slider);
-    detail = new QLabel(tr("70% accepts more lines. 90% requires clearer markings."), this);
+    detail = new QLabel(tr("60% accepts more lines. 90% requires clearer markings."), this);
     detail->setWordWrap(true);
     detail->setStyleSheet("font-size: 31px; color: #bfc9d7;");
     layout->addWidget(detail);
@@ -49,7 +49,7 @@ public:
     connect(slider, &QSlider::valueChanged, this, [this](int value) {
       const bool ok = params.putInt(key, value) == 0 && params.get(key) == std::to_string(value);
       reload();
-      detail->setText(ok ? tr("70% accepts more lines. 90% requires clearer markings.") : tr("Could not save lane confidence."));
+      detail->setText(ok ? tr("60% accepts more lines. 90% requires clearer markings.") : tr("Could not save lane confidence."));
     });
     connect(reset, &QPushButton::clicked, this, [this] { slider->setValue(90); });
     reload();
@@ -67,7 +67,7 @@ private:
     const auto raw = params.get(key);
     const auto value = QString::fromStdString(raw).toInt();
     QSignalBlocker block(slider);
-    slider->setValue(value >= 70 && value <= 90 && raw == std::to_string(value) ? value : 90);
+    slider->setValue(value >= slider->minimum() && value <= slider->maximum() && raw == std::to_string(value) ? value : 90);
     display(slider->value());
   }
   static constexpr const char *key = "RagePilotLaneConfidence";

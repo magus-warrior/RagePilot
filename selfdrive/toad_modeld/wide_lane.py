@@ -2,6 +2,7 @@
 from collections import deque
 from dataclasses import dataclass
 import math
+from statistics import median
 
 
 @dataclass(frozen=True)
@@ -23,21 +24,24 @@ class WideLaneChoice:
   MIN_WIDTH_M = 4.
   MIN_WIDENING_M = .60
   MAX_BASELINE_AGE_S = 10.
+  MAX_BASELINE_DRIFT_M = .015
+  BASELINE_BAND_M = .03
 
   def __init__(self):
     self.frames = deque(maxlen=self.FRAME_COUNT)
     # Only the prompt deadline and ordinary lane measurements survive a
     # veto. A side, gesture or steering reference may never survive one.
-    self.ordinary = deque(maxlen=self.FRAME_COUNT)
+    self.ordinary = deque(maxlen=2*self.FRAME_COUNT)
     self.offer_start = None
     self.last_end = None
     self.ordinary_width = 0.
-    self.ordinary_stamp = None
+    self.ordinary_stamp = self.cleared_at = None
     self.reset()
 
   def reset(self, reason=None):
     if reason is not None and (self.selected or self.opened is not None):
       self.last_end = dict(reason=reason, side={1: 'left', -1: 'right'}.get(self.selected), mono=self.previous)
+    self.blocked_by = reason
     self.frames.clear()
     self.minimum_gap = 0.
     self.first = self.opened = self.previous = self.neutral = None
@@ -71,7 +75,8 @@ class WideLaneChoice:
   def observe_ordinary(self, geometry, frame, stamp, now):
     # Hysteresis around 3.7 m prevents small fluctuations and signal
     # dropouts from looking like the start of a different wide lane.
-    if (not geometry.valid or geometry.confidence < .85 or geometry.wide is not None
+    # Both probabilities already passed the selected floor in lane_geometry.
+    if (not geometry.valid or geometry.wide is not None
         or geometry.condition not in ('consistent', 'path_crossing')
         or not 2.7 <= geometry.lane_width < 3.7 or not 0. <= now-stamp <= .15):
       self.ordinary.clear()
@@ -83,11 +88,24 @@ class WideLaneChoice:
       if frame != last_frame+1 or not .01 <= stamp-last_stamp <= .10:
         self.ordinary.clear()
     self.ordinary.append((frame, stamp, geometry.lane_width))
-    if len(self.ordinary) == self.FRAME_COUNT and stamp-self.ordinary[0][1] >= .55:
-      widths = [width for _, _, width in self.ordinary]
-      if max(widths)-min(widths) <= .15:
-        self.ordinary_width = sum(widths)/len(widths)
+    n = self.FRAME_COUNT
+    if len(self.ordinary) >= n and stamp-self.ordinary[-n][1] >= .55:
+      history = [width for _, _, width in self.ordinary]
+      widths = history[-n:]
+      # A slow widening can stay inside the 15 cm range on every frame.
+      # Do not advance the reference or its timestamp on a trend.
+      drift = (sum(widths[-4:]) - sum(widths[:4])) / 4.
+      width, span = median(widths), max(widths) - min(widths)
+      # Noise can hide that trend briefly. Check the preceding 13 frames
+      # too, unless the new lane is already steady within 3 cm. One noisy
+      # reading must not discard the comparison window.
+      if len(history) == 2*n and span > self.BASELINE_BAND_M:
+        if abs(width - median(history[:n])) > self.BASELINE_BAND_M:
+          return
+      if span <= .15 and abs(drift) <= self.MAX_BASELINE_DRIFT_M:
+        self.ordinary_width = width
         self.ordinary_stamp = stamp
+        self.cleared_at = None
         if max(widths) <= 3.6:
           self.offer_start = None
 
@@ -124,22 +142,26 @@ class WideLaneChoice:
       self.ordinary.clear()
       # A driver tug may begin during the prompt. A lane change, braking
       # or a loss of localization invalidates the previous lane instead.
-      if not (pressed and allowed and self.opened is not None):
+      if self.ordinary_stamp is not None and not (pressed and allowed and self.opened is not None):
+        self.cleared_at = now if math.isfinite(now) else None
         self.ordinary_stamp = None
     evidence = geometry.wide
     recent = self.ordinary_stamp is not None and 0. <= stamp-self.ordinary_stamp <= self.MAX_BASELINE_AGE_S
     reason = None
-    if not allowed:
-      reason = 'control_or_clearance'
-    elif not geometry.valid or evidence is None:
-      reason = 'geometry'
-    elif evidence.opening:
+    if evidence is not None and evidence.opening:
       reason = 'opening'
+    elif not geometry.valid:
+      reason = geometry.condition
+    elif not allowed:
+      reason = 'control_or_clearance'
+    elif evidence is None:
+      reason = 'geometry'
     elif not self.selected and not recent:
-      reason = 'baseline_expired'
-    elif (not self.MIN_WIDTH_M <= evidence.min_width <= evidence.max_width <= 4.2 or
-          evidence.min_width < self.ordinary_width + self.MIN_WIDENING_M - 1e-6):
+      reason = 'baseline_missing' if self.ordinary_stamp is None else 'baseline_expired'
+    elif not self.MIN_WIDTH_M <= evidence.min_width <= evidence.max_width <= 4.2:
       reason = 'width'
+    elif evidence.min_width < self.ordinary_width + self.MIN_WIDENING_M - 1e-6:
+      reason = 'widening'
     elif (driver_time is None or not math.isfinite(torque) or
           not 0. <= now - driver_time <= .05 or not 0. <= now - stamp <= .15 or
           (self.previous is not None and not .001 <= driver_time - self.previous <= .05)):
@@ -160,9 +182,13 @@ class WideLaneChoice:
       minimum_gap = max(minimum_gap, self.ordinary_width * .5)
     self.minimum_gap = max(self.minimum_gap, minimum_gap)
     self.cue = None
+    self.blocked_by = None
     if self.opened is None:
+      self.blocked_by = 'window_expired' if self.offer_start is not None else 'confirming'
       return
     if self.selected or driver_time-self.opened > self.WINDOW_S:
+      if not self.selected:
+        self.blocked_by = 'window_expired'
       if pressed:
         self.reset('driver')
       elif self.ack_until is not None and driver_time <= self.ack_until:

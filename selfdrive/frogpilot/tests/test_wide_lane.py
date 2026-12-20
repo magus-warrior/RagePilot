@@ -98,7 +98,7 @@ def test_opening_never_prompts_or_carries_a_tug_into_a_stable_lane(side):
                                    'repeated', 'missing', 'pulse_once', 'weak', 'normal', 'split', 'edge', 'disabled'])
 def test_unqualified_gestures_cannot_select(case):
   r, m = measured_lane(), scene(0)
-  if case == 'weak': m.laneLineProbs[1] = .83
+  if case == 'weak': m.laneLineProbs[1] = .69
   if case == 'normal': m = scene(0, width=3.5)
   if case == 'split': m = scene(0, width=4., opening=.95)
   if case == 'edge': m.roadEdges[0].y = [-1.2]*8
@@ -129,7 +129,7 @@ def test_preference_never_survives_a_veto(reason):
   changes = dict(junction=dict(clearance_allowed=False), blink=dict(blinker=True), override=dict(override=True),
                  brake=dict(active=False), curve=dict(curvature=.002), limit=dict(limited=True, matched_output=False),
                  model=dict(model_valid=False), slider=dict(confidence_pct=90), bad_feedback=dict(matched_output=False)).get(reason, {})
-  if reason == 'lost_line': m.laneLineProbs[1] = .84
+  if reason == 'lost_line': m.laneLineProbs[1] = .69
   if reason == 'lane_change': m.meta.laneChangeState = 'preLaneChange'
   if reason == 'turn': m.meta.turnDirection = 'right'
   if reason == 'edge': m.roadEdges[0].y = [-1.3]*8
@@ -352,3 +352,92 @@ def test_slight_width_change_keeps_ordinary_centering(side):
     value = step(r, m, tick, 75.*side if 45 <= tick < 60 else 0.)
     assert r.status['wide_lane_cue'] is None and r.status['wide_lane_target_left_m'] == 0.
   assert side*value > 0. and r.status['two_line_request_ticks'] > 0
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('start,end,frames,offer', [
+  (3.1, 4.1, 100, True), (3.1, 4.1, 170, True), (3.5, 4.1, 60, True), (3.5, 4.1, 180, True),
+  (3.5, 4.09, 60, False), (3.5, 4.1, 240, False), (3.1, 3.99, 100, False)])
+def test_gradual_widening_keeps_the_pre_transition_lane_and_deadline(side, start, end, frames, offer):
+  r = measured_lane(start)
+  prompted = None
+  for i in range(frames*5+260):
+    width = start + (end-start)*min(1., (i//5)/frames)
+    pulse = prompted is not None and 10 <= i-prompted < 27
+    request = step(r, scene(side, width), i, 75.*side if pulse else 0.)
+    if r.status['wide_lane_cue'] == 'choose' and prompted is None:
+      prompted = i
+      assert r.status['wide_lane_baseline_m'] == pytest.approx(start)
+      assert r.status['wide_lane_frames'] >= 5 and r.status['wide_lane_blocked_by'] is None
+      assert width >= max(4., start+.6)-1e-6
+    if prompted is None or not r.wide.ready:
+      assert not request
+  assert (prompted is not None) == offer
+  if offer:
+    assert r.wide.side == side and request*side < 0.
+    assert r.wide.minimum_gap >= start/2.-1e-6
+  else:
+    assert not r.wide.side and not r.status['wide_lane_request_ticks']
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('pct', [60, 70, 90])
+@pytest.mark.parametrize('drop', ['none', 'before', 'after', 'uncertain', 'signal', 'junction'])
+def test_wide_choice_uses_both_selected_probabilities_and_requires_fresh_evidence(side, pct, drop):
+  r = ModelPathRecovery()
+  for tick in range(320):
+    normal = tick < 85
+    m = scene(side, 3.3 if normal else 4.1)
+    m.laneLineProbs[1:3] = [pct/100.]*2
+    if (normal and drop == 'before') or (not normal and drop == 'after'):
+      m.laneLineProbs[1 if side == 1 else 2] -= .001
+    if not normal and drop == 'uncertain':
+      m.laneLineStds[2] = .251
+    result = step(r, m, tick, 75.*side if 135 <= tick < 150 else 0., confidence_pct=pct,
+                  blinker=drop == 'signal' and tick == 83, clearance_allowed=drop != 'junction' or tick != 83)
+    if tick == 120:
+      assert (r.wide.cue == 'choose') == (drop == 'none')
+      assert r.wide.side == 0 and not result
+      if drop in ('before', 'signal', 'junction'):
+        assert r.status['wide_lane_blocked_by'] == 'baseline_missing'
+        assert (r.status['wide_lane_baseline_cleared_mono'] is not None) == (drop != 'before')
+    if drop != 'none':
+      assert r.status['wide_lane_cue'] is None and not result and not r.wide.side
+  if drop == 'none':
+    assert r.wide.side == side and 0. < -side*result*225 <= .060001
+    m.laneLineProbs[2] -= .001
+    assert step(r, m, 320, confidence_pct=pct) == 0. and not r.wide.side
+
+
+def test_wide_prompt_expires_without_a_gesture_even_while_markings_stay_steady():
+  r = measured_lane()
+  for i in range(350):
+    assert step(r, scene(), i, 0.) == 0.
+  assert not r.status['wide_lane_ready'] and not r.wide.side
+  assert r.status['wide_lane_blocked_by'] == 'window_expired'
+
+
+def test_noisy_widening_does_not_replace_the_ordinary_lane_with_a_section_of_the_ramp():
+  r = measured_lane(3.1)
+  # These 13 widths alone look stable. They are part of a sustained rise
+  # from the preceding frames, including one noisy step over 15 cm.
+  noisy = [3.684, 3.552, 3.644, 3.642, 3.598, 3.575, 3.645, 3.584, 3.656, 3.592, 3.583, 3.653, 3.695]
+  for i in range(850):
+    frame = i//5
+    width = 3.1 + min(1., frame/160.)
+    if frame == 77:
+      width = 3.505
+    elif 78 <= frame <= 90:
+      width = noisy[frame-78]
+    assert not step(r, scene(width=width), i)
+  assert r.status['wide_lane_baseline_m'] == pytest.approx(3.1)
+  assert r.status['wide_lane_cue'] == 'choose' and not r.wide.side
+
+
+def test_new_stable_ordinary_width_replaces_the_previous_reference_before_a_small_widening():
+  r = measured_lane(3.50)
+  for i in range(135):
+    assert not step(r, scene(width=3.56 if i < 65 else 4.10), i)
+    assert r.wide.cue is None
+  assert r.status['wide_lane_baseline_m'] == pytest.approx(3.56)
+  assert r.status['wide_lane_blocked_by'] == 'widening'

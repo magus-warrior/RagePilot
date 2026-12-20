@@ -21,12 +21,16 @@ inline QString junctionHint(const QJsonObject &health, double age) {
   return QObject::tr("Split ahead · Choose your lane");
 }
 
+inline int laneConfidencePercent(const QJsonObject &status) {
+  const int pct = status.value("lane_confidence_pct").toInt(90);
+  return pct >= 60 && pct <= 90 ? pct : 90;
+}
+
 // The controller owns the choice window and validates steering samples.
 // A route hint takes priority, even if the controller heartbeat is older.
 inline QString wideLaneHint(const QJsonObject &status, double age, float left, float right, float width) {
-  const int pct = status.value("lane_confidence_pct").toInt(90);
-  const float floor = (pct >= 70 && pct <= 90 ? std::max(pct, 85) : 90) / 100.f;
-  if (!(age >= 0. && age <= .4 && width >= 3.7f && width <= 4.2f &&
+  const float floor = laneConfidencePercent(status) / 100.f;
+  if (!(age >= 0. && age <= .4 && width >= 4.f && width <= 4.2f &&
         status.value("wide_lane_ready").toBool() && !status.value("wide_lane_opening").toBool() &&
         status.value("path_recovery_enabled").toBool() &&
         left >= floor && left <= 1.f && right >= floor && right <= 1.f)) return {};

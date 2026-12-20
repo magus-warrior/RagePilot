@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 37
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 38
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2419,3 +2419,70 @@ def test_v37_retains_only_verified_width_history_after_pacing(sign, case):
     assert sign*trim > 0. and len(r.midpoint_samples) == 11
   else:
     assert trim == 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_v38_float32_midpoint_has_no_direction_and_still_measures_width(side):
+  import numpy as np
+  r, m = ModelPathRecovery(), model(offset=side*.22, path_bias=0.)
+  for line in m.laneLines + [m.position]:
+    line.y = [float(np.float32(y + side*.00045*x*x)) for x, y in zip(line.x, line.y)]
+  g = lane_geometry(m, 16.)
+  assert g.valid and g.path_centered and g.condition == 'path_crossing'
+  assert g.lane_slope == 0. and g.lane_curvature == pytest.approx(side*.00090, abs=1e-7)
+  for tick in range(110):
+    strong_step(r, m, tick, lane_first=True, speed=16., confidence_pct=60)
+  assert r.lane_width.width == pytest.approx(3.3)
+  assert r.status['centering_reference'] == 'midpoint'
+  # A real change of sign never teaches the independent width estimator.
+  m.position.y[2] -= .05
+  m.position.y[4] += .05
+  strong_step(r, m, 110, lane_first=True, speed=16., confidence_pct=60)
+  assert not r.geometry.path_centered and not r.lane_width.widths
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['rise', 'rounded', 'release', 'reversal', 'opposite', 'weak', 'straight_heading', 'no_return',
+                                  'one_boundary', 'inexact', 'limit', 'override', 'unpaced', 'early', 'motor'])
+def test_v38_only_continues_verified_rises_on_a_closing_bend(side, case):
+  from openpilot.selfdrive.car import apply_meas_steer_torque_limits
+  r, limits, speed = ModelPathRecovery(), city_limits(), 17.4
+  sign = side if case == 'opposite' else -side
+  history = [340 if case == 'motor' else 150]*2
+  last = 80 if case == 'early' else 145
+  for tick in range(last+1):
+    now = 10.005 + tick*.01
+    output = camry_packet(sign*history[-2])
+    if case == 'inexact' and tick == last:
+      output.toadPilotHighTorqueTargetCan += 1
+    limited, paired, _ = r.feedback.check(output, now-.004, now, True, False)
+    k = side*(.24 if tick == last else .16)/speed**2
+    m = model(offset=.26*side, path_bias=(-.26 if case == 'no_return' else -.14)*side,
+              slope=0. if case == 'straight_heading' else -.006*side)
+    for line in m.laneLines + [m.position]:
+      curve = -.2*k if case == 'one_boundary' and line is m.laneLines[1] else k
+      line.y = [y+.5*curve*x*x for x, y in zip(line.x, line.y)]
+    if case == 'weak' and tick == last:
+      m.laneLineProbs[1] = .89
+    strong_step(r, m, tick, speed=speed, lane_first=True, confidence_pct=60, curvature=k,
+                override=case == 'override' and tick == last, matched_output=paired,
+                limited=limited or (case == 'limit' and tick == last))
+    previous = history[-1]
+    target = previous + 35 if tick == 55 and case != 'unpaced' else previous
+    motor = sign*previous
+    if tick == last:
+      target = {'rounded': previous+15.2, 'release': previous-26, 'reversal': -previous}.get(case, previous+20)
+      if case == 'motor':
+        motor = sign*10
+    raw = sign*target/1500.
+    request = r.pace_city_request(raw, motor, limits)
+    if tick == last:
+      if case in ('rise', 'rounded'):
+        assert r.city_bend_ticks == 1 and abs(request) < abs(raw)
+        expected = apply_meas_steer_torque_limits(round(raw*1500), sign*previous, motor, limits)
+        assert round(request*1500) == expected == sign*(previous+limits.STEER_DELTA_UP)
+      else:
+        assert request == raw and not r.city_bend_ticks
+      assert r.pace_city_request(raw, motor, limits) == raw
+    history.append(round(sign*request*1500))
+    r.feedback.record(now+.001, request, True)

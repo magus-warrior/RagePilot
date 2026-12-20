@@ -172,6 +172,17 @@ class FrogPilotCamryTorque(LatControl):
     self.torque_params = CP.lateralTuning.torque
     # FrogPilot's linear Toyota tuning uses ki=0.3; the host's legacy controller uses 0.1.
     self.pid = PIDController(self.torque_params.kp, 0.3, rate=1/self.dt)
+    self.stock_delay = CP.steerActuatorDelay + 0.2
+    self.stock_factor = self.torque_params.latAccelFactor
+    self.stock_friction = self.torque_params.friction
+    self.using_adjusted_tune = False
+    self.update_limits()
+    self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
+    self.LATACCEL_REQUEST_BUFFER_NUM_FRAMES = int(1 / self.dt)
+    self._reset_history()
+
+  def _reset_history(self):
+    self._was_active = False
     self.rebound = SteeringRebound()
     self.curve_exit = CurveExit()
     self.error_filter = SteeringErrorFilter()
@@ -183,16 +194,18 @@ class FrogPilotCamryTorque(LatControl):
     self.driver_hold_frames = 0
     self.driver_direction = 0.
     self.return_limit = None
-    self.stock_delay = CP.steerActuatorDelay + 0.2
-    self.stock_factor = self.torque_params.latAccelFactor
-    self.stock_friction = self.torque_params.friction
-    self.using_adjusted_tune = False
-    self.update_limits()
-    self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
-    self.LATACCEL_REQUEST_BUFFER_NUM_FRAMES = int(1 / self.dt)
-    self.requested_lateral_accel_buffer = deque([0.] * self.LATACCEL_REQUEST_BUFFER_NUM_FRAMES , maxlen=self.LATACCEL_REQUEST_BUFFER_NUM_FRAMES)
-    self.previous_measurement = 0.0
+    size = self.LATACCEL_REQUEST_BUFFER_NUM_FRAMES
+    self.requested_lateral_accel_buffer = deque([0.] * size, maxlen=size)
+    self.previous_measurement = None
     self.measurement_rate_filter = FirstOrderFilter(0.0, 1 / (2 * np.pi * (MAX_LAT_JERK_UP - 0.5)), self.dt)
+
+  def reset(self):
+    super().reset()
+    self.pid.reset()
+    # controlsd resets on every inactive tick. Drop the last session's
+    # samples once, preserving the live tune and its torque limits.
+    if self._was_active:
+      self._reset_history()
 
   def update_live_torque_params(self, latAccelFactor, latAccelOffset, friction):
     if not all(math.isfinite(value) for value in (latAccelFactor, latAccelOffset, friction)) or latAccelFactor <= 0. or friction < 0.:
@@ -313,13 +326,12 @@ class FrogPilotCamryTorque(LatControl):
     else:
       samples.clear()
     if not active:
-      self.base_demand = None
-      self.error_filter.update(0., False)
-      self.traffic_filter.update(0., False)
+      self.reset()
       exiting, measurement = False, 0.
       output_torque = 0.0
       pid_log.active = False
     else:
+      self._was_active = True
       measured_curvature = -VM.calc_curvature(math.radians(CS.steeringAngleDeg - params.angleOffsetDeg), CS.vEgo, params.roll)
       roll_compensation = params.roll * ACCELERATION_DUE_TO_GRAVITY
       curvature_deadzone = abs(VM.calc_curvature(math.radians(self.steering_angle_deadzone_deg), CS.vEgo, 0.0))
@@ -334,7 +346,8 @@ class FrogPilotCamryTorque(LatControl):
       desired_lateral_jerk = (future_desired_lateral_accel - expected_lateral_accel) / lat_delay
 
       measurement = measured_curvature * CS.vEgo ** 2
-      measurement_rate = self.measurement_rate_filter.update((measurement - self.previous_measurement) / self.dt)
+      delta = 0. if self.previous_measurement is None else measurement - self.previous_measurement
+      measurement_rate = self.measurement_rate_filter.update(delta / self.dt)
       self.previous_measurement = measurement
 
       low_speed_factor = (np.interp(CS.vEgo, LOW_SPEED_X, LOW_SPEED_Y) / max(CS.vEgo, MIN_SPEED)) ** 2

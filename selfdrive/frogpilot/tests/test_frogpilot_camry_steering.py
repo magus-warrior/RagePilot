@@ -199,3 +199,33 @@ def test_camry_city_centering_filters_small_errors_only_on_clear_straights(side,
     assert step().error*side <= 0.
   else:
     assert len(ctrl.error_filter.errors) == (1 if case == 'step' else 0)
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('explicit', [False, True])
+def test_camry_reactivation_clears_steering_history_and_preserves_live_tune(side, explicit):
+  ctrl = controller()
+  ctrl.update_live_torque_params(2.5, 0., .1)
+  cs = State(vEgo=16., steeringAngleDeg=0., steeringPressed=False, steeringTorque=0.)
+  vm = State(calc_curvature=lambda *args: 0.)
+  params = State(angleOffsetDeg=0., roll=0.)
+
+  def command(active, accel):
+    return ctrl.update(active, cs, vm, params, False, accel/cs.vEgo**2, False, .42, None, None, None)
+
+  for _ in range(100):
+    command(True, .10*side)
+  assert side*ctrl.pid.i > .01 and any(ctrl.requested_lateral_accel_buffer)
+  if explicit:
+    ctrl.reset()
+  else:
+    steer, _, state = command(False, .1*side)
+    assert steer == 0. and not state.active
+  assert ctrl.pid.i == 0. and ctrl.previous_measurement is None
+  assert not any(ctrl.requested_lateral_accel_buffer) and ctrl.driver_hold_frames == 0
+  assert ctrl.pid.pos_limit == 2.5 and ctrl.torque_params.friction == .1
+  for _ in range(10):
+    ctrl.reset()
+    assert command(False, 0.)[0] == 0.
+  assert command(True, 0.)[0] == pytest.approx(0., abs=1e-12)
+  assert ctrl.measurement_rate_filter.x == 0.
