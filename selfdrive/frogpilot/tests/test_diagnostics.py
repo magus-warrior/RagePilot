@@ -232,3 +232,36 @@ class DiagnosticsTests(unittest.TestCase):
 
 if __name__ == '__main__':
   unittest.main()
+
+
+def test_heading_evidence_keeps_pose_distinct_and_rejects_stale_inputs():
+  from cereal import messaging
+  from openpilot.selfdrive.frogpilot.diagnostics import heading_evidence
+
+  sm = Snapshot({s: getattr(messaging.new_message(s), s) for s in ('modelV2', 'liveLocationKalman')})
+  sm.alive = sm.valid = {s: True for s in sm}
+  sm.logMonoTime = {s: 10_000_000_000 for s in sm}
+  m, loc = sm['modelV2'], sm['liveLocationKalman']
+  m.frameId = 123
+  m.position.x, m.position.y = [0., .3], [0., .0015]
+  m.velocity.x, m.velocity.y = [30.], [.15]
+  m.orientationRate.z = [-.009]
+  m.orientation.z, m.orientation.t = [0.]*9+[-.01], [0.]*9+[.79]
+  loc.inputsOK = loc.sensorsOK = loc.posenetOK = loc.deviceStable = True
+  for v in (loc.angularVelocityCalibrated, loc.velocityCalibrated):
+    v.valid = True
+    v.value, v.std = [0., -.12, -.008], [.01, .04, .001]
+  h = heading_evidence(sm, 10.02, 30.)
+  assert h['frame'] == 123 and h['path_angle_rad'] == .005 and h['horizon_s'] == .79
+  assert h['model_yaw_rad'] == -.01 and h['model_yaw_rate'] == -.009
+  assert h['vy'] == -.12 and h['model_vy'] == .15
+  assert h['yaw_rate'] == -.008 and h['yaw_rate_std'] == .001
+  loc.posenetOK = False
+  assert 'vy' not in heading_evidence(sm, 10.02, 30.)
+  loc.posenetOK = True
+  sm.logMonoTime['liveLocationKalman'] -= 200_000_000
+  assert 'yaw_rate' not in heading_evidence(sm, 10.02, 30.)
+  assert heading_evidence(sm, 10.2, 30.) is None
+  assert heading_evidence(sm, 10.02, 0.) is None
+  m.position.x = [0., 0.]
+  assert heading_evidence(sm, 10.02, 30.) is None

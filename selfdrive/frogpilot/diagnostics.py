@@ -61,6 +61,43 @@ def path_evidence(sm, now, speed, confidence_pct=90):
               path_left_of_center_m=finite(-geometry.path_bias), lookahead_m=finite(max(12., min(30., speed * .8))))
 
 
+def heading_evidence(sm, now, speed):
+  """Keep the forecast's starting angle separate from yaw and lane position."""
+  def fresh(service):
+    stamp = sm.logMonoTime.get(service, 0) * 1e-9
+    return (stamp > 0. and 0. <= now-stamp <= .15 and sm.valid.get(service) and sm.alive.get(service))
+
+  if not (2. <= speed <= 35. and fresh('modelV2')):
+    return None
+  model = sm['modelV2']
+  pos = model.position
+  if min(len(pos.x), len(pos.y)) < 2:
+    return None
+  dx, dy = pos.x[1]-pos.x[0], pos.y[1]-pos.y[0]
+  if not (dx > .001 and math.isfinite(dx) and math.isfinite(dy)):
+    return None
+  data = dict(frame=model.frameId, model_ns=sm.logMonoTime['modelV2'],
+              path_angle_rad=finite(math.atan2(dy, dx)))
+  if len(model.velocity.x) and len(model.velocity.y):
+    data.update(model_vx=finite(model.velocity.x[0]), model_vy=finite(model.velocity.y[0]))
+  if len(model.orientationRate.z):
+    data['model_yaw_rate'] = finite(model.orientationRate.z[0])
+  if len(model.orientation.z) > 9 and len(model.orientation.t) > 9:
+    data.update(model_yaw_rad=finite(model.orientation.z[9]), horizon_s=finite(model.orientation.t[9]))
+  if fresh('liveLocationKalman'):
+    loc = sm['liveLocationKalman']
+    if loc.inputsOK and loc.sensorsOK and loc.posenetOK and loc.deviceStable:
+      for name, vector, index in (('yaw_rate', loc.angularVelocityCalibrated, 2),
+                                  ('vy', loc.velocityCalibrated, 1)):
+        if vector.valid and min(len(vector.value), len(vector.std)) > index:
+          value, std = vector.value[index], vector.std[index]
+          if math.isfinite(value) and math.isfinite(std) and std >= 0.:
+            data[name] = finite(value)
+            data[name + '_std'] = finite(std)
+            data['location_ns'] = sm.logMonoTime['liveLocationKalman']
+  return data
+
+
 def recovery_snapshot(params_memory, now):
   # Steering status is a slower heartbeat. Preserve its age separately.
   try:
@@ -139,6 +176,7 @@ def driving_sample(sm, now, cs=None, confidence_pct=90):
   controls, plan, model = sm['controlsState'], sm['longitudinalPlan'], sm['modelV2']
   fp_plan = sm['frogpilotPlan'] if sm.alive['frogpilotPlan'] and sm.valid['frogpilotPlan'] else None
   return dict(t=round(time.time(), 3), mono=round(now, 3), speed=finite(cs.vEgo),
+    heading=heading_evidence(sm, now, cs.vEgo) if cc.latActive else None,
     lane=lane_position(model), path_evidence=path_evidence(sm, now, cs.vEgo, confidence_pct),
     left_blinker=bool(cs.leftBlinker), right_blinker=bool(cs.rightBlinker),
     standstill=bool(cs.standstill), wheel_speed_mps=finite(cs.vEgoRaw),

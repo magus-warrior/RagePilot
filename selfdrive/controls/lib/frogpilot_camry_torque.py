@@ -5,6 +5,7 @@ from collections import deque
 
 from cereal import log
 from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE
 from openpilot.selfdrive.car.interfaces import FRICTION_THRESHOLD
 from openpilot.selfdrive.controls.lib.drive_helpers import MIN_SPEED, get_friction
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
@@ -36,15 +37,22 @@ class SteeringRebound:
     self.previous = self.older = self.last_highway = None
     self.last_demand = self.last_request = None
 
-  def limit_rise(self, steer, eligible):
-    # Keep small increases within the Toyota 15/1500 rise.
-    # The 0.009 step leaves room for rounding at both ends. Apply
-    # the current request immediately on release and reversal.
+  def limit_rise(self, steer, eligible, *, centering=False):
+    # Stay inside Toyota's rise with room for rounding. Never pace a
+    # reversal, zero request, loss of eligibility or large release.
     previous = self.last_request
     if not eligible or not 0. < abs(steer) < .5:
       self.last_request = None
       return steer
     if previous is not None and previous * steer > 0.:
+      # A slightly oversized release can interrupt centering before
+      # Toyota returns the packet. Ask for the same integer command as
+      # its 25-unit limiter. Do not queue the excess for a future tick.
+      if centering and abs(steer) > .05 and abs(steer) < abs(previous):
+        prior = round(abs(previous) * TOYOTA_STEER_COMMAND_SCALE)
+        drop = prior - round(abs(steer) * TOYOTA_STEER_COMMAND_SCALE)
+        if 25 < drop <= 31:
+          steer = math.copysign((prior - 25) / TOYOTA_STEER_COMMAND_SCALE, steer)
       steer = math.copysign(min(abs(steer), abs(previous) + .009), steer)
     self.last_request = steer
     return steer
@@ -412,7 +420,10 @@ class FrogPilotCamryTorque(LatControl):
     low_speed = (steady and CS.vEgo < 12. and min(probs[1], probs[2]) >= .90
                  and getattr(CS, 'gearShifter', None) == 'drive' and not getattr(CS, 'standstill', True)
                  and model_curve is not None and math.isfinite(model_curve) and abs(model_curve) <= .0015)
-    steer = self.rebound.limit_rise(steer, (tracking and highway) or low_speed)
+    # Pace releases only on verified freeway midpoints with an active
+    # correction. Keep the existing low-speed response unchanged.
+    correcting = tracking and highway and desired_curvature != model_curve
+    steer = self.rebound.limit_rise(steer, (tracking and highway) or low_speed, centering=correcting)
     steer = self.yield_to_driver(steer, active, CS, lat_delay)
     pid_log.output = float(steer)
     return float(steer), 0.0, pid_log

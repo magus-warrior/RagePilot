@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 35
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 36
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2269,3 +2269,47 @@ def test_v35_pacing_clears_on_maneuver_or_lost_support(speed, case):
   ctrl.update(case != 'inactive', cs, vm, params, False, .0003, case == 'clip', .42, None, m, None,
               centering=speed >= 12.)
   assert ctrl.rebound.last_request is None
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('drop', [15, 25, 26, 27, 29, 31, 32, 41])
+def test_v36_midpoint_matches_achievable_toyota_release(side, drop):
+  from openpilot.selfdrive.car import apply_meas_steer_torque_limits
+  from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import SteeringRebound
+
+  limits = NS(STEER_DELTA_UP=15, STEER_DELTA_DOWN=25, STEER_ERROR_MAX=350, STEER_MAX=1500)
+  r = SteeringRebound()
+  prev, raw = side*245, side*(245-drop)
+  assert r.limit_rise(prev/1500, True, centering=True) == prev/1500
+  shaped = round(1500*r.limit_rise(raw/1500, True, centering=True))
+  assert shaped == (side*220 if 25 < drop <= 31 else raw)
+  assert (apply_meas_steer_torque_limits(shaped, prev, prev, limits) ==
+          apply_meas_steer_torque_limits(raw, prev, prev, limits))
+  assert r.limit_rise(0., True, centering=True) == 0.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('prior, current, healthy, correcting', [
+  (245, 218, False, True), (245, 218, True, False), (245, -218, True, True),
+  (99, 72, True, True), (245, 0, True, True), (245, 180, True, True)])
+def test_v36_unchanged_on_veto_or_fast_release(prior, current, healthy, correcting, side):
+  from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import SteeringRebound
+
+  r = SteeringRebound()
+  r.limit_rise(side*prior/1500, True, centering=True)
+  assert r.limit_rise(side*current/1500, healthy, centering=correcting) == side*current/1500
+
+
+@pytest.mark.parametrize('speed', [6., 10.5])
+@pytest.mark.parametrize('side', [-1, 1])
+def test_v36_city_release_preserves_original_tracking_gate(speed, side):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r, m = ModelPathRecovery(), model(offset=.25*side, path_bias=-.21*side)
+  for i in range(110):
+    trim = paired_step(r, m, i, speed=speed, lane_first=True)
+    if trim == 0.:
+      assert not r.tracking_midpoint
+  assert not r.tracking_midpoint and trim*side > 0.
+  assert paired_step(r, m, 110, speed=speed, lane_first=True, blocked=True) == 0.
+  assert not r.tracking_midpoint
