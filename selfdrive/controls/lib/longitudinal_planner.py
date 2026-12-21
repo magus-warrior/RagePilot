@@ -268,6 +268,25 @@ def radar_approach_headway(base, previous, lead, speed, blend, delay, dt):
   return max(base, clip(target, previous - .60 * dt, previous + dt))
 
 
+def matched_city_allowance(leads, speed, model_accel):
+  """Use up to half a metre of confirmed surplus in the Aggressive lead cost."""
+  if not (12. < speed < 18. and math.isfinite(model_accel) and model_accel > -.25):
+    return 0.
+  weight = min(interp(speed, [12., 14., 16., 18.], [0., 1., 1., 0.]),
+               interp(model_accel, [-.25, -.05], [0., 1.]))
+  for lead in leads:
+    if not (freeway_radar_track(lead) is not None and abs(lead.vRel - (lead.vLead - speed)) <= .35):
+      return 0.
+    # Keep the entire standstill buffer and stopping differential when
+    # measuring surplus. Never count an opening as additional room.
+    relative = min(lead.vRel, lead.vLead - speed)
+    available = lead.dRel - desired_follow_distance(speed, speed + min(0., relative), 1.)
+    weight = min(weight, interp(relative, [-.35, -.10, .35, .65], [0., 1., 1., 0.]),
+                 interp(lead.aLeadK, [-.15, 0., .40, .75], [0., 1., 1., 0.]),
+                 clip(2. * available, 0., 1.))
+  return .5 * weight
+
+
 def short_gap_accel_weight(leads, speed, model_accel):
   """Scale only the positive part of the predicted lead acceleration."""
   if not (12. < speed < 18. and math.isfinite(model_accel) and model_accel < 0.):
@@ -1426,11 +1445,17 @@ class LongitudinalPlanner:
 
     lead_accel_weight = 1.
     if (aggressive_radar and fp.tFollow == 1. and not sm['frogpilotCarState'].trafficMode
-        and 12. < v_ego < 18. and model.action.desiredAcceleration < 0. and abs(model.action.desiredCurvature)*v_ego**2 < .35):
+        and 12. < v_ego < 18. and abs(model.action.desiredCurvature)*v_ego**2 < .35):
       now = time.monotonic_ns()
       if all(0 < sm.logMonoTime.get(k, 0) <= now and now-sm.logMonoTime[k] <= 100_000_000
              for k in ('carState', 'controlsState', 'carControl', 'frogpilotCarState', 'frogpilotPlan', 'modelV2', 'radarState')):
-        lead_accel_weight = short_gap_accel_weight((self.lead_one, self.lead_two), v_ego, model.action.desiredAcceleration)
+        leads = (self.lead_one, self.lead_two)
+        if model.action.desiredAcceleration < 0.:
+          lead_accel_weight = short_gap_accel_weight(leads, v_ego, model.action.desiredAcceleration)
+        # Adjust only lead-limited comfort nodes. The MPC also limits the
+        # allowance to the existing moving reduction for each lead.
+        if use_aggressive_buffer and self.allow_throttle:
+          moving_allowance = matched_city_allowance(leads, v_ego, model.action.desiredAcceleration)
 
     self.mpc.update(self.lead_one, self.lead_two, v_cruise, x, v, a, j, radarless_model, mpc_headway,
                     sm['frogpilotCarState'].trafficMode, personality=controls.personality,

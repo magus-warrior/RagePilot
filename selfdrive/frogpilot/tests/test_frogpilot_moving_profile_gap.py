@@ -289,3 +289,65 @@ def test_aggressive_surplus_preserves_rolling_approach(speed, expected):
   lead = SimpleNamespace(status=True, radar=True, radarTrackId=12, modelProb=1., yRel=0., dRel=80., vLead=speed,
                          vRel=-1., aLeadK=0.)
   assert aggressive_surplus_reduction(lead, speed + 1., 1.) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('case', ['matched', 'edge', 'closing', 'braking', 'weak', 'short', 'no_second', 'conflicting',
+                                  'traffic', 'blend', 'standard', 'relaxed', 'other_setting', 'signal', 'brake', 'gas',
+                                  'coast', 'driver', 'stale', 'radar_error', 'curve', 'model_brake', 'slow', 'fast'])
+def test_aggressive_normal_city_spacing_only_changes_lead_cost(tmp_path, monkeypatch, case):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_traffic_pickup import traffic_inputs
+
+  speed = {'slow': 12., 'fast': 18., 'edge': 13.}.get(case, 14.32)
+  p, sm, flags = traffic_inputs(tmp_path, speed=speed, gap=speed+6.5)
+  fp, fc, cs, ct, radar, model = (sm[k] for k in ('frogpilotPlan', 'frogpilotCarState', 'carState', 'controlsState', 'radarState', 'modelV2'))
+  fc.trafficMode, fp.trafficModeBlend = case == 'traffic', .1 if case == 'blend' else 0.
+  cs.vEgoCluster = speed
+  if case in ('standard', 'relaxed'): ct.personality = case
+  if case == 'other_setting': fp.tFollow = 1.25
+  if case == 'braking': radar.leadTwo.aLeadK = -.2
+  if case == 'closing': radar.leadTwo.vRel, radar.leadTwo.vLead = -.4, speed-.4
+  if case == 'weak': radar.leadTwo.modelProb = .90
+  if case == 'short': radar.leadOne.dRel = speed+3.9
+  if case == 'no_second': radar.leadTwo.status = False
+  if case == 'conflicting': radar.leadTwo.vRel = .4
+  if case == 'signal': cs.leftBlinker = True
+  if case == 'brake': cs.brakePressed = True
+  if case == 'gas': cs.gasPressed = True
+  if case == 'coast': fc.forceCoast = True
+  if case == 'driver': cs.steeringPressed = True
+  if case == 'radar_error': radar.radarErrors = ['fault']
+  if case == 'curve': model.action.desiredCurvature = .003
+  if case == 'model_brake': model.action.desiredAcceleration = -.5
+  sm.logMonoTime = dict.fromkeys(sm, 1_000_000_000)
+  if case == 'stale': sm.logMonoTime['carState'] -= 100_000_000
+  monkeypatch.setattr(longitudinal_planner, 'time', SimpleNamespace(monotonic_ns=lambda: 1_005_000_000))
+  reference = LongitudinalPlanner(p.CP, init_v=speed)
+  p.update(False, sm, flags)
+  monkeypatch.setattr(longitudinal_planner, 'matched_city_allowance', lambda *args: 0., raising=False)
+  reference.update(False, sm, flags)
+  assert p.mpc.solution_status == reference.mpc.solution_status == 0
+  np.testing.assert_array_equal(p.mpc.params, reference.mpc.params)
+  delta = (reference.mpc.yref[:, 0] - p.mpc.yref[:, 0]) * (speed + 10.)
+  if case in ('matched', 'edge'):
+    extra = .25 if case == 'edge' else .5
+    assert max(delta) == pytest.approx(extra, abs=1e-5)
+    assert delta[0] == 0.
+    assert np.all(np.isclose(delta, 0.) | np.isclose(delta, extra))
+  else:
+    np.testing.assert_array_equal(p.mpc.yref, reference.mpc.yref)
+    np.testing.assert_array_equal(p.mpc.a_solution, reference.mpc.a_solution)
+
+
+@pytest.mark.parametrize('change,expected', [
+  ({}, .5), ({'dRel': 20.25}, .25), ({'dRel': 20.}, 0.), ({'dRel': 19.99}, 0.),
+  ({'vRel': -.15, 'vLead': 13.85}, 0.), ({'aLeadK': -.075}, .25),
+  ({'vRel': .75, 'vLead': 14.75}, 0.), ({'vRel': float('nan')}, 0.),
+  ({'radar': False}, 0.), ({'modelProb': .94}, 0.), ({'radarTrackId': -1}, 0.),
+  ({'dRel': float('nan')}, 0.), ({'yRel': 1.1}, 0.),
+])
+def test_city_allowance_counts_only_surplus_beyond_full_stopping_distance(change, expected):
+  values = dict(status=True, radar=True, radarTrackId=42, modelProb=.99, yRel=0., dRel=20.5, vLead=14., vRel=0., aLeadK=0.)
+  for leads in [(SimpleNamespace(**values), SimpleNamespace(**{**values, **change})),
+                (SimpleNamespace(**{**values, **change}), SimpleNamespace(**values))]:
+    assert longitudinal_planner.matched_city_allowance(leads, 14., 0.) == pytest.approx(expected)
+    assert longitudinal_planner.matched_city_allowance(leads, 14., float('nan')) == 0.
