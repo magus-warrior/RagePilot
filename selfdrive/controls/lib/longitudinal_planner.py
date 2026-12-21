@@ -425,6 +425,26 @@ def rolling_opening_weight(leads, speed, follow, cruise):
   return weight
 
 
+def rolling_pullaway(leads, speed, planned, measured, model_accel):
+  """Match a verified opening lead while the current plan is still accelerating."""
+  if not (18. <= speed < 22. and 0. < planned < .50 and 0. <= measured < .55 and model_accel >= 0. and leads[0].status):
+    return 0.
+  weight = interp(speed, [18., 18.5, 21., 22.], [0., 1., 1., 0.])
+  for lead in leads:
+    if not lead.status:
+      continue
+    if (freeway_radar_track(lead) is None or lead.radarTrackId != leads[0].radarTrackId or not .05 <= lead.aLeadK < .60 or
+        not abs(lead.vLead - speed - lead.vRel) <= .30):
+      return 0.
+    motion = min(lead.vRel, lead.vLead - speed)
+    # Retain the full standstill buffer. Fade before matching speed or
+    # reaching the normal moving target, whichever comes first.
+    room = lead.dRel - (speed + STOP_DISTANCE)
+    weight = min(weight, interp(motion, [.20, .50, .80, 1.5], [0., 1., 1., 0.]),
+                 interp(room, [.20, .65, 2., 3.], [0., 1., 1., 0.]))
+  return weight
+
+
 def freeway_gap_adjustments(leads, speed):
   """Return the comfort allowance and room for an existing positive plan, in metres."""
   if not 22. < speed < 35. or not leads[0].status:
@@ -524,9 +544,9 @@ def traffic_lead_response(leads, speed, follow, accel, model_accel):
   return comfort, opening * interp(speed, [13., 14.], [1., 0.])
 
 
-def traffic_radar_match(lead, primary, speed, *, min_accel=-3.):
+def traffic_radar_match(lead, primary, speed, *, min_accel=-3., max_speed=20.):
   return (lead.radar and lead.radarTrackId >= 0 and .95 <= lead.modelProb <= 1. and abs(lead.yRel) <= 1.
-          and 2.5 <= lead.vLead < 20. and 0. < lead.dRel < 50. and min_accel < lead.aLeadK < 3.
+          and 2.5 <= lead.vLead < max_speed and 0. < lead.dRel < 50. and min_accel < lead.aLeadK < 3.
           and abs(lead.vRel - (lead.vLead-speed)) <= .35 and abs(lead.dRel-primary.dRel) <= .35
           and abs(lead.yRel-primary.yRel) <= .25 and abs(lead.vLead-primary.vLead) <= .4
           and abs(lead.aLeadK-primary.aLeadK) <= .4)
@@ -534,13 +554,16 @@ def traffic_radar_match(lead, primary, speed, *, min_accel=-3.):
 
 def traffic_reversal_preview(leads, speed, follow, model_accel):
   """Anticipate closure when the lead brakes hard while the gap is still opening."""
-  if not (4. <= speed < 18. and .75 <= follow <= 1. and -6. < model_accel <= 0. and leads[0].status):
+  rolling = 18. <= speed < 22. and follow == 1.
+  if not ((4. <= speed < 18. or rolling) and .75 <= follow <= 1. and -6. < model_accel <= 0. and leads[0].status):
     return 0.
   preview = 2.4
   for lead in leads:
     if not lead.status:
       continue
-    if not traffic_radar_match(lead, leads[0], speed, min_accel=-6.) or lead.aLeadK >= -1.5:
+    if not traffic_radar_match(lead, leads[0], speed, min_accel=-6., max_speed=23. if rolling else 20.) or lead.aLeadK >= -1.5:
+      return 0.
+    if rolling and (lead.aLeadK >= -3. or lead.radarTrackId != leads[0].radarTrackId):
       return 0.
     room = lead.dRel - (STOP_DISTANCE + speed * follow)
     opening = max(lead.vRel, lead.vLead - speed)
@@ -550,6 +573,8 @@ def traffic_reversal_preview(leads, speed, follow, model_accel):
     # The model can lag radar. A neutral prediction requires a stronger
     # measured deceleration before old acceleration is discounted.
     confirmed = max(-model_accel, 2.4 * interp(-lead.aLeadK, [2., 3.], [0., 1.]))
+    if rolling:
+      weight *= interp(-lead.aLeadK, [3., 3.5], [0., 1.])
     preview = min(preview, weight * -lead.aLeadK, confirmed)
   return preview
 
@@ -810,9 +835,11 @@ class LongitudinalPlanner:
     fp = sm['frogpilotPlan']
     brake = rolling_brake_preview(leads, speed, fp.tFollow, model.action.desiredAcceleration, self.a_desired)
     reversal = 0.
-    # Keep the paired reversal check through the Traffic Mode transition
-    # when both the model and radar report hard braking.
-    if ((fc.trafficMode and fp.trafficModeBlend == 1.) or
+    # At 18–22 m/s the freeway history is inactive. Include a close,
+    # rapidly slowing track even if the model has only reached coast.
+    # The reversal check still requires a second fresh speed measurement.
+    if ((18. <= speed < 22. and not fc.trafficMode and fp.trafficModeBlend == 0. and self.lead_one.aLeadK < -3.) or
+        (fc.trafficMode and fp.trafficModeBlend == 1.) or
         (model.action.desiredAcceleration < -2.5 and self.lead_one.aLeadK < -3.)):
       reversal = traffic_reversal_preview(leads, speed, fp.tFollow, model.action.desiredAcceleration)
     self.rolling_radar = stamp, tracks, brake, reversal, self.lead_one.vLead
@@ -824,10 +851,13 @@ class LongitudinalPlanner:
     preview = min(previous[2], brake, planned + .30)
     # Require a measured drop in speed as well as two braking estimates.
     elapsed = (stamp - previous[0]) * 1e-9
-    if reversal > 0. and previous[3] > 0. and (previous[4] - self.lead_one.vLead) / elapsed > 1.:
+    slowing = (previous[4] - self.lead_one.vLead) / elapsed
+    if reversal > 0. and previous[3] > 0. and slowing > 1.:
       # Keep the original ramp while accelerating. Let a confirmed
       # slowdown carry more weight once braking is underway.
       limit = interp(self.a_desired, [-.85, .2], [1.15, .30])
+      if speed >= 18. and slowing > 2.5:
+        limit = 1.15
       preview = max(preview, min(previous[3], reversal, planned + limit))
     return preview
 
@@ -1275,10 +1305,14 @@ class LongitudinalPlanner:
         if (pickup and 0. <= model.action.desiredAcceleration < self.a_desired
             and (self.a_desired < .30 or (paired and prior[5] > 0.))):
           opening = rolling_opening_weight(leads, tracking_speed, mpc_headway, v_cruise)
-        self.surplus_radar = radar_time, tracks, pickup, easing, started, opening
+        pullaway = rolling_pullaway(leads, tracking_speed, self.a_desired, cs.aEgo, model.action.desiredAcceleration) if pickup else 0.
+        self.surplus_radar = radar_time, tracks, pickup, easing, started, opening, pullaway
         if paired and easing and not pickup:
           release_weight = max(release_weight, .18 * min(easing, prior[3]))
-        if (paired and pickup and radar_time-started >= 150_000_000 and not opening_weight
+        # Two fresh observations on the same track must support the
+        # quicker start. Keep the normal persistence for other surpluses.
+        paired_pullaway = min(pullaway, prior[6]) if paired else 0.
+        if (paired and pickup and (paired_pullaway or radar_time-started >= 150_000_000) and not opening_weight
             and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.)):
           room = min(pickup, prior[2])
           history = self.mpc.prev_a
@@ -1288,6 +1322,9 @@ class LongitudinalPlanner:
           weight = min(opening, prior[5])
           ceiling = min((.10 + .25 * weight) * room, self.model_accel_limits[1])
           advance = np.clip(ceiling - history, 0., (.01 + .0125 * weight) * room)
+          if paired_pullaway:
+            ceiling = min(.45 * paired_pullaway, self.model_accel_limits[1])
+            advance = np.maximum(advance, np.clip(ceiling - history, 0., .03 * paired_pullaway))
           ramp = np.interp(T_IDXS_MPC, [0., .4, 1., 2.], [0., 1., 1., 0.])
           if np.any(ramp*advance):
             self.mpc.prev_a = history + ramp*advance
