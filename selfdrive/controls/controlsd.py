@@ -892,14 +892,18 @@ class Controls:
     if getattr(self.LaC, 'return_limit', None) is not None:
       limited, paired, aligned = True, False, False
       self.starpilot_path_recovery.feedback.can_keep_observation = False
+    # Distinguish a failed localization check from one skipped by an earlier veto.
+    location_ok = None
     clearance_allowed = (valid and lateral_active and not fault and CS.vEgo >= 5. and now < getattr(self, 'no_junction_until', 0.) and
                          CS.gearShifter == 'drive' and not (CS.leftBlindspot or CS.rightBlindspot) and
-                         localizer_ready(self.sm, now))
+                         (location_ok := localizer_ready(self.sm, now)))
     # Only ordinary two-line centering can qualify at walking speeds.
     # Single-line and wide-lane logic still require the junction check.
     traffic_centering = (2. <= CS.vEgo < 5. and valid and lateral_active and not fault and
                          getattr(CS, 'gearShifter', None) == 'drive' and not (CS.leftBlindspot or CS.rightBlindspot) and
-                         not (CS.standstill or CS.gasPressed or CS.brakePressed) and localizer_ready(self.sm, now))
+                         not (CS.standstill or CS.gasPressed or CS.brakePressed) and
+                         (location_ok := localizer_ready(self.sm, now)))
+    prior_loss = self.starpilot_path_recovery.last_midpoint_loss
     result = self.starpilot_path_recovery.update(
       model, speed=CS.vEgo, curvature=model.action.desiredCurvature, now=now,
       model_time=self.sm.logMonoTime['modelV2'] * 1e-9, model_valid=valid,
@@ -912,6 +916,20 @@ class Controls:
       driver_time=self.camry_driver_time, driver_torque=getattr(CS, 'steeringTorque', 0.),
     )
     status = self.starpilot_path_recovery.status
+    # The status heartbeat can arrive after a blind spot or junction veto
+    # has cleared. Attach the inputs once, on the tick that lost the lane.
+    loss = status.get('centering_last_midpoint_loss')
+    if loss is not None and loss is not prior_loss:
+      inputs = dict(valid=bool(valid), lateral_active=bool(lateral_active), fault=bool(fault),
+                    clearance_allowed=bool(clearance_allowed), traffic_centering=bool(traffic_centering),
+                    junction_clear=now < getattr(self, 'no_junction_until', 0.),
+                    localizer_ready=None if location_ok is None else bool(location_ok))
+      if self.camry_driver_time is not None and CS.canValid:
+        inputs.update(speed_mps=round(CS.vEgo, 3) if math.isfinite(CS.vEgo) else None,
+                      left_blindspot=CS.leftBlindspot, right_blindspot=CS.rightBlindspot,
+                      gas_pressed=getattr(CS, 'gasPressed', False), brake_pressed=CS.brakePressed,
+                      driver_pressed=CS.steeringPressed)
+      loss['inputs'] = inputs
     status['centering_feedback_aligned'] = aligned
     status['centering_junction_remaining_s'] = round(max(0., getattr(self, 'no_junction_until', 0.) - now), 3)
     if status['centering_condition'] == 'inactive' and lateral_active:

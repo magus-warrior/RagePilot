@@ -1,12 +1,13 @@
 """Explain lost lane history at controller cadence and preserve the earlier decision."""
 import json
 from dataclasses import replace
+from types import SimpleNamespace as NS
 
 import pytest
 
 from openpilot.selfdrive.frogpilot.diagnostics import recovery_snapshot
 from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
-from openpilot.selfdrive.frogpilot.tests.test_starpilot_path_recovery import camry_packet, model, observation, strong_step
+from openpilot.selfdrive.frogpilot.tests.test_starpilot_path_recovery import camry_packet, enabled_inputs, model, observation, strong_step
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, PathRecovery
 
 
@@ -126,3 +127,71 @@ def test_loss_after_pending_step_is_attributed_to_steering_only_with_fresh_retur
   assert strong_step(r, m, 106, lane_first=True, limited=blocked, matched_output=paired) == 0.
   assert r.status['centering_last_midpoint_loss']['reason'] == 'target_error'
   assert r.status['centering_last_run'] == end and r.status['centering_midpoint_check'] is None
+
+
+@pytest.mark.parametrize('speed', [3.5, 6.3, 15.])
+@pytest.mark.parametrize('veto', ['left', 'right', 'both', 'junction', 'location', 'gas', 'missing'])
+def test_midpoint_loss_records_inputs_only_at_exit(monkeypatch, speed, veto):
+  from openpilot.selfdrive.controls import controlsd
+
+  class State(dict):
+    def all_checks(self, service_list):
+      return True
+
+  ctrl = controlsd.Controls.__new__(controlsd.Controls)
+  ctrl.CP, ctrl.LaC, ctrl.frogpilot_toggles = enabled_inputs()
+  r = ctrl.starpilot_path_recovery = ModelPathRecovery()
+  ctrl.steer_limited = False
+  ctrl.sm = State(carOutput=NS(actuatorsOutput=camry_packet(150)), liveCalibration=NS(calStatus='calibrated'),
+                  liveLocationKalman=NS(inputsOK=True, sensorsOK=True, posenetOK=True, deviceStable=True))
+  cs = NS(vEgo=speed, canValid=True, steeringPressed=False, steeringTorque=0., gearShifter='drive',
+          leftBlinker=False, rightBlinker=False, brakePressed=False, standstill=False)
+  m = model(offset=.28, path_bias=-.22)
+  m.action = NS(desiredCurvature=0.)
+  monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: now))
+  for i in range(105):
+    now = 30. + i*.01
+    m.frameId = i//5
+    event = i == 100
+    cs.leftBlindspot = event and veto in ('left', 'both')
+    cs.rightBlindspot = event and veto in ('right', 'both')
+    cs.gasPressed = event and veto == 'gas'
+    ctrl.camry_driver_time = None if event and veto == 'missing' else now-.003
+    ctrl.no_junction_until = now if event and veto in ('both', 'junction') else now+1.
+    ctrl.sm.logMonoTime = dict(modelV2=round((29.995+m.frameId*.05)*1e9), carOutput=round((now-.004)*1e9),
+                               liveCalibration=round((now-.2)*1e9), liveLocationKalman=round((now-.02)*1e9))
+    if event and veto == 'location':
+      ctrl.sm.logMonoTime['liveLocationKalman'] = 0
+    request = ctrl._camry_path_curvature(cs, m, lateral_active=True)
+    r.feedback.record(now+.001, .1, True)
+    if i == 99:
+      assert request > 0. and r.status['centering_reference'] == 'midpoint'
+    if event:
+      if speed < 5. and veto == 'junction':
+        assert request > 0. and r.last_midpoint_loss is None
+        return
+      if veto == 'gas' and speed >= 5.:
+        # The old midpoint exits while the model path can independently start.
+        assert r.status['centering_reference'] == 'model'
+        assert request == pytest.approx(min(PathRecovery.CURVATURE_RATE, PathRecovery.LAT_ACCEL_RATE/speed**2)*.01)
+      else:
+        assert request == 0.
+      original = json.loads(json.dumps(r.last_midpoint_loss, allow_nan=False))
+
+  mem = {'ToadPilotSteeringStatus': json.dumps(dict(r.status, published_at_unix=50.), allow_nan=False)}
+  loss = recovery_snapshot(mem, 50.1)['last_midpoint_loss']
+  assert loss == original and loss['mono'] == 31. and loss['frame'] == 20
+  inputs = loss['inputs']
+  assert inputs['valid'] == (veto != 'missing')
+  assert inputs['junction_clear'] == (veto not in ('both', 'junction'))
+  assert inputs['clearance_allowed'] == (veto == 'gas' and speed >= 5.)
+  assert not inputs['traffic_centering']
+  if veto == 'missing':
+    assert 'left_blindspot' not in inputs and 'speed_mps' not in inputs
+  else:
+    assert inputs['speed_mps'] == speed
+    assert inputs['left_blindspot'] == (veto in ('left', 'both'))
+    assert inputs['right_blindspot'] == (veto in ('right', 'both'))
+    assert inputs['gas_pressed'] == (veto == 'gas')
+  expected = False if veto == 'location' else True if veto == 'gas' and speed >= 5. else None
+  assert inputs['localizer_ready'] is expected
