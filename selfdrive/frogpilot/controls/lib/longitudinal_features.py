@@ -241,7 +241,7 @@ class TrafficLeadDeparture:
                  abs(lead.vLead - candidate.vLead) <= .4 and abs(lead.aLeadK - candidate.aLeadK) <= .4}
     return candidate, track_ids
 
-  def update(self, *, allowed, standstill, speed, leads, radar_time, model_departing=False):
+  def update(self, *, allowed, standstill, speed, leads, radar_time, model_departing=False, holding_stop=False):
     lead, track_ids = None, set()
     if allowed and radar_time > 0 and finite(speed) and 0.0 <= speed < self.MAX_CREEP_SPEED and (standstill or self.confirmed):
       lead, track_ids = self.departing_lead(leads, speed)
@@ -298,6 +298,11 @@ class TrafficLeadDeparture:
     self.track_ids.update(track_ids)
     self.last_sample = radar_time
     elapsed = radar_time - self.first_sample
+    # A lead rolling to a stop can meet the departure speed test for
+    # 300 ms. Keep observing it, but do not initiate a creep override
+    # against a stop while that same slow lead is losing speed.
+    if holding_stop and standstill and not self.confirmed and lead.vLead < self.MAX_CREEP_SPEED and lead.aLeadK < 0.:
+      return None
     self.confirmed = self.CONFIRM_NS <= elapsed < self.CONFIRM_NS + self.MAX_RELEASE_NS
     if not self.confirmed:
       return None

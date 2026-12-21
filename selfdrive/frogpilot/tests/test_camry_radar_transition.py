@@ -111,3 +111,58 @@ def test_traffic_pickup_preserves_profile_and_requires_opening_on_both_returns(t
       assert 0. < max(delta) <= .030001 and min(delta) == delta[0] == delta[-1] == 0.
     else:
       assert max(delta) <= 1e-6
+
+
+@pytest.mark.parametrize('case', ['close', 'standard', 'relaxed', 'traffic', 'invalid', 'braking', 'weak',
+                                  'no_match', 'wide_gap', 'turn', 'model_gas', 'driver', 'signal', 'low_speed'])
+def test_aggressive_short_gap_projection(tmp_path, monkeypatch, case):
+  speed = 11. if case == 'low_speed' else 14.5
+  p, sm, flags = traffic_inputs(tmp_path, speed=speed, gap=9.8, relative=.25, accel=.8)
+  sm['frogpilotCarState'].trafficMode = case == 'traffic'
+  sm['frogpilotPlan'].trafficModeBlend = 0.
+  sm['frogpilotPlan'].tFollow = 1.
+  radar = sm['radarState']
+  action = sm['modelV2'].action
+  action.desiredAcceleration = -.7
+  action.desiredCurvature = 0.
+  for lead in (radar.leadOne, radar.leadTwo):
+    lead.aLeadTau = .01
+  if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+  if case == 'invalid': sm.valid = {**sm.valid, 'radarState': False}
+  if case == 'braking': radar.leadTwo.aLeadK = -1.
+  if case == 'weak': radar.leadOne.modelProb = .8
+  if case == 'no_match': radar.leadTwo.status = False
+  if case == 'wide_gap': radar.leadTwo.dRel = speed + 1.
+  if case == 'turn': action.desiredCurvature = .01
+  if case == 'model_gas': action.desiredAcceleration = .1
+  if case == 'driver': sm['carState'].steeringPressed = True
+  if case == 'signal': sm['carState'].leftBlinker = True
+  paths = []
+  original = p.mpc.process_lead
+
+  def record(lead, *args, **kwargs):
+    result = original(lead, *args, **kwargs)
+    paths.append(result)
+    return result
+
+  monkeypatch.setattr(p.mpc, 'process_lead', record)
+  plan(p, sm, flags, monkeypatch, 0)
+  assert len(paths) == 2
+  for path, lead in zip(paths, (radar.leadOne, radar.leadTwo)):
+    baseline = original(lead)
+    if case == 'close':
+      np.testing.assert_array_equal(path[0], baseline[0])
+      assert np.all(path[1:, 1] < baseline[1:, 1])
+      np.testing.assert_allclose(path[:, 1], lead.vLead)
+      assert lead.aLeadK == pytest.approx(.8)
+    else:
+      np.testing.assert_array_equal(path, baseline)
+
+
+def test_lead_projection_preserves_braking_and_ignores_invalid_weights(tmp_path):
+  p, sm, _ = traffic_inputs(tmp_path, speed=14.5, gap=9.8, relative=.25, accel=.8)
+  lead = sm['radarState'].leadOne
+  for weight in (-.1, 1.1, float('nan')):
+    np.testing.assert_array_equal(p.mpc.process_lead(lead, weight), p.mpc.process_lead(lead))
+  lead.aLeadK = -2.
+  np.testing.assert_array_equal(p.mpc.process_lead(lead, 0.), p.mpc.process_lead(lead))

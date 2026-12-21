@@ -268,6 +268,24 @@ def radar_approach_headway(base, previous, lead, speed, blend, delay, dt):
   return max(base, clip(target, previous - .60 * dt, previous + dt))
 
 
+def short_gap_accel_weight(leads, speed, model_accel):
+  """Scale only the positive part of the predicted lead acceleration."""
+  if not (12. < speed < 18. and math.isfinite(model_accel) and model_accel < 0.):
+    return 1.
+  # A recent acceleration can project an opening for several seconds.
+  # When both returns are inside one second and the model is slowing,
+  # rely more on measured lead speed. Taper out as the gap opens.
+  weight = min(interp(speed, [12., 13., 17., 18.], [0., 1., 1., 0.]),
+               interp(-model_accel, [0., .25], [0., 1.]))
+  for lead in leads:
+    if not (freeway_radar_track(lead) is not None and lead.dRel < speed and 0. < lead.aLeadK < 3.
+            and abs(lead.vRel) < 1. and abs(lead.vRel - (lead.vLead - speed)) <= .35):
+      return 1.
+    weight = min(weight, interp(lead.dRel / speed, [.8, 1.], [1., 0.]),
+                 interp(abs(lead.vRel), [.75, 1.], [1., 0.]))
+  return 1. - weight
+
+
 def freeway_radar_track(lead):
   if (lead.status and lead.radar and lead.radarTrackId >= 0 and .95 <= lead.modelProb <= 1.
       and all(math.isfinite(v) for v in (lead.vLead, lead.aLeadK, lead.dRel, lead.yRel))
@@ -1406,10 +1424,18 @@ class LongitudinalPlanner:
       ramp = np.interp(T_IDXS_MPC, [0., DT_MDL, 1., 1.5], [0., 1., 1., 0.])
       self.mpc.prev_a = history - ramp * advance * interp(-self.a_desired, [.10, 1.], [0., 1.])
 
+    lead_accel_weight = 1.
+    if (aggressive_radar and fp.tFollow == 1. and not sm['frogpilotCarState'].trafficMode
+        and 12. < v_ego < 18. and model.action.desiredAcceleration < 0. and abs(model.action.desiredCurvature)*v_ego**2 < .35):
+      now = time.monotonic_ns()
+      if all(0 < sm.logMonoTime.get(k, 0) <= now and now-sm.logMonoTime[k] <= 100_000_000
+             for k in ('carState', 'controlsState', 'carControl', 'frogpilotCarState', 'frogpilotPlan', 'modelV2', 'radarState')):
+        lead_accel_weight = short_gap_accel_weight((self.lead_one, self.lead_two), v_ego, model.action.desiredAcceleration)
+
     self.mpc.update(self.lead_one, self.lead_two, v_cruise, x, v, a, j, radarless_model, mpc_headway,
                     sm['frogpilotCarState'].trafficMode, personality=controls.personality,
                     use_moving_profile_gap=use_moving_profile_gap, moving_allowance=moving_allowance,
-                    use_aggressive_buffer=use_aggressive_buffer,
+                    use_aggressive_buffer=use_aggressive_buffer, lead_accel_weight=lead_accel_weight,
                     traffic_gap_blend=traffic_gap_blend, traffic_comfort=traffic_comfort,
                     traffic_braking_target=traffic_braking_target, braking_ramp_fraction=ramp_fraction, rolling_release_weight=release_weight)
 
@@ -1517,14 +1543,16 @@ class LongitudinalPlanner:
       math.isfinite(longitudinalPlan.aTarget) and longitudinalPlan.aTarget >= -.15 and model.meta.laneChangeState == 'off' and
       model.action.longitudinalValid and math.isfinite(model.action.desiredAcceleration) and model.action.desiredAcceleration >= -.15
     )
+    controls = sm['controlsState']
     creep_accel = self.traffic_lead_departure.update(
       allowed=creep_allowed, standstill=cs.standstill and abs(cs.vEgo) < frogpilot_toggles.vEgoStopping,
       speed=max(0.0, cs.vEgo), leads=(self.lead_one, self.lead_two), radar_time=radar_time,
+      holding_stop=(controls.personality == log.LongitudinalPersonality.aggressive and
+                    longitudinalPlan.shouldStop and model.action.shouldStop),
       model_departing=(creep_allowed and not model.action.shouldStop and model.action.desiredAcceleration > 0. and
                        0 <= plan_send.logMonoTime - longitudinalPlan.modelMonoTime <= TrafficLeadDeparture.MAX_SAMPLE_GAP_NS))
     # The release decision and moving handoff remain independent. Advance
     # only a positive, already released standstill plan in Aggressive traffic.
-    controls = sm['controlsState']
     if creep_accel is not None:
       services = ['carState', 'carControl', 'controlsState', 'frogpilotPlan', 'frogpilotCarState', 'radarState', 'modelV2']
       eligible = (cs.standstill and abs(cs.vEgo) < .05 and not cs.steeringPressed and abs(cs.steeringAngleDeg) <= 20.

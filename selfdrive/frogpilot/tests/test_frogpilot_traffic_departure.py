@@ -69,6 +69,52 @@ def test_frogpilot_traffic_release_and_low_speed_handoff(traffic_stop):
   assert step(8).aTarget < .31
 
 
+@pytest.mark.parametrize('velocity,decel', [(.55, -.11), (.275, -.05)])
+@pytest.mark.parametrize('profile', ['aggressive', 'standard', 'relaxed'])
+def test_slowing_lead_while_model_and_plan_still_stop(traffic_stop, velocity, decel, profile):
+  sm, step = traffic_stop
+  sm['controlsState'].personality = profile
+  lead = sm['radarState'].leadOne
+  lead.dRel, lead.vLead, lead.aLeadK = 7.14, velocity, decel
+  for frame in range(6):
+    assert step(frame).shouldStop
+  for frame in range(6, 10):
+    plan = step(frame)
+    if profile == 'aggressive':
+      assert plan.shouldStop and plan.aTarget < .15
+    else:
+      assert not plan.shouldStop and plan.aTarget == pytest.approx(.5)
+  # The same track accelerates away. No extra confirmation delay.
+  lead.dRel, lead.vLead, lead.aLeadK = 7.23, .65, .4
+  plan = step(10)
+  assert not plan.shouldStop and plan.aTarget == pytest.approx(.5)
+
+
+def test_slowing_lead_cannot_pass_confirmation_to_a_replacement(traffic_stop):
+  sm, step = traffic_stop
+  sm['controlsState'].personality = 'aggressive'
+  lead = sm['radarState'].leadOne
+  lead.vLead, lead.aLeadK = .4, -.05
+  for frame in range(8):
+    assert step(frame).shouldStop
+  lead.radarTrackId, lead.aLeadK = 43, .25
+  for frame in range(8, 14):
+    assert step(frame).shouldStop
+  assert not step(14).shouldStop
+
+
+def test_deceleration_check_only_applies_before_first_release(traffic_stop):
+  sm, step = traffic_stop
+  sm['controlsState'].personality = 'aggressive'
+  for frame in range(7):
+    plan = step(frame)
+  assert not plan.shouldStop
+  sm['radarState'].leadOne.aLeadK = -.05
+  assert not step(7).shouldStop
+  sm['radarState'].leadOne.vLead = .1
+  assert step(8).shouldStop
+
+
 def test_traffic_departure_uses_the_confirmed_radar_lead(traffic_stop):
   sm, step = traffic_stop
   radar = sm['radarState']

@@ -362,12 +362,14 @@ class LongitudinalMpc:
     lead_xv = np.column_stack((x_lead_traj, v_lead_traj))
     return lead_xv
 
-  def process_lead(self, lead):
+  def process_lead(self, lead, lead_accel_weight=1.):
     v_ego = self.x0[1]
     if lead is not None and lead.status:
       x_lead = lead.dRel
       v_lead = lead.vLead
       a_lead = lead.aLeadK
+      if a_lead > 0. and 0. <= lead_accel_weight < 1.:
+        a_lead *= lead_accel_weight
       a_lead_tau = lead.aLeadTau
     else:
       # Fake a fast lead car, so mpc can keep running in the same mode
@@ -394,12 +396,12 @@ class LongitudinalMpc:
   def update(self, lead_one, lead_two, v_cruise, x, v, a, j, radarless_model, t_follow, trafficMode,
              personality=log.LongitudinalPersonality.standard, *, use_moving_profile_gap=False, moving_allowance=0., traffic_gap_blend=0.0,
              traffic_braking_target=0.0, braking_ramp_fraction=0.0, rolling_release_weight=0.0, traffic_comfort=0.0,
-             use_aggressive_buffer=False):
+             use_aggressive_buffer=False, lead_accel_weight=1.):
     v_ego = self.x0[1]
     self.status = lead_one.status or lead_two.status
 
-    lead_xv_0 = self.process_lead(lead_one)
-    lead_xv_1 = self.process_lead(lead_two)
+    lead_xv_0 = self.process_lead(lead_one, lead_accel_weight)
+    lead_xv_1 = self.process_lead(lead_two, lead_accel_weight)
 
     # To estimate a safe distance from a moving lead, we calculate how much stopping
     # distance that lead needs as a minimum. We can add that to the current distance
