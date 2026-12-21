@@ -10,7 +10,7 @@ The existing repository is `magus-warrior/ToadPilot`. Its default branch is `Fro
 
 July passenger notes in `/data/toadpilot/live_drive_trials/drive-notes.md` report that removing experimental centering and straight-line smoothing substantially reduced curve response delay. They also record an EPS fault at a 1525-unit command. Do not revive higher steering authority or introduce a permanent left/right bias to address the current complaints.
 
-The August 31 observations in `TOADPILOT_LIVE_DRIVE_NOTES.md` describe right-biased model paths with weak lane evidence and modest steering demand. This supports investigating path placement and timing; it does not establish the cause of today's symptoms. A midpoint calculated from an unreliable boundary is unsuitable as a steering target.
+The August 31 observations describe right-biased model paths with weak lane evidence and modest steering demand. This supports investigating path placement and timing; it does not establish the cause of today's symptoms. A midpoint calculated from an unreliable boundary is unsuitable as a steering target.
 
 The September 10 saved configuration has version 8, Observe profile, centering and straight-line smoothing disabled, automatic traffic mode enabled with 30 mph / 1 second thresholds, and improved stop-and-go enabled. Saved Params additionally show:
 

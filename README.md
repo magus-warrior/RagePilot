@@ -2,7 +2,7 @@
 
 **by Abrasax Technologies**
 
-[Camry development handoff and next drive checks](RAGEPILOT_HANDOFF.md)
+The current Camry handoff and live diagnostic commands are on the device in `/data/toadpilot/NEXT_DRIVE.md`.
 
 RAGE PILOT is a highly aggressive, experimental driver-assistance fork for the **2022 Toyota Camry Hybrid**. It builds on the work of [FrogPilot](https://github.com/FrogAi/FrogPilot) and [StarPilot](https://github.com/StarPilotHQ/StarPilot), with [openpilot](https://github.com/commaai/openpilot) at its foundation. Both lateral control (steering) and longitudinal control (acceleration and braking) are experimental.
 
