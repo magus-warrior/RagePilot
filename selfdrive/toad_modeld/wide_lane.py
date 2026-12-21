@@ -43,6 +43,8 @@ class WideLaneChoice:
       self.last_end = dict(reason=reason, side={1: 'left', -1: 'right'}.get(self.selected), mono=self.previous)
     self.blocked_by = reason
     self.frames.clear()
+    self.prompt_frame = self.last_wide = None
+    self.prompt_only = False
     self.minimum_gap = 0.
     self.first = self.opened = self.previous = self.neutral = None
     self.start = self.ack_until = self.selected_at = None
@@ -100,8 +102,16 @@ class WideLaneChoice:
       # too, unless the new lane is already steady within 3 cm. One noisy
       # reading must not discard the comparison window.
       if len(history) == 2*n and span > self.BASELINE_BAND_M:
-        if abs(width - median(history[:n])) > self.BASELINE_BAND_M:
-          return
+        previous = median(history[:n])
+        if abs(width - previous) > self.BASELINE_BAND_M:
+          # After a clearance reset, two windows can disagree because the
+          # lane narrowed and settled. Never learn a rising trend. Use the
+          # pooled median to avoid treating a low sample as extra room.
+          if not (self.ordinary_stamp is None and self.BASELINE_BAND_M < previous - width <= .06
+                  and max(history) <= 3.6 and max(history) - min(history) <= .26
+                  and span <= .12 and min(widths) < width < max(widths)):
+            return
+          width = max(width, median(history))
       if span <= .15 and abs(drift) <= self.MAX_BASELINE_DRIFT_M:
         self.ordinary_width = width
         self.ordinary_stamp = stamp
@@ -109,14 +119,24 @@ class WideLaneChoice:
         if max(widths) <= 3.6:
           self.offer_start = None
 
-  def observe(self, frame, stamp, evidence):
-    if self.frames:
-      last_frame, last_stamp, old = self.frames[-1]
+  def observe(self, frame, stamp, evidence, prompt_only=False):
+    if self.prompt_frame:
+      last_frame, last_stamp, old = self.prompt_frame
       if frame == last_frame:
         return stamp == last_stamp
       if (frame != last_frame+1 or not .01 <= stamp-last_stamp <= .10 or
           abs(evidence.left-old.left) > .15 or abs(evidence.right-old.right) > .15):
         return False
+    self.prompt_frame = frame, stamp, evidence
+    self.prompt_only = prompt_only
+    if prompt_only:
+      # Keep only the existing gesture window. A dip immediately discards
+      # all steering evidence. Require 13 full-width frames again.
+      self.frames.clear()
+      self.first = None
+      self.ready = False
+      return True
+    self.last_wide = stamp
     if self.first is None:
       self.first = stamp
     self.frames.append((frame, stamp, evidence))
@@ -147,6 +167,15 @@ class WideLaneChoice:
         self.ordinary_stamp = None
     evidence = geometry.wide
     recent = self.ordinary_stamp is not None and 0. <= stamp-self.ordinary_stamp <= self.MAX_BASELINE_AGE_S
+    # Brief fluctuations after five confirmed frames can close a prompt
+    # between display updates. Never start a prompt, retain an active
+    # reference or extend the original deadline on narrower measurements.
+    hold = (self.opened is not None and self.last_wide is not None and recent and not (self.selected and self.ready)
+            and 0. <= now - self.opened <= self.WINDOW_S
+            and 0. <= stamp - self.last_wide <= .60 and geometry.confidence >= .90 and evidence is not None
+            and max(3.85, self.ordinary_width + .45) <= evidence.min_width <= evidence.max_width <= 4.2
+            and evidence.max_width - evidence.min_width <= .10)
+    prompt_only = False
     reason = None
     if evidence is not None and evidence.opening:
       reason = 'opening'
@@ -162,7 +191,9 @@ class WideLaneChoice:
       reason = 'width'
     elif evidence.min_width < self.ordinary_width + self.MIN_WIDENING_M - 1e-6:
       reason = 'widening'
-    elif (driver_time is None or not math.isfinite(torque) or
+    if hold and reason in ('width', 'widening'):
+      reason, prompt_only = None, True
+    if reason is None and (driver_time is None or not math.isfinite(torque) or
           not 0. <= now - driver_time <= .05 or not 0. <= now - stamp <= .15 or
           (self.previous is not None and not .001 <= driver_time - self.previous <= .05)):
       reason = 'input_timing'
@@ -170,7 +201,7 @@ class WideLaneChoice:
       self.reset(reason)
       return
     self.previous = driver_time
-    if not self.observe(frame, stamp, evidence):
+    if not self.observe(frame, stamp, evidence, prompt_only):
       self.reset('unstable_or_skipped')
       return
     # The learned ordinary width expires after ten seconds. Its expiry

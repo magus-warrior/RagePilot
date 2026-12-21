@@ -371,6 +371,13 @@ int main(int argc, char **argv) {
   check(wideLaneHint(wide, .2, .88, .98, 4.1f).isEmpty(), "Honor higher lane confidence");
   wide.remove("wide_lane_cue");
   check(wideLaneHint(wide, .2, .99, .99, 4.1f).isEmpty(), "No old-controller prompt");
+  auto held = QJsonObject{{"path_recovery_enabled", true}, {"wide_lane_ready", true}, {"wide_lane_cue", "choose"},
+                          {"wide_lane_prompt_only", true}};
+  check(wideLaneHint(held, .1, .97, .95, 3.92f).contains("Tug"), "Show a confirmed prompt through width jitter");
+  check(wideLaneHint(held, .1, .97, .95, 3.84f).isEmpty(), "End the prompt on a narrowing lane");
+  check(wideLaneHint(held, .5, .97, .95, 3.92f).isEmpty(), "A stale prompt cannot persist");
+  held["wide_lane_cue"] = "left";
+  check(wideLaneHint(held, .1, .97, .95, 3.92f).contains("Checking width"), "Avoid claiming a side during recheck");
   QJsonObject nav{{"kind", "fork"}, {"source", "route"}, {"side", "right"}};
   QJsonObject health{{"onroad", true}, {"junction", nav}};
   check(junctionHint(health, .1).contains("right"), "Show the active route");

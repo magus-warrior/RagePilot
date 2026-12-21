@@ -1539,6 +1539,7 @@ class ModelPathRecovery:
                    'path_recovery_version': PathRecovery.VERSION,
                    'lane_confidence_pct': self.confidence_pct, 'visible_line_check': self.line_check,
                    'wide_lane_last_end': self.wide.last_end, 'wide_lane_cue': self.wide.cue, 'wide_lane_ready': self.wide.cue is not None,
+                   'wide_lane_prompt_only': self.wide.prompt_only,
                    'wide_lane_blocked_by': self.wide.blocked_by, 'wide_lane_frames': len(self.wide.frames),
                    'wide_lane_baseline_frames': len(self.wide.ordinary), 'wide_lane_baseline_cleared_mono': self.wide.cleared_at,
                    'wide_lane_baseline_m': self.wide.ordinary_width if self.wide.ordinary_stamp is not None else None,

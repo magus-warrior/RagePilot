@@ -36,12 +36,17 @@ inline int laneConfidencePercent(const QJsonObject &status) {
 // A route hint takes priority, even if the controller heartbeat is older.
 inline QString wideLaneHint(const QJsonObject &status, double age, float left, float right, float width) {
   const float floor = laneConfidencePercent(status) / 100.f;
-  if (!(age >= 0. && age <= .4 && width >= 4.f && width <= 4.2f &&
+  // An already-open gesture can outlast a brief width dip. The
+  // controller discards all side-steering evidence during this check.
+  const bool holding = status.value("wide_lane_prompt_only").toBool();
+  const float minimum = holding ? 3.85f : 4.f;
+  if (!(age >= 0. && age <= .4 && width >= minimum && width <= 4.2f &&
         status.value("wide_lane_ready").toBool() && !status.value("wide_lane_opening").toBool() &&
         status.value("path_recovery_enabled").toBool() &&
         left >= floor && left <= 1.f && right >= floor && right <= 1.f)) return {};
   const auto cue = status.value("wide_lane_cue").toString();
   if (cue == "choose") return QObject::tr("Wide lane · Tug left or right");
+  if (holding && (cue == "left" || cue == "right")) return QObject::tr("Tug detected · Checking width");
   if (cue == "left") return QObject::tr("Wide lane · Left selected");
   if (cue == "right") return QObject::tr("Wide lane · Right selected");
   return {};

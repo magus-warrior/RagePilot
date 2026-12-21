@@ -441,3 +441,55 @@ def test_new_stable_ordinary_width_replaces_the_previous_reference_before_a_smal
     assert r.wide.cue is None
   assert r.status['wide_lane_baseline_m'] == pytest.approx(3.56)
   assert r.status['wide_lane_blocked_by'] == 'widening'
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_confirmed_prompt_survives_width_noise_but_restarts_steering_evidence(side):
+  r = measured_lane(3.39)
+  for tick in range(90):
+    width = 3.94 if 30 <= tick < 85 else 4.03
+    value = step(r, scene(0, width), tick, 75. * side if 35 <= tick < 49 else 0.)
+    assert value == 0.
+    if 30 <= tick < 85:
+      assert r.status['wide_lane_prompt_only']
+      assert not r.wide.ready and not r.wide.frames
+      assert r.status['wide_lane_target_left_m'] == 0.
+    if tick == 33:
+      assert r.wide.cue == 'choose'
+  assert r.wide.side == side and len(r.wide.frames) == 1
+  for tick in range(90, 145):
+    assert step(r, scene(0, 4.03), tick) == 0.
+    assert not r.wide.ready
+  step(r, scene(0, 4.03), 145)
+  assert r.wide.ready
+  step(r, scene(0, 3.94), 150)
+  assert not r.wide.side and not r.wide.ready
+
+
+@pytest.mark.parametrize('case', ['expired', 'no_offer', 'opening', 'clearance', 'weak', 'narrow', 'skipped'])
+def test_width_recheck_cannot_create_or_extend_permission(case):
+  r = measured_lane(3.39)
+  for tick in range(30):
+    step(r, scene(0, 3.94 if case == 'no_offer' else 4.03), tick)
+  if case != 'no_offer':
+    assert r.wide.cue == 'choose'
+  for tick in range(30, 100 if case == 'expired' else 36):
+    if case == 'skipped' and tick < 35:
+      continue
+    m = scene(1 if case == 'weak' else 0, 3.82 if case == 'narrow' else 3.94,
+              opening=.20 if case == 'opening' else 0.)
+    assert step(r, m, tick, clearance_allowed=case != 'clearance') == 0.
+  assert r.wide.cue is None and not r.wide.side and not r.wide.ready and not r.wide.prompt_only
+
+
+@pytest.mark.parametrize('delta,learned', [(-.04, True), (.04, False), (-.08, False)])
+def test_relearn_settled_narrowing_after_clearance_reset(delta, learned):
+  r = ModelPathRecovery()
+  # Feed the retained samples directly to isolate the two-window check.
+  widths = [3.41 + .012*(i-6) for i in range(13)]
+  widths += [3.41 + delta + (.026 if i % 3 == 0 else -.026 if i % 3 == 1 else 0.) for i in range(13)]
+  r.wide.ordinary.extend((i, i*.05, width) for i, width in enumerate(widths[:-1]))
+  r.wide.observe_ordinary(NS(valid=True, wide=None, condition="consistent", lane_width=widths[-1]), 25, 1.25, 1.26)
+  assert (r.wide.ordinary_stamp is not None) == learned
+  if learned:
+    assert 3.37 <= r.wide.ordinary_width <= 3.41
