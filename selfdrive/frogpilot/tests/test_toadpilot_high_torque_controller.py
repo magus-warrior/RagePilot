@@ -430,6 +430,52 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.controller.prev_accel = -2.
     self.CC.actuators.accel = .18
 
+  def prepare_lead_release(self):
+    self.prepare_stationary_release()
+    self.CC.hudControl.leadVisible = True
+    self.CC.hudControl.leadDistanceBars = 1
+    self.CC.actuators.accel = .5
+    self.controller.prev_accel = -2.00033
+
+  def test_deep_hold_only_shortens_the_negative_ramp(self):
+    self.prepare_lead_release()
+    packets = [self.update().accel for _ in range(31)][::3]
+    for actual, expected in zip(packets, [-1.52033, -1.04033, -.56033, -.24, 0., .12, .24, .36, .48, .5, .5], strict=True):
+      self.assertAlmostEqual(actual, expected, places=5)
+    self.assertAlmostEqual(self.controller.long_pid.i, 0.)
+
+    # A renewed stop on a non-send tick must reach the next packet.
+    self.CC.actuators.longControlState = car.CarControl.Actuators.LongControlState.stopping
+    self.CC.actuators.accel = -.01
+    for _ in range(3):
+      out = self.update()
+    self.assertLessEqual(out.accel, 0.)
+    self.assertFalse(self.controller.deep_hold_release)
+
+  def test_deep_hold_requires_an_eligible_aggressive_lead_release(self):
+    self.prepare_lead_release()
+    for owner, field, value in (
+      (self.CC.hudControl, 'leadDistanceBars', 2), (self.CC.hudControl, 'leadDistanceBars', 3),
+      (self.CC.hudControl, 'leadVisible', False), (self.CC.hudControl, 'visualAlert', 'fcw'),
+      (self.CC.actuators, 'accel', .49), (self.car_state, 'steeringAngleDeg', 21.),
+      (self.car_state, 'steeringPressed', True), (self.car_state, 'leftBlinker', True),
+      (self.car_state, 'rightBlinker', True), (self.car_state, 'gasPressed', True),
+      (self.car_state, 'brakePressed', True), (self.car_state, 'gearShifter', 'reverse'),
+      (self.car_state, 'canValid', False), (self.car_state, 'standstill', False),
+      (self.car_state, 'brakeHoldActive', True), (self.car_state, 'parkingBrake', True),
+      (self.toggles, 'toadpilot_responsive_takeoff', False), (self.toggles, 'toadpilot_improved_stop_and_go', False),
+    ):
+      with self.subTest(field=field, value=value):
+        self.prepare_lead_release()
+        original = getattr(owner, field)
+        setattr(owner, field, value)
+        self.update()
+        self.assertFalse(self.controller.deep_hold_release)
+        self.assertLessEqual(self.controller.prev_accel, -1.76)
+        self.update()
+        self.update()
+        setattr(owner, field, original)
+
   def test_stationary_release_follows_small_request_without_adding_a_floor(self):
     self.prepare_stationary_release()
     for i in range(40):

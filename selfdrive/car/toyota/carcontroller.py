@@ -355,6 +355,7 @@ class CarController(CarControllerBase):
     self.toadpilot_stop_go_release_active = False
     self.toadpilot_stop_release_latch = StopReleaseLatch()
     self.standstill_release_until = 0
+    self.deep_hold_release = False
     # *** end long control state ***
 
     self.packer = CANPacker(dbc_name)
@@ -427,6 +428,13 @@ class CarController(CarControllerBase):
       self.standstill_release_until = 0
     elif released_from_stop and self.prev_accel < 0.0:
       self.standstill_release_until = self.frame + round(1.0 / DT_CTRL)
+    if self.deep_hold_release and self.frame >= self.standstill_release_until:
+      # A lead can stop again before wheel motion. Discard any remaining
+      # positive ramp and integral before the next Toyota packet.
+      if CC.longActive and CS.out.canValid and CS.out.standstill and (stopping or actuators.accel <= 0.):
+        self.prev_accel = min(0., self.prev_accel)
+        self.long_pid.reset()
+      self.deep_hold_release = False
     self.previous_long_control_state = actuators.longControlState
 
     self.hill_compensation.update(CC.orientationNED)
@@ -680,6 +688,15 @@ class CarController(CarControllerBase):
         if CC.longActive:
           fast_negative_release = self.toadpilot_stop_go_release_active and self.prev_accel < 0.0
           windup_limit = TOADPILOT_STOP_RELEASE_WINDUP_LIMIT if fast_negative_release else ACCEL_WINDUP_LIMIT
+          # A long stationary hold can leave -2 m/s² in the rate limiter.
+          # Shorten only the deep negative part after the planner releases a
+          # stopped lead. Keep the existing ramp near zero and above it.
+          if (fast_negative_release and self.frame < self.standstill_release_until and
+              self.prev_accel < -2. * windup_limit and actuators.accel >= .5 and hud_control.leadVisible and
+              hud_control.leadDistanceBars == 1 and abs(CS.out.steeringAngleDeg) <= 20. and
+              not (fcw_alert or CS.out.steeringPressed or CS.out.leftBlinker or CS.out.rightBlinker)):
+            self.deep_hold_release = True
+            windup_limit = min(2. * windup_limit, -windup_limit - self.prev_accel)
           pcm_accel_cmd = rate_limit(pcm_accel_cmd, self.prev_accel, ACCEL_WINDDOWN_LIMIT, windup_limit)
           if fast_negative_release:
             # The larger step may reach, but never cross, zero. The following
@@ -725,10 +742,13 @@ class CarController(CarControllerBase):
           pcm_accel_cmd = self.long_pid.update(error_future,
                                                speed=CS.out.vEgo,
                                                feedforward=feedforward,
-                                               freeze_integrator=actuators.longControlState != LongCtrlState.pid)
+                                               freeze_integrator=self.deep_hold_release or actuators.longControlState != LongCtrlState.pid)
           if self.frame < self.standstill_release_until and self.long_pid.i < 0.0:
             # Never add a launch floor or undo a downward pitch correction.
             pcm_accel_cmd = max(pcm_accel_cmd, min(feedforward, self.prev_accel, actuators.accel))
+          if self.deep_hold_release:
+            # Stationary feedback cannot justify more than the released plan.
+            pcm_accel_cmd = min(pcm_accel_cmd, self.prev_accel, actuators.accel)
         else:
           self.long_pid.reset()
 

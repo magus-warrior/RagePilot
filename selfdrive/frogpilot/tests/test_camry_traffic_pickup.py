@@ -6,6 +6,7 @@ import pytest
 
 from openpilot.selfdrive.controls.lib import longitudinal_planner as lp
 from openpilot.selfdrive.frogpilot.tests.test_camry_pickup import pickup_inputs
+from openpilot.selfdrive.frogpilot.tests.test_starpilot_planner import Publisher
 
 
 def traffic_inputs(tmp_path, speed=8., gap=17., relative=0., accel=0.):
@@ -431,3 +432,116 @@ def test_traffic_moving_allowance_tapers_before_the_buffer(tmp_path, room, relat
   allowance, braking, release = lp.traffic_history_weights(leads, speed, 1., 0., 0.)
   assert allowance == pytest.approx(expected, abs=1e-5)
   assert braking == release == 0.
+
+
+@pytest.mark.parametrize('case', ['confirmed', 'no_gas', 'inactive', 'standard', 'relaxed', 'continued', 'brake', 'invalid',
+                                  'no_model', 'short_data', 'nonfinite', 'clear', 'long_path', 'repeat', 'gap', 'stale',
+                                  'off', 'disabled', 'can', 'fast', 'gear', 'released_twice'])
+def test_gas_handoff_requires_continuous_short_decelerating_path(tmp_path, case):
+  p, sm, flags = traffic_inputs(tmp_path, speed=13.75)
+  flags.conditional_experimental_mode = True
+  flags.conditional_model_stop_time = 9.
+  cs, ctrl, cc, model = (sm[k] for k in ('carState', 'controlsState', 'carControl', 'modelV2'))
+  model.action.desiredAcceleration = -.4
+  model.position.x = (np.array(lp.ModelConstants.T_IDXS) * 8.).tolist()
+  cs.gasPressed, cc.longActive, ctrl.longControlState = case != 'no_gas', False, 'off'
+
+  def observe(index):
+    stamp = 1_000_000_000 + index * 50_000_000
+    sm.logMonoTime = dict.fromkeys(sm, stamp)
+    if index and case == 'stale': sm.logMonoTime['carState'] -= 101_000_000
+    return p._coast_after_gas(sm, flags, stamp + 5_000_000)
+
+  assert not observe(0)
+  cs.gasPressed, cc.longActive, ctrl.longControlState = False, True, 'pid'
+  if case == 'inactive': cc.longActive = False
+  if case in ('standard', 'relaxed'): ctrl.personality = case
+  if case == 'brake': cs.brakePressed = True
+  if case == 'invalid': sm.valid['modelV2'] = False
+  if case == 'no_model': model.action.longitudinalValid = False
+  if case == 'short_data': model.position.x = []
+  if case == 'nonfinite': model.position.x[-1] = float('nan')
+  if case == 'clear': model.action.desiredAcceleration = 0.
+  if case == 'long_path': model.position.x[-1] = 130.
+  if case == 'off': flags.conditional_experimental_mode = False
+  if case == 'disabled': flags.conditional_model_stop_time = 0.
+  if case == 'can': cs.canValid = False
+  if case == 'fast': cs.vEgo = 22.
+  if case == 'gear': cs.gearShifter = 'reverse'
+  if case == 'continued':
+    for i in range(1, 61):
+      assert observe(i)
+    assert not observe(64)
+    assert not observe(65)
+  elif case == 'released_twice':
+    assert observe(1)
+    model.action.desiredAcceleration = .2
+    assert not observe(2)
+    model.action.desiredAcceleration = -.5
+    assert not observe(3)
+  else:
+    assert observe({'repeat': 0, 'gap': 3}.get(case, 1)) == (case == 'confirmed')
+
+
+@pytest.mark.parametrize('profile', ['aggressive', 'standard', 'relaxed'])
+def test_cruise_handoff_ceiling_is_temporary_and_keeps_braking_authority(tmp_path, monkeypatch, profile):
+  p, sm, flags = traffic_inputs(tmp_path, speed=13.75)
+  cs, ctrl, cc, model, fp = (sm[k] for k in ('carState', 'controlsState', 'carControl', 'modelV2', 'frogpilotPlan'))
+  flags.conditional_experimental_mode, flags.conditional_model_stop_time = True, 9.
+  sm['frogpilotCarState'].trafficMode, fp.trafficModeBlend = False, 0.
+  sm['radarState'].leadOne.status = sm['radarState'].leadTwo.status = False
+  ctrl.personality = profile
+  model.action.desiredAcceleration = -.4
+  model.position.x = (np.array(lp.ModelConstants.T_IDXS) * 8.).tolist()
+  model.meta.laneChangeState = 'laneChangeStarting'
+  cs.leftBlinker, cs.gasPressed, cc.longActive, ctrl.longControlState = True, True, False, 'off'
+  plan(p, sm, flags, monkeypatch, 0)
+  normal = p.model_accel_limits
+  assert normal[1] > 0.
+  cs.gasPressed, cc.longActive, ctrl.longControlState = False, True, 'pid'
+  for i in range(1, 13):
+    plan(p, sm, flags, monkeypatch, i)
+    assert p.model_accel_limits == ((normal[0], 0.) if profile == 'aggressive' else normal)
+  model.action.desiredAcceleration = .1
+  plan(p, sm, flags, monkeypatch, 13)
+  assert p.model_accel_limits == normal
+
+
+@pytest.mark.parametrize('case', ['confirmed', 'fcw', 'stale', 'conflict', 'stop', 'off', 'lost', 'strong_brake',
+                                  'already_positive', 'falling', 'standard', 'relaxed'])
+def test_traffic_coast_preview_cannot_cross_zero_or_change_the_solution(tmp_path, monkeypatch, case):
+  p, sm, flags = opening_inputs(tmp_path)
+  plan(p, sm, flags, monkeypatch, 0)
+  p.a_desired = -.15
+  p.mpc.prev_a = -.15 + .45 * np.minimum(lp.T_IDXS_MPC, 1.)
+  if case == 'conflict': sm['radarState'].leadTwo.aLeadK = -.5
+  if case == 'lost': sm['radarState'].leadOne.status = False
+  if case == 'off': flags.toadpilot_responsive_takeoff = False
+  if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+  plan(p, sm, flags, monkeypatch, 1)
+  if case == 'fcw': p.fcw = True
+  # Supply a known rising solution at publication to isolate the last step.
+  t = np.array(lp.CONTROL_N_T_IDX)
+  a = {'strong_brake': -.65, 'already_positive': .2}.get(case, -.2)
+  jerk = -.1 if case == 'falling' else .5
+  p.a_desired_trajectory = a + jerk * t
+  p.v_desired_trajectory = 11. + a*t + .5*jerk*t**2
+  if case == 'stop':
+    p.v_desired_trajectory[:] = 0.
+    p.a_desired_trajectory[:] = .15
+  action_t = p.CP.longitudinalActuatorDelay + lp.DT_MDL
+  original, stopping = lp.get_accel_from_plan(p.v_desired_trajectory, p.a_desired_trajectory,
+                                              action_t=action_t, vEgoStopping=flags.vEgoStopping)
+  history = p.mpc.prev_a.copy()
+  msg = lp.messaging.new_message('longitudinalPlan')
+  msg.logMonoTime = sm.logMonoTime['modelV2'] + (105_000_000 if case == 'stale' else 5_000_000)
+  monkeypatch.setattr(lp.messaging, 'new_message', lambda service: msg)
+  pm = Publisher()
+  p.publish(False, False, sm, pm, flags)
+  out = pm.message.longitudinalPlan
+  if case == 'confirmed':
+    assert original < out.aTarget <= min(0., original + .05001)
+  else:
+    assert out.aTarget == pytest.approx(original, abs=1e-5)
+  assert out.shouldStop == stopping
+  np.testing.assert_array_equal(p.mpc.prev_a, history)

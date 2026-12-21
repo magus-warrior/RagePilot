@@ -761,7 +761,9 @@ class LongitudinalPlanner:
     self.fcw = False
     self.dt = dt
     self.allow_throttle = True
+    self.traffic_coast_preview = False
     self.throttle_permission = ThrottlePermission()
+    self.gas_coast_stamp = None
     self.traffic_lead_departure = TrafficLeadDeparture()
     self.stop_release = StandstillRelease()
     self.departure_reference = None
@@ -828,6 +830,32 @@ class LongitudinalPlanner:
       limit = interp(self.a_desired, [-.85, .2], [1.15, .30])
       preview = max(preview, min(previous[3], reversal, planned + limit))
     return preview
+
+  def _coast_after_gas(self, sm, toggles, now):
+    """Avoid resuming cruise acceleration into a short, decelerating model path."""
+    # Each fresh model observation must renew the ceiling. Never resume it
+    # across a gap, a cleared path or a control interruption.
+    last = self.gas_coast_stamp
+    self.gas_coast_stamp = None
+    cs, controls, model = sm['carState'], sm['controlsState'], sm['modelV2']
+    horizon = getattr(toggles, 'conditional_model_stop_time', 0)
+    services = ['carState', 'controlsState', 'carControl', 'modelV2']
+    if not (getattr(toggles, 'conditional_experimental_mode', False) and 0. < horizon < math.inf and
+            controls.enabled and controls.personality == log.LongitudinalPersonality.aggressive and
+            cs.canValid and cs.gearShifter == 'drive' and 5. <= cs.vEgo < 18. and not cs.brakePressed and
+            model.action.longitudinalValid and -6. <= model.action.desiredAcceleration <= -.3 and
+            len(model.position.x) == ModelConstants.IDX_N and 0. < model.position.x[-1] < cs.vEgo * min(horizon, 7.) and
+            sm.all_checks(services) and all(0 < sm.logMonoTime.get(k, 0) <= now and
+                                           now - sm.logMonoTime[k] <= 100_000_000 for k in services)):
+      return False
+    stamp = sm.logMonoTime['modelV2']
+    if cs.gasPressed:
+      self.gas_coast_stamp = stamp
+    elif (last is not None and 0 < stamp - last <= 100_000_000 and
+          sm['carControl'].longActive and controls.longControlState == LongCtrlState.pid):
+      self.gas_coast_stamp = stamp
+      return True
+    return False
 
   def _traffic_response(self, sm, speed, cruise, now):
     self.traffic_recovery = 0.
@@ -994,22 +1022,27 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
+    camry_acc = (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl
+                 and not (experimental_mode or radarless_model))
     traffic_comfort = traffic_opening = 0.
     self.crawl_coast = 0.
-    if (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl
-        and not (experimental_mode or reset_state or radarless_model or self.fcw)):
+    if camry_acc and not (reset_state or self.fcw):
       traffic_comfort, traffic_opening = self._traffic_response(sm, v_ego, v_cruise, time.monotonic_ns())
     else:
       self.traffic_radar = None
       self.traffic_recovery = 0.
       self.traffic_preview = (0., 0.)
 
+    # Gas override turns long control off. Observe it even on reset frames.
+    if not camry_acc:
+      self.gas_coast_stamp = None
+    coast_after_gas = camry_acc and self._coast_after_gas(sm, frogpilot_toggles, time.monotonic_ns())
+
     if not experimental_mode:
       accel_limits = [sm['frogpilotPlan'].minAcceleration, sm['frogpilotPlan'].maxAcceleration]
       steer_angle_without_offset = sm['carState'].steeringAngleDeg - sm['liveParameters'].angleOffsetDeg
       pickup = 0.
-      if (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl
-          and not (reset_state or radarless_model or self.fcw) and self.a_desired > 0.):
+      if camry_acc and not (reset_state or self.fcw) and self.a_desired > 0.:
         pickup = camry_pickup_allowance(sm, frogpilot_toggles, v_ego, v_cruise, steer_angle_without_offset, time.monotonic_ns(),
                                         traffic_opening=traffic_opening > 0.)
       accel_limits_turns = limit_accel_in_turns(v_ego, steer_angle_without_offset, accel_limits, self.CP, pickup=pickup)
@@ -1039,6 +1072,8 @@ class LongitudinalPlanner:
       clipped_accel_coast_interp = interp(v_ego, [MIN_ALLOW_THROTTLE_SPEED, MIN_ALLOW_THROTTLE_SPEED*2], [accel_limits_turns[1], clipped_accel_coast])
       accel_limits_turns[1] = min(accel_limits_turns[1], clipped_accel_coast_interp)
 
+    if coast_after_gas:
+      accel_limits_turns[1] = min(0., accel_limits_turns[1])
     self.model_accel_limits = tuple(accel_limits_turns)
 
     if force_slow_decel:
@@ -1259,6 +1294,7 @@ class LongitudinalPlanner:
             moving_allowance = surplus = 0.
 
     ramp_fraction = 1.0 - immediate_target / traffic_braking_target if traffic_braking_target < 0.0 else 0.0
+    self.traffic_coast_preview = False
     if (self.traffic_recovery > 0. and rolling_follow and traffic_blend == 1. and self.allow_throttle
         and traffic_braking_target == 0. and self.model_accel_limits[1] > 0.
         and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)):
@@ -1272,6 +1308,7 @@ class LongitudinalPlanner:
         window = (T_IDXS_MPC > 0.) & (T_IDXS_MPC < 1.)
         if np.any(advance[window] > 0.):
           self.mpc.prev_a = history + self.traffic_recovery * np.where(window, advance, 0.)
+          self.traffic_coast_preview = True
           opening_weight = release_weight = 0.
     if surplus > 0. and self.a_desired > 0. and self.mpc.prev_a[0] > 0. and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
       # A lead-only comfort offset cannot affect cruise-limited nodes.
@@ -1385,6 +1422,13 @@ class LongitudinalPlanner:
       action_t = self.CP.longitudinalActuatorDelay + DT_MDL
       a_target, should_stop = get_accel_from_plan(longitudinalPlan.speeds, longitudinalPlan.accels,
                                                   action_t=action_t, vEgoStopping=frogpilot_toggles.vEgoStopping)
+      # Use the rising solution only to release the last of the brake.
+      # Preserve the MPC state, stop decision and first positive command.
+      if (self.traffic_coast_preview and plan_send.valid and self.mpc.solution_status == 0 and not (self.fcw or should_stop)
+          and -.25 < a_target < 0. and np.all(np.diff(self.a_desired_trajectory[np.asarray(CONTROL_N_T_IDX) <= .5]) >= 0.)
+          and all(0 <= plan_send.logMonoTime - sm.logMonoTime[k] <= 100_000_000 for k in ('radarState', 'modelV2'))):
+        preview = interp(action_t + .12, CONTROL_N_T_IDX, self.a_desired_trajectory)
+        a_target = max(a_target, min(0., preview, a_target + .05))
     longitudinalPlan.aTarget = float(a_target)
     longitudinalPlan.shouldStop = bool(should_stop)
     if coordination_enabled(frogpilot_toggles, sm['controlsState'].experimentalMode, sm['carState'].vEgo):
