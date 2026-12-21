@@ -425,11 +425,21 @@ def rolling_opening_weight(leads, speed, follow, cruise):
   return weight
 
 
-def rolling_pullaway(leads, speed, planned, measured, model_accel):
+def rolling_pullaway(leads, speed, planned, measured, model_accel, *, traffic=False):
   """Match a verified opening lead while the current plan is still accelerating."""
-  if not (18. <= speed < 22. and 0. < planned < .50 and 0. <= measured < .55 and model_accel >= 0. and leads[0].status):
+  if not (0. < planned < .50 and 0. <= measured < .55 and leads[0].status):
     return 0.
-  weight = interp(speed, [18., 18.5, 21., 22.], [0., 1., 1., 0.])
+  if traffic:
+    # In full Traffic Mode, keep all six metres of the standstill buffer.
+    # Only move the existing positive plan forward on a measured pullaway.
+    weight = interp(speed, [5., 7., 11., 13.], [0., 1., 1., 0.])
+    if not (measured > 0. and -.50 < model_accel <= 0. and weight > 0.):
+      return 0.
+    weight *= interp(model_accel, [-.50, -.30], [0., 1.])
+  elif not (18. <= speed < 22. and model_accel >= 0.):
+    return 0.
+  else:
+    weight = interp(speed, [18., 18.5, 21., 22.], [0., 1., 1., 0.])
   for lead in leads:
     if not lead.status:
       continue
@@ -440,8 +450,8 @@ def rolling_pullaway(leads, speed, planned, measured, model_accel):
     # Retain the full standstill buffer. Fade before matching speed or
     # reaching the normal moving target, whichever comes first.
     room = lead.dRel - (speed + STOP_DISTANCE)
-    weight = min(weight, interp(motion, [.20, .50, .80, 1.5], [0., 1., 1., 0.]),
-                 interp(room, [.20, .65, 2., 3.], [0., 1., 1., 0.]))
+    distance = interp(room, [1., 2., 4., 6.] if traffic else [.20, .65, 2., 3.], [0., 1., 1., 0.])
+    weight = min(weight, distance, interp(motion, [.20, .50, .80, 1.5], [0., 1., 1., 0.]))
   return weight
 
 
@@ -1306,13 +1316,18 @@ class LongitudinalPlanner:
             and (self.a_desired < .30 or (paired and prior[5] > 0.))):
           opening = rolling_opening_weight(leads, tracking_speed, mpc_headway, v_cruise)
         pullaway = rolling_pullaway(leads, tracking_speed, self.a_desired, cs.aEgo, model.action.desiredAcceleration) if pickup else 0.
+        if (traffic_blend == 1. and sm['frogpilotCarState'].trafficMode and fp.tFollow == 1. and not easing
+            and self.traffic_radar is not None and self.traffic_radar[0] == radar_time and not self.traffic_recovery
+            and len(model.position.x) == ModelConstants.IDX_N and model.position.x[-1] >= 6. * tracking_speed):
+          pullaway = rolling_pullaway(leads, tracking_speed, self.a_desired, cs.aEgo,
+                                      model.action.desiredAcceleration, traffic=True)
         self.surplus_radar = radar_time, tracks, pickup, easing, started, opening, pullaway
         if paired and easing and not pickup:
           release_weight = max(release_weight, .18 * min(easing, prior[3]))
         # Two fresh observations on the same track must support the
         # quicker start. Keep the normal persistence for other surpluses.
         paired_pullaway = min(pullaway, prior[6]) if paired else 0.
-        if (paired and pickup and (paired_pullaway or radar_time-started >= 150_000_000) and not opening_weight
+        if (paired and (paired_pullaway or (pickup and radar_time-started >= 150_000_000)) and not opening_weight
             and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.)):
           room = min(pickup, prior[2])
           history = self.mpc.prev_a
@@ -1323,7 +1338,7 @@ class LongitudinalPlanner:
           ceiling = min((.10 + .25 * weight) * room, self.model_accel_limits[1])
           advance = np.clip(ceiling - history, 0., (.01 + .0125 * weight) * room)
           if paired_pullaway:
-            ceiling = min(.45 * paired_pullaway, self.model_accel_limits[1])
+            ceiling = min((.55 if traffic_blend else .45) * paired_pullaway, self.model_accel_limits[1])
             advance = np.maximum(advance, np.clip(ceiling - history, 0., .03 * paired_pullaway))
           ramp = np.interp(T_IDXS_MPC, [0., .4, 1., 2.], [0., 1., 1., 0.])
           if np.any(ramp*advance):

@@ -73,3 +73,41 @@ def test_coasting_model_requires_confirmed_close_radar_braking(tmp_path, monkeyp
       assert -1.16 <= np.min(history) <= -1. and max(history) <= 0.
     else:
       np.testing.assert_allclose(history, 0., atol=1e-6)
+
+
+@pytest.mark.parametrize("case", ["opening", "standard", "relaxed", "short", "stop", "slow_model", "narrow",
+                                  "slowing", "closing", "traffic_transition", "other", "change", "braking",
+                                  "signal", "repeated", "zero", "different_profile", "weak", "coast", "stale"])
+def test_traffic_pickup_preserves_profile_and_requires_opening_on_both_returns(tmp_path, monkeypatch, case):
+  p, sm, flags = traffic_inputs(tmp_path, speed=8., gap=17., relative=.65, accel=.25)
+  model, fp = sm["modelV2"], sm["frogpilotPlan"]
+  model.position.x = np.linspace(0., 65., 33).tolist()
+  model.action.desiredAcceleration = -.25
+  lead = sm['radarState'].leadTwo
+  for i in range(2):
+    p.a_desired = .25
+    p.mpc.prev_a[:] = .25
+    if i:
+      if case in ("standard", "relaxed"): sm['controlsState'].personality = case
+      if case == "short": model.position.x = np.linspace(0., 44., 33).tolist()
+      if case == "stop": model.action.shouldStop = True
+      if case == "slow_model": model.action.desiredAcceleration = -.6
+      if case == "narrow": lead.dRel = 14.5
+      if case == "slowing": lead.aLeadK = -.1
+      if case == "closing": lead.vLead, lead.vRel = 7.9, -.1
+      if case == "traffic_transition": fp.trafficModeBlend = .7
+      if case == "other": lead.radarTrackId += 1
+      if case == "change": sm['radarState'].leadOne.radarTrackId = lead.radarTrackId = 22
+      if case == "braking": p.mpc.prev_a[3] = -.1
+      if case == "signal": sm['carState'].rightBlinker = True
+      if case == "zero": p.a_desired = 0.
+      if case == "different_profile": fp.tFollow = .85
+      if case == "weak": lead.modelProb = .8
+      if case == "coast": sm['frogpilotCarState'].forceCoast = True
+    prev = p.mpc.prev_a.copy()
+    plan(p, sm, flags, monkeypatch, {"repeated": 0, "stale": 4}.get(case, i) if i else 0)
+    delta = p.mpc.params[:, 3] - prev
+    if i and case == "opening":
+      assert 0. < max(delta) <= .030001 and min(delta) == delta[0] == delta[-1] == 0.
+    else:
+      assert max(delta) <= 1e-6
