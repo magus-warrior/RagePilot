@@ -11,7 +11,13 @@ inline QString junctionHint(const QJsonObject &health, double age) {
   const auto cue = health.value("junction").toObject();
   const auto kind = cue.value("kind").toString();
   const auto source = cue.value("source").toString();
-  // An offline graph fork still vetoes side selection. It says nothing about the current lane.
+  // The offline map can report a split without knowing our lane or
+  // route. Explain the junction veto without suggesting either side.
+  if (source == "offline" && kind == "fork" && health.value("junction_inputs_valid").toBool() &&
+      cue.value("side").isNull()) {
+    const double distance = cue.value("distance_m").toDouble(-1.);
+    if (distance >= 0. && distance <= 250.) return QObject::tr("Split ahead · Steer manually");
+  }
   if (source != "route") return {};
   if (kind == "merge") return QObject::tr("Merge ahead · Check traffic");
   if (kind != "fork" && kind != "exit") return {};

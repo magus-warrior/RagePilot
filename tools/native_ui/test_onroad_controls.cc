@@ -421,7 +421,37 @@ int main(int argc, char **argv) {
   }
   nav["source"] = "offline";
   health["junction"] = nav;
-  check(junctionHint(health, .5).isEmpty(), "A map fork cannot prompt for a lane choice");
+  check(junctionHint(health, .5).isEmpty(), "Never infer a preferred side from an offline fork");
+  health["junction_inputs_valid"] = true;
+  nav["distance_m"] = 114;
+  health["junction"] = nav;
+  check(junctionHint(health, .5).isEmpty(), "Ignore an offline direction");
+  nav["side"] = QJsonValue::Null;
+  health["junction"] = nav;
+  const auto neutral = junctionHint(health, .5);
+  check(neutral == "Split ahead · Steer manually", "A valid map fork explains the pause without choosing a branch");
+  check(junctionHint(health, 1.51).isEmpty() && junctionHint(health, -.1).isEmpty(), "Expire stale offline splits");
+  for (int side : {-1, 1}) {
+    SplitTug tug;
+    tug.setCue(health, .1);
+    tug.sample(10., true, false, 0.);
+    tug.sample(10.05, true, true, side * 90.);
+    tug.sample(10.10, true, true, side * 90.);
+    tug.sample(10.20, true, false, 0.);
+    check(tug.acknowledgement().contains("Steer manually"), "A fork tug only acknowledges the input");
+    tug.setCue(health, 1.6);
+    check(tug.acknowledgement().isEmpty(), "End the acknowledgement with the split");
+  }
+  for (int distance : {-1, 251}) {
+    auto invalid = nav;
+    invalid["distance_m"] = distance;
+    health["junction"] = invalid;
+    check(junctionHint(health, .1).isEmpty(), "Ignore invalid map distances");
+  }
+  health["junction"] = nav;
+  health["junction_inputs_valid"] = false;
+  check(junctionHint(health, .1).isEmpty(), "Missing location suppresses map cues");
+  health["junction_inputs_valid"] = true;
   health["onroad"] = false;
   check(junctionHint(health, .1).isEmpty(), "Offroad suppresses junction guidance");
   QJsonObject steering{{"path_recovery_enabled", true}, {"centering_condition", "consistent"}, {"path_recovery_state", "confirming"}};
