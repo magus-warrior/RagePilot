@@ -7,7 +7,8 @@ import pytest
 
 from openpilot.selfdrive.frogpilot.diagnostics import recovery_snapshot
 from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
-from openpilot.selfdrive.frogpilot.tests.test_starpilot_path_recovery import camry_packet, enabled_inputs, model, observation, strong_step
+from openpilot.selfdrive.frogpilot.tests.test_starpilot_path_recovery import (camry_packet, city_limits, enabled_inputs, model,
+                                                                              observation, strong_step)
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, PathRecovery
 
 
@@ -195,3 +196,129 @@ def test_midpoint_loss_records_inputs_only_at_exit(monkeypatch, speed, veto):
     assert inputs['gas_pressed'] == (veto == 'gas')
   expected = False if veto == 'location' else True if veto == 'gas' and speed >= 5. else None
   assert inputs['localizer_ready'] is expected
+
+
+def approach_release(side, *, speed=9., offset=.16, ticks=99, weak_at=None, **changes):
+  r = ModelPathRecovery()
+  m = model(offset=side*offset, path_bias=-side*.13)
+  for i in range(ticks+1):
+    m.laneLineProbs[1] = .89 if weak_at == i//5 else .96
+    paired_step(r, m, i, speed=speed, lane_first=True, **(changes if i == ticks else {}))
+  return r, m
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('previous, requested, expected', [
+  (237, 194, 212), (68, 35, 43), (150, 124, 125), (150, 105, 125),
+  (150, 125, 125), (150, 104, 104), (150, 169, 169), (35, 0, 0), (28, -3, -3),
+])
+def test_approach_release_matches_the_same_toyota_step(side, previous, requested, expected):
+  from openpilot.selfdrive.car import apply_meas_steer_torque_limits
+
+  r, _ = approach_release(side)
+  assert r.slow_release_ready and not r.city_ready
+  limits = city_limits()
+  r.feedback.latest = (r.feedback.latest[0], side*previous/1500.)
+  r.feedback.returned_can = side*previous
+  initial = r.recovery.trim
+  req = side*requested/1500.
+  result = r.pace_city_request(req, 0., limits)
+  assert round(result*1500.) == side*expected
+  assert r.pace_city_request(req, 0., limits) == req
+  assert not r.recovery.city_paced
+  if requested == expected:
+    assert r.recovery.release_cap is None and not r.slow_release_ticks
+  else:
+    assert r.slow_release_ticks == 1
+    assert apply_meas_steer_torque_limits(side*requested, side*previous, 0., limits) == side*expected
+    assert r.recovery.release_cap == pytest.approx((.5*abs(initial), r.feedback.checked_at+1.))
+
+
+@pytest.mark.parametrize('changes', [
+  dict(speed=4.99), dict(speed=12.), dict(offset=.21), dict(ticks=39), dict(weak_at=15),
+  dict(weak_at=19), dict(blocked=True), dict(error=1), dict(clearance_allowed=False),
+  dict(blinker=True), dict(override=True), dict(active=False), dict(valid=False),
+  dict(curvature=.002), dict(model_valid=False),
+])
+def test_approach_release_requires_current_evidence(changes):
+  r, _ = approach_release(1, **changes)
+  assert not r.slow_release_ready
+  if not r.city_ready:
+    assert r.pace_city_request(115/1500., 0., city_limits()) == 115/1500.
+  assert not r.slow_release_ticks
+
+
+@pytest.mark.parametrize('miss', [False, True])
+def test_approach_release_needs_exact_next_return_and_drops_on_override(miss):
+  r, m = approach_release(1)
+  f = r.feedback
+  # The first return still acknowledges the earlier request. The matched
+  # release must be on the next return, including a one-unit discrepancy.
+  req = r.pace_city_request(115/1500., 0., city_limits())
+  assert round(req*1500) == 125
+  f.latest = (f.latest[0], req)
+  ceiling = r.recovery.release_cap
+  for i, returned in ((100, 150), (101, 126 if miss else 125)):
+    now = 10.005+i*.01
+    blocked, paired, aligned = f.check(camry_packet(returned), now-.004, now, True, i == 100)
+    trim = strong_step(r, m, i, speed=9., lane_first=True, limited=blocked, matched_output=paired)
+    if i == 100:
+      assert aligned and not blocked and f.pending_release is not None
+      assert trim > 0 and r.recovery.release_cap == ceiling
+      f.record(now+.001, req, True)
+  assert f.release_checks == 1 and f.release_misses == int(miss)
+  if miss:
+    assert blocked and not trim and r.recovery.release_cap is None
+  else:
+    assert not blocked and trim > 0
+    assert not strong_step(r, m, 102, speed=9., lane_first=True, override=True)
+    assert r.recovery.release_cap is None
+
+
+def test_approach_release_cannot_extend_or_compound_a_cap():
+  r, _ = approach_release(1)
+  r.pace_city_request(115/1500., 0., city_limits())
+  cap = r.recovery.release_cap
+  r.slow_release_ready = True
+  r.feedback.checked_at += .01
+  r.pace_city_request(115/1500., 0., city_limits())
+  assert r.recovery.release_cap == cap and r.slow_release_ticks == 2
+  for i in range(100, 201):
+    now = 10.005 + i*.01
+    obs = observation(now, speed=9., lane_offset=.16, path_bias=-.13, lane_width=3.3, midpoint=True,
+                      track_lane=True, path_consistent=True, verified_frame=True, early_allowed=True,
+                      model_time=10.+i//5*.05, frame=i//5)
+    previous = r.recovery.trim
+    trim, _ = r.recovery.update(obs)
+    if i == 100:
+      assert cap[0] < trim < previous
+    if i == 198:
+      assert trim == pytest.approx(cap[0])
+  assert r.recovery.release_cap is None and r.recovery.trim > cap[0]
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['toward', 'no_feedback', 'unreachable', 'motor', 'missing_time'])
+def test_approach_release_never_paces_inward_torque_or_unverified_packets(side, case):
+  r, _ = approach_release(side)
+  f = r.feedback
+  direction = -side if case == 'toward' else side
+  previous = 410 if case == 'motor' else 237
+  f.latest = (f.latest[0], direction*previous/1500.)
+  f.returned_can = direction*(200 if case == 'unreachable' else previous)
+  if case == 'no_feedback':
+    f.returned_can = None
+  if case == 'missing_time':
+    f.checked_at = None
+  raw = direction*(previous-43)/1500.
+  assert r.pace_city_request(raw, -direction*500. if case == 'motor' else 0., city_limits()) == raw
+  assert r.recovery.release_cap is None and not r.slow_release_ticks
+
+
+def test_release_counter_survives_a_midpoint_exit_in_diagnostics():
+  r, m = approach_release(1)
+  assert round(1500*r.pace_city_request(115/1500., 0., city_limits())) == 125
+  assert strong_step(r, m, 100, speed=9., lane_first=True, clearance_allowed=False) == 0.
+  mem = {'ToadPilotSteeringStatus': json.dumps(dict(r.status, published_at_unix=50.), allow_nan=False)}
+  assert recovery_snapshot(mem, 50.1)['slow_release_ticks'] == 1
+  assert r.recovery.release_cap is None

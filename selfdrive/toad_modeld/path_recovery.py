@@ -59,7 +59,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 40
+  VERSION = 41
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -111,6 +111,7 @@ class PathRecovery:
     self.outside_stamp = None
     self.confirmed = False
     self.city_paced = False
+    self.release_cap = None
     self.rechecked_width = False
     self.trim = 0.
     self.midpoint_advance = 0.
@@ -411,6 +412,15 @@ class PathRecovery:
     # Use the existing ramp to avoid a step when the ceiling changes.
     if (self.city_paced or self.rechecked_width) and obs.midpoint and 12. <= obs.speed < 22. and abs(obs.curvature)*obs.speed**2 <= .50:
       target = direction * min(abs(target), self.PACED_CITY_ACCEL / obs.speed**2)
+    # After an achievable low-speed release, wind down the existing
+    # correction with the normal ramp. Let it grow normally again after
+    # one confirmation window, even on a long uninterrupted approach.
+    if self.release_cap is not None:
+      ceiling, until = self.release_cap
+      if obs.midpoint and 5. <= obs.speed < 12. and obs.now < until:
+        target = direction * min(abs(target), ceiling)
+      else:
+        self.release_cap = None
     if obs.traffic_centering and obs.midpoint and obs.curvature * direction < 0. and closing_distance > 0.:
       # In slow traffic an opposing model turn can end the midpoint at
       # MAX_BASE_CURVATURE. Ease back as heading shows a return.
@@ -974,6 +984,8 @@ class ModelPathRecovery:
     self.traffic_command_frame = None
     self.midpoint_ticks = 0
     self.tracking_midpoint = False
+    self.slow_release_ready = False
+    self.slow_release_ticks = 0
     self.city_ready = self.city_bend = False
     self.city_bend_ticks = 0
     self.city_rise_ticks = self.city_release_ticks = 0
@@ -1491,6 +1503,8 @@ class ModelPathRecovery:
                               and len(samples) >= 8 and model_time-samples[-8][0] >= .30
                               and all(samples[-i][3] >= floor for i in range(1, 9)))
     self.feedback.midpoint_active = bool(midpoint and ordinary and self.recovery.confirmed and not self.recovery.path_fallback)
+    if not self.feedback.midpoint_active or not 5. <= speed < 12.:
+      self.recovery.release_cap = None
     if not self.feedback.midpoint_active or not 12. <= speed < 22.:
       self.recovery.city_paced = False
     demand = abs(curvature + trim) * speed**2
@@ -1500,6 +1514,18 @@ class ModelPathRecovery:
                        and self.feedback.previous_exact and geometry.confidence >= .90
                        and self.corridor_condition == 'consistent' and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
                        and demand <= .50)
+    # Only taper an established correction for a modest offset. Leave
+    # larger drifts on their normal response. Require eight strong frames
+    # and fresh, exact feedback for each candidate release.
+    self.slow_release_ready = (self.feedback.midpoint_active and 5. <= speed < 12. and clearance_allowed
+                               and not (limited or paused or geometry.wide or traffic_centering)
+                               and verified and self.feedback.fresh_return
+                               and self.corridor_condition == 'consistent' and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
+                               and abs(geometry.lane_offset) <= 2. * PathRecovery.DEAD_BAND_M
+                               and geometry.lane_offset * geometry.path_bias < 0.
+                               and abs(geometry.path_bias) > PathRecovery.PATH_RELEASE_BAND_M
+                               and len(samples) >= 8 and all(samples[-i][3] >= .90 for i in range(1, 9))
+                               and self.run_ticks >= 10 and abs(trim)*speed**2 >= .01 and demand <= .25)
     if self.city_ready and self.city_bend:
       # Crossing the straight-road threshold can expose a full torque
       # step mid-correction. Only continue an already paced, settled ramp
@@ -1515,15 +1541,17 @@ class ModelPathRecovery:
                          and .10 <= abs(geometry.path_bias) <= abs(geometry.lane_offset) - PathRecovery.CENTER_TARGET_M
                          and geometry.lane_offset*geometry.path_bias < 0.
                          and all(.5 <= k/curvature <= 2. for k in geometry.boundary_curvatures))
-    self.status.update(midpoint_city_rise_ticks=self.city_rise_ticks, midpoint_city_release_ticks=self.city_release_ticks,
+    self.status.update(midpoint_slow_release_ticks=self.slow_release_ticks,
+                       midpoint_city_rise_ticks=self.city_rise_ticks, midpoint_city_release_ticks=self.city_release_ticks,
                        midpoint_city_paced=self.recovery.city_paced, midpoint_city_bend_ticks=self.city_bend_ticks)
     return curvature + trim
 
   def pace_city_request(self, steer, motor_torque, limits):
     """Bound the next same-direction request using the pending Toyota packet."""
     eligible, self.city_ready = self.city_ready, False
+    slow, self.slow_release_ready = self.slow_release_ready, False
     f = self.feedback
-    if not (eligible and f.latest is not None and f.returned_can is not None and f.blocked_by is None
+    if not ((eligible or slow) and f.latest is not None and f.returned_can is not None and f.blocked_by is None
             and math.isfinite(motor_torque) and math.isfinite(steer) and math.isfinite(f.latest[1])):
       return steer
     scale = TOYOTA_STEER_COMMAND_SCALE
@@ -1536,6 +1564,25 @@ class ModelPathRecovery:
     if apply_meas_steer_torque_limits(previous, f.returned_can, motor_torque, limits) != previous:
       return steer
     delta = abs(requested) - abs(previous)
+    if slow:
+      # A confirmed low-speed release should ask for the exact step
+      # Toyota can return. Do not queue the remainder for another tick.
+      # Only help unwind a request toward the nearer line. A command
+      # already correcting the offset must remain free to unwind.
+      if previous * self.geometry.lane_offset <= 0.:
+        return steer
+      # Keep the 25-unit Toyota release and the existing feedback checks.
+      # Pass larger drops, zero and reversals straight through.
+      if not (limits.STEER_DELTA_DOWN == 25 and 25 < -delta <= 45 and f.checked_at is not None):
+        return steer
+      achievable = apply_meas_steer_torque_limits(requested, previous, motor_torque, limits)
+      if abs(achievable) != abs(previous) - limits.STEER_DELTA_DOWN or achievable * previous <= 0:
+        return steer
+      # Additional releases cannot extend the window or halve the cap again.
+      if self.recovery.release_cap is None:
+        self.recovery.release_cap = (.5 * abs(self.recovery.trim), f.checked_at + self.recovery.CONFIRM_SECONDS)
+      self.slow_release_ticks += 1
+      return achievable / scale
     if self.city_bend:
       # Never delay an unwind. Check the exact motor-limited packet before
       # reducing an increase, using the same motor sample as the pending check.

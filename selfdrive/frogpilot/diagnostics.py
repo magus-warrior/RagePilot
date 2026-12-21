@@ -154,6 +154,7 @@ def recovery_snapshot(params_memory, now):
                   outside_margin=status.get('outside_bend_margin'),
                   persistent_ticks=status.get('persistent_lane_ticks'), persistent_frames=status.get('persistent_lane_frames'),
                   city_bend_ticks=status.get('midpoint_city_bend_ticks'),
+                  slow_release_ticks=status.get('midpoint_slow_release_ticks'),
                   wide_end=status.get('wide_lane_last_end'), wide_blocked_by=status.get('wide_lane_blocked_by'),
                   wide_frames=status.get('wide_lane_frames'), wide_baseline_m=status.get('wide_lane_baseline_m'),
                   wide_baseline_frames=status.get('wide_lane_baseline_frames'),
