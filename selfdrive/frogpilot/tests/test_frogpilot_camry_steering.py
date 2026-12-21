@@ -229,3 +229,76 @@ def test_camry_reactivation_clears_steering_history_and_preserves_live_tune(side
     assert command(False, 0.)[0] == 0.
   assert command(True, 0.)[0] == pytest.approx(0., abs=1e-12)
   assert ctrl.measurement_rate_filter.x == 0.
+
+
+@pytest.mark.parametrize("side", [-1., 1.])
+def test_model_rise_smoothing_bounds_and_release(side):
+  ctrl = controller()
+  smooth = ctrl.rebound.smooth_city_rise
+
+  def step(value, eligible=True):
+    return side * smooth(side * value, eligible)
+
+  for _ in range(5):
+    assert step(.1) == pytest.approx(.1)
+  assert step(.15) == pytest.approx(.13)
+  assert step(.14) == .14
+  assert step(0.) == 0.
+  assert step(.1) == .1
+  assert step(.12) == pytest.approx(.11)
+  assert step(-.12) == -.12
+  assert step(-.2) == -.2
+  assert step(-.21, False) == -.21
+  assert step(.1) == .1
+  assert [step(.12) for _ in range(5)][-1] == pytest.approx(.12)
+  assert step(.5) == .5
+  assert not ctrl.rebound.city_demands
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['weak_left', 'weak_right', 'neither', 'both', 'driver', 'inactive', 'brake', 'signal', 'gas',
+                                  'blind', 'shift', 'lane_change', 'turn', 'trim', 'limited', 'invalid', 'stale', 'fault', 'rate',
+                                  'highway', 'crawl', 'nan', 'centering', 'standstill'])
+def test_model_only_rise_conditions_and_handover(side, case):
+  ctrl = controller()
+  cs = State(vEgo=15., gearShifter='drive', standstill=False, steeringAngleDeg=0., steeringRateDeg=0., steeringPressed=False,
+             steeringTorque=side*140., canValid=True, leftBlindspot=False, rightBlindspot=False, leftBlinker=False,
+             rightBlinker=False, brakePressed=False, gasPressed=False, steerFaultTemporary=False, steerFaultPermanent=False)
+  vm = State(calc_curvature=lambda *args: 0.)
+  params = State(angleOffsetDeg=0., roll=0.)
+  model = State(action=State(desiredCurvature=0.), laneLineProbs=[0., .3, .96], meta=State(turnDirection='none', laneChangeState='off'))
+
+  def step(accel, event=None):
+    model.action.desiredCurvature = side * accel / cs.vEgo**2
+    target = model.action.desiredCurvature + (.00001 if event == 'trim' else 0.)
+    return ctrl.update(event != 'inactive', cs, vm, params, False, target, event == 'limited', .35, None, model, None,
+                       centering=event == 'centering', fresh_inputs=event != 'stale')[0]
+
+  for _ in range(5):
+    step(.03)
+  assert len(ctrl.rebound.city_demands) == 5
+  if case == 'weak_right': model.laneLineProbs = [0., .96, .3]
+  if case == 'neither': model.laneLineProbs[2] = .4
+  if case == 'both': model.laneLineProbs[1] = .95
+  if case == 'nan': model.laneLineProbs[2] = float("nan")
+  if case == 'driver': cs.steeringPressed = True
+  if case == 'brake': cs.brakePressed = True
+  if case == 'gas': cs.gasPressed = True
+  if case == 'blind': cs.leftBlindspot = True
+  if case == 'signal': cs.rightBlinker = True
+  if case == 'shift': cs.gearShifter = 'reverse'
+  if case == 'lane_change': model.meta.laneChangeState = 'preLaneChange'
+  if case == 'turn': model.meta.turnDirection = 'turnLeft'
+  if case == 'invalid': cs.canValid = False
+  if case == 'fault': cs.steerFaultTemporary = True
+  if case == 'rate': cs.steeringRateDeg = 7.
+  if case == 'highway': cs.vEgo = 22.
+  if case == 'crawl': cs.vEgo = 7.99
+  if case == 'standstill': cs.standstill = True
+  actual = step(.04, case)
+  if case in ('weak_left', 'weak_right'):
+    assert 0. < abs(actual) < abs(ctrl.rebound.city_demands[-1])
+  else:
+    assert not ctrl.rebound.city_demands
+  if case in ('driver', 'inactive'):
+    assert actual == 0.

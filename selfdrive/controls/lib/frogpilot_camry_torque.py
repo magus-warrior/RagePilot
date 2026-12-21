@@ -35,7 +35,22 @@ class SteeringRebound:
 
   def __init__(self):
     self.previous = self.older = self.last_highway = None
+    self.city_demands = deque(maxlen=5)
     self.last_demand = self.last_request = None
+
+  def smooth_city_rise(self, steer, eligible):
+    # When only one line is strong, the model can step every five control
+    # ticks. Average at most one frame of raw, same-direction requests.
+    # Only trim increases. Never queue torque or filter driver handover.
+    demands = self.city_demands
+    if not eligible or not 0. < abs(steer) < .5:
+      demands.clear()
+      return steer
+    if demands and (steer * demands[-1] <= 0. or abs(steer - demands[-1]) >= .06 or abs(steer) < abs(demands[-1])):
+      demands.clear()
+    demands.append(steer)
+    mean = sum(demands) / len(demands)
+    return math.copysign(min(abs(steer), max(abs(mean), abs(steer) - .02)), steer)
 
   def limit_rise(self, steer, eligible, *, centering=False):
     # Stay inside Toyota's rise with room for rounding. Never pace a
@@ -265,7 +280,7 @@ class FrogPilotCamryTorque(LatControl):
       self.return_limit = None
     return steer
 
-  def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles, *, centering=False):
+  def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles, *, centering=False, fresh_inputs=False):
     pid_log = log.ControlsState.LateralTorqueState.new_message()
     # At city speeds the low-speed gain amplifies small wheel and model
     # increments. On a nearly straight road they can trip the steering
@@ -284,6 +299,13 @@ class FrogPilotCamryTorque(LatControl):
               not (CS.steeringPressed or self.driver_hold_frames or self.return_limit is not None) and
               not (CS.leftBlinker or CS.rightBlinker or CS.brakePressed or CS.gasPressed) and
               model_data is not None and str(model_data.meta.laneChangeState) == 'off' and str(model_data.meta.turnDirection) == 'none')
+    # Restrict this smoothing to unmodified model requests on gentle roads.
+    # The stronger two-line case already has its own feedback filter.
+    model_only = (fresh_inputs and steady and 8. <= CS.vEgo < 22. and not centering and len(probs) >= 3 and
+                  0. <= probs[1] <= 1. and 0. <= probs[2] <= 1. and min(probs[1], probs[2]) < .85 <= max(probs[1], probs[2]) and
+                  not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True)) and
+                  getattr(CS, 'gearShifter', None) == 'drive' and not getattr(CS, 'standstill', True) and
+                  base is not None and abs(desired_curvature - base) < 1e-9 and abs(base) <= .0015)
     if steady and CS.vEgo < 22.:
       probs = getattr(model_data, 'laneLineProbs', ())
       steady = (len(probs) >= 3 and .85 <= probs[1] <= 1. and .85 <= probs[2] <= 1. and
@@ -441,6 +463,7 @@ class FrogPilotCamryTorque(LatControl):
     # correction. Keep the existing low-speed response unchanged.
     correcting = tracking and highway and desired_curvature != model_curve
     steer = self.rebound.limit_rise(steer, (tracking and highway) or low_speed, centering=correcting)
+    steer = self.rebound.smooth_city_rise(steer, model_only)
     steer = self.yield_to_driver(steer, active, CS, lat_delay)
     pid_log.output = float(steer)
     return float(steer), 0.0, pid_log

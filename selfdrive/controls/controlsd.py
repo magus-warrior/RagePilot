@@ -884,6 +884,9 @@ class Controls:
     # data_sample may reuse CS_prev when the carState socket times out.
     # Never let a cached steering or pedal sample confirm an offset.
     valid = self.camry_driver_time is not None and recovery_inputs_valid(self.sm, CS) and self.sm.all_checks(['carOutput'])
+    self.camry_inputs_fresh = (valid and 0. <= now - self.camry_driver_time <= .03 and
+                               0. <= now - self.sm.logMonoTime['modelV2'] * 1e-9 <= .10 and
+                               0. <= now - self.sm.logMonoTime['carOutput'] * 1e-9 <= .03)
     fault = getattr(CS, 'steerFaultTemporary', False) or getattr(CS, 'steerFaultPermanent', False)
     limited, paired, aligned = self.starpilot_path_recovery.feedback.check(
       output, self.sm.logMonoTime.get('carOutput', 0) * 1e-9, now, valid and not fault, self.steer_limited)
@@ -1031,6 +1034,7 @@ class Controls:
         actuators.steer, actuators.steeringAngleDeg, lac_log = self.LaC.update(
           CC.latActive, CS, self.VM, lp, self.steer_limited, self.desired_curvature, self.curvature_limited,
           self.LaC.delay(self.sm), self.sm['liveLocationKalman'], model_v2, self.frogpilot_toggles,
+          fresh_inputs=self.camry_inputs_fresh,
           centering=self.starpilot_path_recovery.tracking_midpoint and self.desired_curvature == target)
         if (CC.latActive and self.desired_curvature == target and not self.curvature_limited
             and not self.LaC.driver_hold_frames and self.LaC.return_limit is None and CS.canValid
