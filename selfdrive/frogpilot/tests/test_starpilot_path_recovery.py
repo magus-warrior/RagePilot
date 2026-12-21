@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 39
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 40
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2486,3 +2486,47 @@ def test_v38_only_continues_verified_rises_on_a_closing_bend(side, case):
       assert r.pace_city_request(raw, motor, limits) == raw
     history.append(round(sign*request*1500))
     r.feedback.record(now+.001, request, True)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+@pytest.mark.parametrize('case', ['stable', 'weak', 'unpaired', 'pause', 'skipped', 'driver', 'jump', 'drift', 'short',
+                                  'timing', 'no_trim', 'path', 'wide', 'turn', 'highway', 'slow'])
+def test_v40_recheck_only_complete_stable_city_measurement(sign, case):
+  r = PathRecovery(60)
+  # 34 mph. The old narrow estimate conflicts with the latest width but
+  # the most recent 13 frames span less than 10 cm with no sustained trend.
+  recent = [2.929, 2.915, 2.917, 2.878, 2.874, 2.867, 2.877, 2.864, 2.878, 2.917, 2.878, 2.909, 2.961]
+  if case == 'drift':
+    recent = [2.87, 2.89, 2.87, 2.88, 2.90, 2.91, 2.93, 2.91, 2.92, 2.93, 2.94, 2.93, 2.961]
+  if case == 'jump':
+    recent[-1] = 3.13
+  if case == 'short':
+    recent = recent[1:]
+  widths = [2.792]*10 + recent
+  for i, width in enumerate(widths):
+    x = observation(.05*i, speed=15., lane_offset=sign*.22, path_bias=-sign*.15, lane_width=width,
+                    midpoint=True, track_lane=True, path_consistent=True, verified_frame=True)
+    if case == 'weak' and i == 15:
+      x = replace(x, confidence=.89)
+    if i == len(widths)-1:
+      assert r.confirmed and sign*r.trim > 0.
+      if case == 'no_trim':
+        r.trim = 0.
+      x = replace(x, **{'unpaired': dict(verified_frame=False), 'pause': dict(evidence_only=True),
+                        'skipped': dict(frame=x.frame+1), 'driver': dict(override=True),
+                        'timing': dict(model_time=x.model_time-.01), 'path': dict(path_bias=sign*.15),
+                        'wide': dict(wide_target_left_m=.1), 'turn': dict(curvature=.002),
+                        'highway': dict(speed=22.), 'slow': dict(speed=11.9)}.get(case, {}))
+    trim, state = r.update(x)
+  if case != 'stable':
+    assert not r.rechecked_width
+    return
+  assert sign*trim > 0. and state == 'recovering'
+  assert r.midpoint_check['width_rechecked'] and not r.city_paced
+  assert [row[2] for row in r.midpoint_samples] == recent
+  for i in range(1, 31):
+    t = x.now + .05*i
+    trim, _ = r.update(replace(x, now=t, model_time=t, frame=x.frame+i))
+  assert 0. < sign*trim*x.speed**2 <= r.PACED_CITY_ACCEL + 1e-6
+  assert r.update(replace(x, now=t+.01, model_time=t, frame=x.frame+i, override=True))[0] == 0.
+  assert not r.rechecked_width

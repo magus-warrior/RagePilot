@@ -59,7 +59,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 39
+  VERSION = 40
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -111,6 +111,7 @@ class PathRecovery:
     self.outside_stamp = None
     self.confirmed = False
     self.city_paced = False
+    self.rechecked_width = False
     self.trim = 0.
     self.midpoint_advance = 0.
 
@@ -124,6 +125,28 @@ class PathRecovery:
 
     mismatch = dict(prior_width_m=round(samples[i][2], 5), tolerance_m=tolerance,
                     recent_frames=len(samples)-i)  # Includes the new observation.
+    # A single old width can disagree with a complete city measurement.
+    # A jump still clears everything before this check. Do not carry
+    # steering over a pause or start a correction with retained history.
+    n = self.EARLY_FRAMES
+    if (self.confirmed and self.trim and not self.city_paced and obs.verified_frame and not obs.evidence_only
+        and 12. <= obs.speed < 22. and obs.track_lane and not bend
+        and not (obs.traffic_centering or obs.outside_margin or obs.wide_target_left_m)
+        and obs.path_consistent and path_agrees and abs(obs.path_bias) >= .10 and obs.confidence >= .90
+        and mismatch['recent_frames'] >= n and obs.model_time - samples[1-n][0] >= self.EARLY_SECONDS - 1e-6):
+      recent = list(samples)[1-n:]
+      widths = [row[2] for row in recent] + [obs.lane_width]
+      steps = [b-a for a, b in zip(widths, widths[1:])]
+      drift = (sum(widths[-4:]) - sum(widths[:4])) / 4.
+      # Require variation in both directions and reject a sustained trend.
+      if (all(row[3] >= .90 for row in recent) and 2.7 <= min(widths) <= max(widths) <= 3.6
+          and max(widths) - min(widths) <= .10 and abs(drift) <= WideLaneChoice.MAX_BASELINE_DRIFT_M
+          and min(steps) < -.01 and max(steps) > .01):
+        self.rechecked_width = True
+        while len(samples) >= n:
+          samples.popleft()
+        return
+
     # An older width can disagree with a complete recent measurement.
     # Only retain consecutive high-confidence evidence in an already
     # confirmed freeway lane or a rate-limited city correction. A jump
@@ -331,6 +354,8 @@ class PathRecovery:
       self.midpoint_check = dict(check=check, frames=len(samples), need_frames=frames, need_s=duration,
                                  span_s=round(obs.model_time-samples[0][0], 4) if samples else None,
                                  confidence=round(obs.confidence, 5), loss=loss)
+      if self.rechecked_width:
+        self.midpoint_check['width_rechecked'] = True
       if mismatch is not None:
         self.midpoint_check.update(mismatch)
     if not (regular or early_ready) or obs.evidence_only:
@@ -381,9 +406,10 @@ class PathRecovery:
     # so crossing the speed or curvature threshold never snaps the trim.
     if obs.midpoint and obs.speed >= 22. and abs(obs.curvature)*obs.speed**2 <= .50:
       target = direction * min(abs(target), self.HIGHWAY_MIDPOINT_ACCEL / obs.speed**2)
-    # After an actual rate constraint, limit further buildup in this run.
+    # Limit buildup after a rate constraint or a width recheck. The
+    # recheck alone never grants permission to pace a steering request.
     # Use the existing ramp to avoid a step when the ceiling changes.
-    if self.city_paced and obs.midpoint and 12. <= obs.speed < 22. and abs(obs.curvature)*obs.speed**2 <= .50:
+    if (self.city_paced or self.rechecked_width) and obs.midpoint and 12. <= obs.speed < 22. and abs(obs.curvature)*obs.speed**2 <= .50:
       target = direction * min(abs(target), self.PACED_CITY_ACCEL / obs.speed**2)
     if obs.traffic_centering and obs.midpoint and obs.curvature * direction < 0. and closing_distance > 0.:
       # In slow traffic an opposing model turn can end the midpoint at
