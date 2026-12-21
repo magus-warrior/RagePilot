@@ -524,6 +524,7 @@ class LaneGeometry:
   path_centered: bool = False
   min_width_m: float | None = None
   max_width_m: float | None = None
+  near_lines: tuple[float, float] | None = None
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -660,7 +661,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
       curves = (boundary_curvature(0), boundary_curvature(1))
     return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
                         strong and stable_shape, stable_shape, curves, parallel, clear_midpoint, max_bias <= 1e-6,
-                        min(widths), max(widths))
+                        min(widths), max(widths), boundaries[0])
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -944,6 +945,74 @@ def approaching_line(samples, g, frame, stamp, speed, observe):
           and growth - .5*abs(g.lane_width-widths[0]) >= .03)
 
 
+class MidpointResponses:
+  """Observe the lane at the start, interruption and later control ticks. No steering state."""
+
+  def __init__(self):
+    # A new run can start at most once per tick. Keep only three seconds
+    # of work, including when runs overlap or the clock stops advancing.
+    self.one = deque(maxlen=128)
+    self.three = deque(maxlen=256)
+    # A single heartbeat can span several complete corrections.
+    self.recent = deque(maxlen=8)
+    self.current = self.previous = None
+    self.driver = self.wide = self.gap = self.inactive = self.restricted = -math.inf
+
+  def update(self, now, frame, stamp, geometry, valid, *, start, ended, runs, driver, wide, active, clearance, speed):
+    if not start and self.current is None and not (self.one or self.three or self.recent):
+      return []
+    if not math.isfinite(now) or (self.previous is not None and now < self.previous):
+      self.__init__()
+      return []
+    if not valid or (self.previous is not None and now-self.previous > .03):
+      self.gap = now
+    self.previous = now
+    if driver:
+      self.driver = now
+    if wide:
+      self.wide = now
+    if not clearance:
+      self.restricted = now
+    if not active:
+      self.inactive = now
+
+    def measurement():
+      # Line y values are in camera coordinates at x=0. The fitted offset
+      # also includes the camera correction and the five-point lane fit.
+      if not (valid and geometry.valid and geometry.near_lines is not None and 0. <= now-stamp <= .10):
+        return None
+      left, right = geometry.near_lines
+      return dict(frame=frame, model_time=round(stamp, 6), left_m=round(geometry.lane_offset, 4),
+                  speed_mps=round(speed, 3) if math.isfinite(speed) else None,
+                  left_y_m=round(left, 4), right_y_m=round(right, 4), confidence=round(geometry.confidence, 4))
+
+    if self.current is not None and ended is not None and ended['count'] == self.current['count']:
+      self.current.update(end=measurement(), last=ended['last'], ticks=ended['ticks'], peak_mps2=ended['peak_mps2'],
+                          reason=ended['reason'], blocked_by=ended.get('blocked_by'))
+      self.current = None
+    if start:
+      self.current = dict(count=runs, start=round(now, 3), initial=measurement())
+      self.one.append((now, self.current))
+
+    for queue, seconds, key in ((self.one, 1., 'after_1s'), (self.three, 3., 'after_3s')):
+      while queue and now-queue[0][0] >= seconds-1e-6:
+        origin, result = queue.popleft()
+        # Never substitute the next available lane for a missing reading.
+        result[key] = dict(mono=round(now, 3), lane=measurement() if now-origin-seconds <= .03 else None,
+                           later_runs=runs-result['count'], driver=self.driver > origin, wide=self.wide > origin,
+                           inactive=self.inactive > origin, gap=self.gap > origin, clearance_lost=self.restricted > origin)
+        if seconds == 1.:
+          self.three.append((origin, result))
+        else:
+          self.recent.append(result)
+          if self.current is result:
+            self.current = None
+    # The normal status heartbeat can repeat. Limit duplicate log volume.
+    while self.recent and now-self.recent[0]['after_3s']['mono'] > 1.2:
+      self.recent.popleft()
+    return list(self.recent)
+
+
 class ModelPathRecovery:
   """20 Hz geometry and persistent evidence, with a 100 Hz correction ramp."""
   def __init__(self):
@@ -972,6 +1041,7 @@ class ModelPathRecovery:
     self.run_ticks = self.run_count = 0
     self.run_peak = self.run_offset = 0.
     self.last_run = None
+    self.responses = MidpointResponses()
     self.reset_count = 0
     self.last_reset = None
     self.last_midpoint_loss = None
@@ -1453,7 +1523,14 @@ class ModelPathRecovery:
       if abs(acceleration) > abs(self.run_peak):
         self.run_peak = acceleration
 
-    self.status = {'centering_last_run': self.last_run, 'centering_run_ticks': self.run_ticks,
+    responses = self.responses.update(
+      now, frame, model_time, geometry, fresh and enabled and self.corridor_condition in ('consistent', 'path_crossing'),
+      start=ordinary and self.run_ticks == 1 and midpoint and not self.recovery.path_fallback,
+      ended=self.last_run, runs=self.run_count + int(ordinary), driver=override or choosing,
+      wide=bool(target or self.wide.side), active=active_input, clearance=clearance_allowed or traffic_centering, speed=speed)
+
+    self.status = {'centering_responses': responses,
+                   'centering_last_run': self.last_run, 'centering_run_ticks': self.run_ticks,
                    'path_recovery_gate': gate, 'centering_last_reset': self.last_reset,
                    'centering_reference': 'line' if single else 'wide' if target else 'midpoint' if midpoint and not self.recovery.path_fallback else 'model',
                    'midpoint_ticks': self.midpoint_ticks,

@@ -322,3 +322,105 @@ def test_release_counter_survives_a_midpoint_exit_in_diagnostics():
   mem = {'ToadPilotSteeringStatus': json.dumps(dict(r.status, published_at_unix=50.), allow_nan=False)}
   assert recovery_snapshot(mem, 50.1)['slow_release_ticks'] == 1
   assert r.recovery.release_cap is None
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_midpoint_response_uses_original_camera_pair_when_the_other_line_moves(side):
+  r = ModelPathRecovery()
+  m = model(offset=.18*side, path_bias=-.15*side)
+  for i in range(336):
+    if i == 65:
+      # A change in one line moves the fitted midpoint by half as much.
+      far = m.laneLines[2 if side > 0 else 1]
+      far.y = [y + .08*side for y in far.y]
+    if i == 200:
+      m = model(offset=.11*side, path_bias=-.12*side)
+    paired_step(r, m, i, lane_first=True, speed=7., override=i==180, active=i<65)
+    if i < 335:
+      assert not r.status['centering_responses']
+  result, = r.status['centering_responses']
+  end = r.status['centering_last_run']
+  assert result['count'] == end['count'] == 1 and result['start'] == end['start']
+  assert result['ticks'] == 30 and result['peak_mps2'] == end['peak_mps2']
+  initial, exit_lane = result['initial'], result['end']
+  assert (initial['frame'], exit_lane['frame']) == (7, 13)
+  assert initial['left_m'] == pytest.approx(.18*side)
+  assert exit_lane['left_m'] == pytest.approx(.22*side)
+  near, far = ('left_y_m', 'right_y_m') if side > 0 else ('right_y_m', 'left_y_m')
+  assert exit_lane[near] == initial[near]
+  assert exit_lane[far] - initial[far] == pytest.approx(.08*side)
+  one, three = result['after_1s'], result['after_3s']
+  assert one['mono'] == pytest.approx(result['start'] + 1.)
+  assert one['lane']['frame'] == 27 and one['lane']['left_m'] == exit_lane['left_m']
+  assert three['lane']['frame'] == 67 and three['lane']['left_m'] == pytest.approx(.11*side)
+  assert not one['driver'] and three['driver'] and one['inactive'] and not three['wide']
+  assert not three['gap'] and not three['later_runs']
+  mem = {'ToadPilotSteeringStatus': json.dumps(dict(r.status, published_at_unix=50.), allow_nan=False)}
+  assert recovery_snapshot(mem, 50.1)['responses'] == [result]
+  assert recovery_snapshot(mem, 51.3) is None
+
+
+@pytest.mark.parametrize('invalid', ['stale', 'weak', 'missing', 'skip', 'repeated'])
+def test_midpoint_response_does_not_borrow_another_frame(invalid):
+  r, m = ModelPathRecovery(), model(offset=.19, path_bias=-.17)
+  for i in range(336):
+    change = {}
+    if invalid == 'skip' and 135 <= i < 145:
+      continue
+    if i == 135:
+      if invalid == 'stale':
+        change['model_time'] = 10.
+      elif invalid == 'missing':
+        change['model_valid'] = False
+      elif invalid == 'weak':
+        m.laneLineProbs[1] = .4
+      elif invalid == 'repeated':
+        change['model_time'] = 11.30
+    else:
+      m.laneLineProbs[1] = .95
+    paired_step(r, m, i, lane_first=True, speed=7., active=i<65, **change)
+  result, = r.status['centering_responses']
+  assert result['after_1s']['lane'] is None and result['after_1s']['gap']
+  assert result['after_3s']['lane']['frame'] == 67 and result['after_3s']['gap']
+
+
+def test_midpoint_response_overlapping_runs_preserve_identifiers_and_interruptions():
+  r, m = ModelPathRecovery(), model(offset=.24, path_bias=-.21)
+  seen = {}
+  for i in range(535):
+    paired_step(r, m, i, lane_first=True, speed=7., active=i<178, blocked=i in (51, 80), override=i==175)
+    if i == 400:
+      for result in r.status['centering_responses']:
+        seen[result['count']] = result
+  assert sorted(seen) == [1, 2, 3]
+  assert not seen[1]['after_1s']['driver'] and seen[1]['after_3s']['driver']
+  assert seen[1]['after_1s']['later_runs'] == 2
+  assert seen[1]['reason'] == 'limited_feedback'
+  assert seen[3]['after_3s']['later_runs'] == 0
+  assert seen[3]['initial']['model_time'] > seen[1]['initial']['model_time']
+  assert not r.status['centering_responses']
+
+
+def test_midpoint_response_requires_midpoint_and_clock_continuity():
+  r, m = ModelPathRecovery(), model(offset=.19, path_bias=-.17)
+  for i in range(401):
+    paired_step(r, m, i, lane_first=False, speed=7.)
+  assert not r.responses.one and not r.responses.three and not r.responses.recent
+  for i in range(401, 571):
+    paired_step(r, m, i, lane_first=True, speed=7., blocked=i==401)
+  assert r.responses.three
+  paired_step(r, m, 0, lane_first=True, speed=7.)
+  assert not r.responses.one and not r.responses.three and not r.responses.recent
+
+
+def test_midpoint_response_reports_only_the_observed_clearance_loss_and_wide_selection():
+  from openpilot.selfdrive.toad_modeld.path_recovery import MidpointResponses, lane_geometry
+  monitor = MidpointResponses()
+  g = lane_geometry(model(), 7.)
+  for i in range(301):
+    now = 10. + i*.01
+    result = monitor.update(now, i//5, 10. + i//5*.05, g, True, start=i==0, ended=None, runs=1,
+                            driver=False, wide=i==171, active=True, clearance=i!=23, speed=7.)
+  first, last = result[0]['after_1s'], result[0]['after_3s']
+  assert not first['wide'] and last['wide'] and first['clearance_lost'] and last['clearance_lost']
+  assert not last['gap'] and not last['inactive'] and 'end' not in result[0]
