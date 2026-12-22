@@ -61,7 +61,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 46
+  VERSION = 47
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -1136,6 +1136,7 @@ class ModelPathRecovery:
     self.observed_lane = StrongLaneConfirmation(24)
     self.persistent_lane = PersistentLaneBias()
     self.corridor_history = PersistentLaneBias()
+    self.midpoint_step = False
     self.approach = deque(maxlen=12)
     self.approach_ticks = 0
     self.persistent_ticks = 0
@@ -1745,6 +1746,13 @@ class ModelPathRecovery:
                        and self.corridor_condition == 'consistent' and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
                        and demand <= .50)
     self.paired_rise = self.city_ready and paired_rise
+    # Road bank can leave the torque on the opposite side from the
+    # centering acceleration. Pace an existing two-line correction only.
+    self.midpoint_step = (self.feedback.midpoint_active and verified and self.tracking_midpoint
+                          and 12. <= speed < 22. and demand <= .25 and abs(curvature)*speed**2 <= .25
+                          and geometry.clear_midpoint and .15 <= abs(geometry.lane_offset) <= .50
+                          and geometry.lane_offset * trim > 0. and geometry.lane_offset * geometry.path_bias < 0.
+                          and len(samples) >= 8 and all(samples[-i][3] >= .90 for i in range(1, 9)))
     # Only taper an established correction for a modest offset. Leave
     # larger drifts on their normal response. Require eight strong frames
     # and fresh, exact feedback for each candidate release.
@@ -1791,11 +1799,29 @@ class ModelPathRecovery:
                       and self.feedback.fresh_return and self.feedback.can_keep_observation)
     return curvature + trim
 
-  def pace_city_request(self, steer, motor_torque, limits):
+  def pace_city_request(self, steer, motor_torque, limits, *, roll=0.):
     """Bound the next same-direction request using the pending Toyota packet."""
     eligible, self.city_ready = self.city_ready, False
     slow, self.slow_release_ready = self.slow_release_ready, False
     f = self.feedback
+    step, self.midpoint_step = self.midpoint_step, False
+    if (step and .025 <= abs(roll) <= .10 and roll * self.geometry.lane_offset > 0.
+        and f.latest is not None and f.returned_can is not None and f.blocked_by is None
+        and all(math.isfinite(y) for y in (steer, f.latest[1], motor_torque))
+        and limits.STEER_DELTA_DOWN == 25 and limits.STEER_DELTA_UP == 15):
+      scale = TOYOTA_STEER_COMMAND_SCALE
+      previous, requested = round(f.latest[1] * scale), round(steer * scale)
+      if (requested * previous > 0 and requested * self.geometry.lane_offset > 0.
+          and max(abs(previous), abs(requested)) < .5 * scale
+          and apply_meas_steer_torque_limits(previous, f.returned_can, motor_torque, limits) == previous):
+        achieved = apply_meas_steer_torque_limits(requested, previous, motor_torque, limits)
+        delta = abs(requested) - abs(previous)
+        if delta > limits.STEER_DELTA_UP and abs(achieved) == abs(previous) + limits.STEER_DELTA_UP:
+          self.city_rise_ticks += 1
+          return math.copysign((abs(achieved) - .03) / scale, steer)
+        if delta < -limits.STEER_DELTA_DOWN and abs(achieved) == abs(previous) - limits.STEER_DELTA_DOWN:
+          self.city_release_ticks += 1
+          return achieved / scale
     rise, self.line_rise = self.line_rise, False
     if (rise and not (eligible or slow) and f.latest is not None and math.isfinite(f.latest[1])
         and f.returned_can is not None and math.isfinite(steer) and math.isfinite(motor_torque)):

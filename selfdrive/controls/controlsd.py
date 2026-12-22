@@ -1046,7 +1046,7 @@ class Controls:
             and not self.LaC.driver_hold_frames and self.LaC.return_limit is None and CS.canValid
             and not (CS.steeringPressed or CS.gasPressed or CS.brakePressed or CS.leftBlinker or CS.rightBlinker)):
           actuators.steer = self.starpilot_path_recovery.pace_city_request(
-            actuators.steer, CS.steeringTorqueEps, self.camry_torque_limits)
+            actuators.steer, CS.steeringTorqueEps, self.camry_torque_limits, roll=lp.roll if self.camry_inputs_fresh else 0.)
           lac_log.output = actuators.steer
       else:
         # Steering PID loop and lateral MPC

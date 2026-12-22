@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 46
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 47
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2921,3 +2921,42 @@ def test_city_lane_heading_uses_measured_progress_on_both_lines(side, case):
   else:
     assert 'return_mps' not in check
     assert check['heading_return_m'] == pytest.approx(.1125 if case == 'strong_heading' else .045)
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('previous, requested, expected', [(223, 241, 238), (289, 259, 264), (223, 230, 230), (223, -30, -30)])
+@pytest.mark.parametrize('veto', ['none', 'level', 'opposite', 'invalid', 'pending', 'driver', 'gas', 'weak', 'brake', 'signal',
+                                  'return', 'motor', 'stale', 'fast'])
+def test_banked_midpoint_matches_achievable_packet_once(side, previous, requested, expected, veto):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  from openpilot.selfdrive.car import apply_meas_steer_torque_limits
+
+  r = ModelPathRecovery()
+  m = model(offset=side*.22, path_bias=-side*.16, slope=-side*.002)
+  args = dict(speed=16.5, lane_first=True, clearance_allowed=False, midpoint_allowed=True)
+  for i in range(75):
+    paired_step(r, m, i, **args)
+  if veto == 'driver': args['override'] = True
+  if veto == 'gas': args['lane_first'] = False
+  if veto == 'brake': args['active'] = False
+  if veto == 'signal': args['blinker'] = True
+  if veto == 'weak': m.laneLineProbs[2] = .6
+  if veto == 'return': args['error'] = 1
+  if veto == 'stale': args['model_time'] = 8.
+  if veto == 'fast': args['speed'] = 22.
+  paired_step(r, m, 75, **args)
+  roll = {'level': 0., 'opposite': -.04, 'invalid': math.nan}.get(veto, .04) * side
+  if veto == "motor":
+    # The Camry allows up to 350 units even with opposing EPS torque.
+    previous, requested = 380, 420
+    assert apply_meas_steer_torque_limits(side*previous, side*previous, -side*600., city_limits()) != side*previous
+  motor = -side*600. if veto == 'motor' else 0.
+  r.feedback.latest = (10.751, side*previous/1500.)
+  r.feedback.returned_can = side*(previous-30 if veto == 'pending' else previous)
+  value = side*requested/1500.
+  result = r.pace_city_request(value, motor, city_limits(), roll=roll)
+  if veto == 'none' and requested != expected:
+    assert round(result*1500.) == side*expected == apply_meas_steer_torque_limits(side*requested, side*previous, motor, city_limits())
+  else:
+    assert result == value
+  assert r.pace_city_request(value, motor, city_limits(), roll=roll) == value
