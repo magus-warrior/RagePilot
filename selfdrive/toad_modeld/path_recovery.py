@@ -62,7 +62,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 48
+  VERSION = 49
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -1166,6 +1166,9 @@ class ModelPathRecovery:
     self.observed_lane = StrongLaneConfirmation(24)
     self.persistent_lane = PersistentLaneBias()
     self.corridor_history = PersistentLaneBias()
+    self.sway_history = deque(maxlen=8)
+    self.sway_step = False
+    self.sway_limited_ticks = 0
     self.priority_step = False
     self.midpoint_step = False
     self.approach = deque(maxlen=12)
@@ -1230,6 +1233,7 @@ class ModelPathRecovery:
       self.confidence_pct = pct
       self.recovery = PathRecovery(pct)
       self.approach.clear()
+      self.sway_history.clear()
       self.strong_lane.reset()
       self.observed_lane.reset()
       self.persistent_lane.reset()
@@ -1834,8 +1838,41 @@ class ModelPathRecovery:
                       and .18 <= abs(geometry.lane_offset) <= .50
                       and geometry.path_bias * geometry.lane_offset < 0.
                       and self.feedback.fresh_return and self.feedback.can_keep_observation)
+    # An unsupported model turn can cancel the ordinary midpoint
+    # correction and then build torque toward the closer marking.
+    # Measure the two boundaries independently through that turn gate.
+    opposing = self._outward_turn(
+      frame, model_time, speed, curvature, geometry,
+      conditional and enabled and fresh and active_input and lane_first and (midpoint_allowed or clearance_allowed)
+      and not (override or blinker or turning or lane_change or choosing or target or traffic_centering
+               or self.wide.side or self.wide.direction or self.wide.opened)
+      and self.corridor_condition == 'consistent' and driver_time is not None
+      and 0. <= now-driver_time <= .03 and 0. <= now-model_time <= .10 and self.feedback.checked_at == now
+      and self.feedback.can_keep_observation and self.feedback.fresh_return)
+    self.sway_step = (opposing and not trim and self.recovery.gate == 'turn'
+                      and matched_output and self.feedback.previous_exact and self.feedback.blocked_by is None)
+    self.status['outward_rise_limited_ticks'] = self.sway_limited_ticks
     self.priority_step = self.recovery.lane_priority and self.feedback.midpoint_active
     return curvature + trim
+
+  def _outward_turn(self, frame, stamp, speed, curvature, g, valid):
+    """Measure a persistent bias on a nearly straight two-line road."""
+    history = self.sway_history
+    if not (valid and 5. <= speed < 8. and g.clear_midpoint and g.strong_corridor and not g.wide
+            and g.confidence >= .95 and .15 <= abs(g.lane_offset) <= .50
+            and g.path_bias * g.lane_offset < 0. and max(map(abs, g.boundary_curvatures)) <= .00065
+            and abs(g.lane_slope) < .01 and abs(curvature) <= .003):
+      history.clear()
+      return False
+    if not history or frame != history[-1][0]:
+      if history:
+        old, when, position, width = history[-1]
+        if (frame != old + 1 or not .01 <= stamp-when <= .10 or position*g.lane_offset < 0.
+            or abs(position-g.lane_offset) > .08 or abs(width-g.lane_width) > .15):
+          history.clear()
+      history.append((frame, stamp, g.lane_offset, g.lane_width))
+    return (len(history) == history.maxlen and stamp-history[0][1] >= .30 and g.lane_offset * curvature < 0.
+            and PathRecovery.MAX_BASE_CURVATURE < abs(curvature) < .003)
 
   def pace_city_request(self, steer, motor_torque, limits, *, roll=0.):
     """Bound the next same-direction request using the pending Toyota packet."""
@@ -1844,6 +1881,10 @@ class ModelPathRecovery:
     f = self.feedback
     step, self.midpoint_step = self.midpoint_step, False
     priority, self.priority_step = self.priority_step, False
+    soften, self.sway_step = self.sway_step, False
+    if soften and steer * self.geometry.lane_offset > 0.:
+      self.line_rise = False
+      return self._limit_outward(steer, motor_torque, limits)
     if priority:
       self.line_rise = False
       return self._pace_priority(steer, motor_torque, limits)
@@ -1943,6 +1984,29 @@ class ModelPathRecovery:
     if not self.paired_rise:
       self.recovery.city_paced = True
     return math.copysign(magnitude / scale, steer)
+
+  def _limit_outward(self, steer, motor, limits):
+    """Allow only the next achievable rise in torque toward the nearer line."""
+    f = self.feedback
+    if (f.latest is None or f.returned_can is None or not f.previous_exact or not f.fresh_return
+        or f.blocked_by is not None or not all(math.isfinite(v) for v in (steer, f.latest[1], motor))
+        or limits.STEER_DELTA_UP != 15 or limits.STEER_DELTA_DOWN != 25):
+      return steer
+    scale = TOYOTA_STEER_COMMAND_SCALE
+    pending = round(f.latest[1] * scale)
+    requested = round(steer * scale)
+    if (requested * pending <= 0 or abs(requested) >= .5 * scale or
+        apply_meas_steer_torque_limits(pending, f.returned_can, motor, limits) != pending):
+      return steer
+    # Halve the ordinary 15-unit rise, rounded up. Never hold a
+    # release or reversal and never keep a remainder for another tick.
+    bound = abs(pending) + (limits.STEER_DELTA_UP + 1) // 2
+    if abs(steer) * scale > bound:
+      step = int(math.copysign(bound, requested))
+      if apply_meas_steer_torque_limits(step, pending, motor, limits) == step:
+        self.sway_limited_ticks += 1
+        return step / scale
+    return steer
 
   def _pace_priority(self, steer, motor, limits):
     """One fresh Toyota step. Bound unsupported effort during a change of reference."""

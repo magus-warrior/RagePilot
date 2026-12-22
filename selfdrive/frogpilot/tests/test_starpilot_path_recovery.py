@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 48
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 49
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -3032,3 +3032,48 @@ def test_v48_lane_priority_needs_verified_opposition(sign, case):
       else:
         assert not r.recovery.lane_priority and not r.priority_step
     r.feedback.record(now+.001, .1, True)
+
+
+@pytest.mark.parametrize('side', (-1, 1))
+@pytest.mark.parametrize('case', ('rise', 'release', 'reverse', 'small', 'zero', 'driver', 'signal', 'lane_change',
+                                  'weak', 'turn', 'fault', 'stale', 'gas', 'inactive', 'fast', 'slow', 'curve',
+                                  'away', 'pending', 'other_side', 'skipped', 'late', 'unpaired', 'missing'))
+def test_outward_model_rise_only_after_verified_lane_history(side, case):
+  r = ModelPathRecovery()
+  m = model(offset=side*.27, path_bias=-side*.24)
+  for i in range(41):
+    now = 10.005 + i*.01
+    opts = dict(lane_first=True, speed=6., curvature=-side*.0022, midpoint_allowed=True)
+    packet = camry_packet(side*200)
+    if i == 40:
+      if case == 'driver': opts['override'] = True
+      if case == 'signal': opts['blinker'] = True
+      if case == 'lane_change': m.meta.laneChangeState = 'laneChangeStarting'
+      if case == 'weak': m.laneLineProbs[1] = .65
+      if case == 'turn': m.meta.turnDirection = 'turnLeft'
+      if case == 'stale': opts['model_time'] = 9.
+      if case == 'gas': opts['lane_first'] = False
+      if case == 'inactive': opts['active'] = False
+      if case == 'fast': opts['speed'] = 8.
+      if case == 'slow': opts['speed'] = 4.
+      if case == 'away': opts['curvature'] *= -1.
+      if case == 'curve':
+        for line in m.laneLines[1:3]:
+          line.y = [y - side*.001*x*x for x,y in zip(line.x, line.y)]
+      if case == 'other_side': m = model(offset=-side*.27, path_bias=side*.24)
+      if case == 'late': opts['driver_time'] = now-.04
+      if case == 'unpaired': packet.toadPilotHighTorqueTargetCan += 1
+      if case == 'missing': packet.toadPilotSteerRequest = False
+    blocked, pair, _ = r.feedback.check(packet, now-.004, now, not (case == 'fault' and i == 40), False)
+    strong_step(r, m, i + (5 if i == 40 and case == 'skipped' else 0), limited=blocked, matched_output=pair, **opts)
+    if i < 35:
+      assert not r.sway_step
+    if i == 40:
+      desired = {'release': 160, 'reverse': -220, 'small': 207, 'zero': 0}.get(case, 240)
+      raw = side*desired/1500.
+      if case == 'pending': r.feedback.latest = (now-.009, side*230/1500.)
+      value = r.pace_city_request(raw, side*160, city_limits())
+      assert value == (side*208/1500. if case == 'rise' else raw)
+      assert r.sway_limited_ticks == int(case == 'rise')
+      assert r.pace_city_request(raw, side*160, city_limits()) == raw
+    r.feedback.record(now+.001, side*200/1500., True)
