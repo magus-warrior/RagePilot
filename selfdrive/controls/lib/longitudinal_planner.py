@@ -480,6 +480,30 @@ def rolling_opening_weight(leads, speed, follow, cruise):
   return weight
 
 
+def traffic_surplus_weight(leads, speed, planned, measured, model_accel):
+  """Scale pickup only when both radar slots confirm a large moving surplus."""
+  if not (7. < speed < 13. and 0. < planned < 1. and 0. < measured < 1. and 0. <= model_accel < 1.):
+    return 0.
+  weight = interp(speed, [7., 8., 12., 13.], [0., 1., 1., 0.])
+  for lead in leads:
+    if (freeway_radar_track(lead) is None or lead.radarTrackId != leads[0].radarTrackId
+        or not traffic_radar_match(lead, leads[0], speed, min_accel=.05) or lead.aLeadK >= 1.):
+      return 0.
+    motion = min(lead.vRel, lead.vLead - speed)
+    closing = max(0., -motion)
+    # Reserve the full buffer, stopping differential and another second of closing.
+    spare = lead.dRel - desired_follow_distance(speed, speed - closing, 1.) - closing
+    # Keep the boost proportional to measured motion. At matched
+    # speed, support only the acceleration the lead is already making.
+    headroom = lead.aLeadK + max(motion, 0.) * .5 - max(planned, measured)
+    # Fade out above twice the selected headway. At ordinary spacing
+    # the moving profile and its braking response are left alone.
+    weight = min(weight, interp(lead.dRel / speed, [2.1, 2.5], [0., 1.]),
+                 interp(headroom, [0., .25], [0., 1.]), interp(spare, [3., 5., 10., 13.], [0., 1., 1., 0.]),
+                 interp(motion, [-.2, 0., 1.5, 2.], [0., 1., 1., 0.]))
+  return weight
+
+
 def rolling_pullaway(leads, speed, planned, measured, model_accel, *, traffic=False):
   """Match a verified opening lead while the current plan is still accelerating."""
   if not (0. < planned < .50 and 0. <= measured < .55 and leads[0].status):
@@ -1344,6 +1368,7 @@ class LongitudinalPlanner:
     # A cruise-limited node ignores the lead comfort adjustment. Use
     # sustained surplus to ease the cost of changing an existing plan.
     # Never modify measured obstacles, stop constraints or cruise speed.
+    traffic_pickup = 0.
     prior, self.surplus_radar = self.surplus_radar, None
     recovery = 0.
     coast, self.opening_coast = self.opening_coast, None
@@ -1382,12 +1407,18 @@ class LongitudinalPlanner:
             and (self.a_desired < .30 or (paired and prior[5] > 0.))):
           opening = rolling_opening_weight(leads, tracking_speed, mpc_headway, v_cruise)
         pullaway = rolling_pullaway(leads, tracking_speed, self.a_desired, cs.aEgo, model.action.desiredAcceleration) if pickup else 0.
+        excess = 0.
         if (traffic_blend == 1. and sm['frogpilotCarState'].trafficMode and fp.tFollow == 1. and not easing
             and self.traffic_radar is not None and self.traffic_radar[0] == radar_time and not self.traffic_recovery
             and len(model.position.x) == ModelConstants.IDX_N and model.position.x[-1] >= 6. * tracking_speed):
           pullaway = rolling_pullaway(leads, tracking_speed, self.a_desired, cs.aEgo,
                                       model.action.desiredAcceleration, traffic=True)
-        self.surplus_radar = radar_time, tracks, pickup, easing, started, opening, pullaway
+          if (not (controls.forceDecel or release_weight or pullaway)
+              and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)):
+            excess = traffic_surplus_weight(leads, tracking_speed, self.a_desired, cs.aEgo, model.action.desiredAcceleration)
+            if paired:
+              traffic_pickup = min(excess, prior[7])
+        self.surplus_radar = radar_time, tracks, pickup, easing, started, opening, pullaway, excess
         if paired and easing and not pickup:
           release_weight = max(release_weight, .18 * min(easing, prior[3]))
         # Two fresh observations on the same track must support the
@@ -1452,13 +1483,18 @@ class LongitudinalPlanner:
       if np.any(advance > 0.):
         moving_allowance = 0.
         self.mpc.prev_a = history + advance
-    elif opening_weight > 0. and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
-      # Advance only an existing rising acceleration plan by at most one
-      # extra model tick. Leave the current state and braking plans intact.
+    elif (opening_weight > 0. or traffic_pickup > 0.) and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
       history = self.mpc.prev_a
       future = np.interp(T_IDXS_MPC + DT_MDL, T_IDXS_MPC, history)
-      advance = np.clip(future - history, 0., .025)
-      self.mpc.prev_a = history + opening_weight * np.where((T_IDXS_MPC > 0.) & (history >= 0.), advance, 0.)
+      advance = opening_weight * np.where((T_IDXS_MPC > 0.) & (history >= 0.), np.clip(future - history, 0., .025), 0.)
+      if traffic_pickup > 0. and np.all(history[T_IDXS_MPC < 2.] > 0.):
+        # A shifted forecast alone has no effect on a flat plan. Use
+        # verified surplus to raise only the near-term positive reference.
+        # Keep the stronger of the two advances without adding them.
+        ceiling = min(1., self.model_accel_limits[1])
+        ramp = np.interp(T_IDXS_MPC, [0., .30, .8, 1.5], [0., 1., 1., 0.])
+        advance = np.maximum(advance, traffic_pickup * ramp * np.clip(ceiling - history, 0., .075))
+      self.mpc.prev_a = history + advance
 
     aggressive_radar = (radar_follow and controls.personality == log.LongitudinalPersonality.aggressive
                         and controls.enabled and controls.longControlState == LongCtrlState.pid and not cs.steeringPressed

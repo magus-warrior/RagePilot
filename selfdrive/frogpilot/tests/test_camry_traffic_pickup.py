@@ -602,3 +602,74 @@ def test_aggressive_coast_releases_only_negative_history(tmp_path, monkeypatch, 
     assert saved[0][0] == before[0]
   else:
     np.testing.assert_array_equal(saved[0], before)
+
+
+@pytest.mark.parametrize('case', [
+  'excess', 'first', 'repeat', 'gap', 'switch', 'conflict', 'missing', 'weak', 'closing', 'tracking',
+  'braking', 'short', 'short_path', 'stop', 'red', 'turn', 'blind_curve', 'override', 'coast', 'inactive',
+  'driver', 'gas', 'brake', 'partial', 'standard', 'relaxed', 'off', 'deceleration', 'history',
+])
+def test_traffic_surplus_advances_only_positive_matched_history(tmp_path, monkeypatch, case):
+  p, sm, flags = traffic_inputs(tmp_path, speed=9., gap=23., relative=1.2, accel=.35)
+  cs, cc, fp, model, radar = (sm[k] for k in ('carState', 'carControl', 'frogpilotPlan', 'modelV2', 'radarState'))
+  model.position.x = [i*3. for i in range(33)]
+  for lead in (radar.leadOne, radar.leadTwo):
+    lead.aLeadK = .4
+  plan(p, sm, flags, monkeypatch, 0)
+  if case == 'first': p.surplus_radar = None
+  if case == 'switch':
+    for lead in (radar.leadOne, radar.leadTwo):
+      lead.radarTrackId += 1
+  if case == 'conflict': radar.leadTwo.dRel -= 1.
+  if case == 'missing': radar.leadTwo.status = False
+  if case == 'weak': radar.leadTwo.modelProb = .9
+  if case == 'closing': radar.leadOne.vRel = -.3
+  if case == 'tracking': cs.aEgo = 1.
+  if case == 'braking': radar.leadTwo.aLeadK = -.1
+  if case == 'short': radar.leadOne.dRel = radar.leadTwo.dRel = 18.
+  if case == 'short_path': model.position.x = [i for i in range(33)]
+  if case == 'stop': model.action.shouldStop = True
+  if case == 'red': fp.redLight = True
+  if case == 'turn': cs.leftBlinker = True
+  if case == 'blind_curve': model.action.desiredCurvature = .02
+  if case == 'override': cs.steeringPressed = True
+  if case == 'coast': sm['frogpilotCarState'].forceCoast = True
+  if case == 'inactive': cc.longActive = False
+  if case == 'driver': model.meta.laneChangeState = 'laneChangeStarting'
+  if case == 'gas': cs.gasPressed = True
+  if case == 'brake': cs.brakePressed = True
+  if case == 'partial': fp.trafficModeBlend = .90
+  if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+  if case == 'off': flags.toadpilot_responsive_takeoff = False
+  if case == 'deceleration': model.action.desiredAcceleration = -.1
+  p.a_desired = .35
+  times = lp.T_IDXS_MPC
+  before = np.full_like(times, .35)
+  if case == 'history': before[2] = -.01
+  p.mpc.prev_a = before.copy()
+  saved = []
+  orig = p.mpc.update
+
+  def capture(*args, **kwargs):
+    saved.append(p.mpc.prev_a.copy())
+    return orig(*args, **kwargs)
+
+  monkeypatch.setattr(p.mpc, 'update', capture)
+  plan(p, sm, flags, monkeypatch, {'repeat': 0, 'gap': 3}.get(case, 1))
+  delta = saved[0] - before
+  if case == 'excess':
+    assert 0. < delta.max() <= .075 + 1e-9
+    assert delta.min() == 0. and delta[0] == 0. and np.all(delta[times >= 1.5] == 0.)
+    assert np.all(p.mpc.params[:, 4] == 1.)
+  else:
+    np.testing.assert_array_equal(saved[0], before)
+
+
+@pytest.mark.parametrize('field,value', [('vRel', float('nan')), ('aLeadK', float('nan')), ('modelProb', .8),
+                                         ('dRel', 18.), ('vLead', 8.5), ('aLeadK', -.1), ('yRel', 1.1)])
+def test_traffic_surplus_rejects_inconsistent_or_nonfinite_leads(tmp_path, field, value):
+  _, sm, _ = traffic_inputs(tmp_path, speed=9., gap=23., relative=1.2, accel=.35)
+  leads = sm['radarState'].leadOne, sm['radarState'].leadTwo
+  assert lp.traffic_surplus_weight(leads, 9., .35, .35, .35) > 0.
+  setattr(leads[1], field, value)
+  assert lp.traffic_surplus_weight(leads, 9., .35, .35, .35) == 0.
