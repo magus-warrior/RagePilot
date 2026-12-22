@@ -61,7 +61,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 45
+  VERSION = 46
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -133,6 +133,7 @@ class PathRecovery:
     self.release_cap = None
     self.rechecked_width = False
     self.trim = 0.
+    self.lane_demand = None
     self.midpoint_advance = 0.
 
   def _check_width_history(self, obs, tolerance, frames, duration, bend, path_agrees):
@@ -220,6 +221,7 @@ class PathRecovery:
             obs.model_time - self.early_start >= self.EARLY_SECONDS-1e-6)
 
   def update(self, obs):
+    last_demand, self.lane_demand = self.lane_demand, None
     values = (obs.now, obs.model_time, obs.speed, obs.curvature, obs.lane_offset,
               obs.path_bias, obs.lane_width, obs.confidence, obs.lane_slope, obs.lane_curvature, obs.wide_target_left_m, obs.outside_margin)
     dt = 0. if self.previous_time is None else obs.now - self.previous_time
@@ -398,6 +400,21 @@ class PathRecovery:
     # the correction direction means the car is already heading into the lane.
     heading_distance = max(12., min(45., obs.speed * 1.5))
     closing_distance = max(0., -direction * obs.lane_slope) * heading_distance
+    # Check a small projected return against eight actual lane samples.
+    # Estimate each boundary from the fitted midpoint and near width.
+    # Credit the faster return so widening on one side alone cannot
+    # authorize extra steering. Keep at least half the heading discount.
+    if (obs.midpoint and obs.verified_frame and obs.track_lane and not (bend or outside or self.rechecked_width
+        or obs.traffic_centering or obs.wide_target_left_m or self.path_fallback) and self.trim * direction > 0.
+        and 12. <= obs.speed < 22. and 0. < dt <= .015 and abs(obs.lane_offset) >= .15
+        and 0. < closing_distance < .075 and abs(obs.curvature) * obs.speed**2 < self.MAX_LAT_ACCEL
+        and len(samples) >= 8 and all(samples[-i][3] >= .95 and 2.7 <= samples[-i][2] <= 3.6 for i in range(1, 9))):
+      span, moved, width_change = (sum(samples[-i][j] - samples[-i-4][j] for i in range(1, 5)) / 4. for j in range(3))
+      parallel_motion = abs(width_change) < 1e-6 or abs(moved) > .5 * abs(width_change) + .001
+      if parallel_motion and .15 <= span <= .25 and abs(width_change) <= .04:
+        return_speed = max(0., -direction * moved + .5 * abs(width_change)) / span
+        self.midpoint_check['return_mps'] = round(return_speed, 5)
+        closing_distance = min(closing_distance, max(.5 * closing_distance, return_speed * heading_distance / obs.speed))
     lane_error = max(0., abs(obs.lane_offset) - center_target - closing_distance)
     path_support = min(1., max(0., (abs(obs.path_bias) - self.DEAD_BAND_M) / self.DEAD_BAND_M))
     bias = lane_error * path_support
@@ -540,7 +557,30 @@ class PathRecovery:
         and 2.7 <= obs.lane_width <= 3.6 and 0. < dt <= .015 and lane_error >= .075 and closing_distance < .03
         and 0. < direction*self.trim < direction*target):
       step = max(step, min(3.*accel_rate*dt, .5*self.MAX_LAT_ACCEL/obs.speed**2 - abs(self.trim)))
-    self.trim += max(-step, min(step, target-self.trim))
+    # Track the absolute two-line acceleration through small changes in
+    # model curvature. Recompute the difference from the current model
+    # only after choosing the request. A pause discards the reference.
+    if (aim is not None and obs.verified_frame and obs.track_lane
+        and not (self.rechecked_width or bend or obs.traffic_centering or obs.wide_target_left_m)
+        and 12. <= obs.speed < 22. and 2.7 <= obs.lane_width <= 3.6 and 0. < dt <= .015
+        and lane_error >= .075 and closing_distance < .03 and abs(obs.curvature)*obs.speed**2 < self.MAX_LAT_ACCEL
+        and len(samples) >= 8 and all(samples[-i][3] >= .95 for i in range(1, 9))
+        and direction * self.trim > 0. and direction * (aim - obs.curvature) > 0.):
+      speed2 = obs.speed**2
+      previous = last_demand if last_demand is not None else (obs.curvature + self.trim)*speed2
+      goal = max(-self.MAX_LAT_ACCEL, min(self.MAX_LAT_ACCEL, aim * speed2))
+      # Keep the faster onset inside the initial correction budget.
+      # Once established, slew the combined request at the ordinary
+      # rate. A falling lane target can unwind at the faster rate.
+      building = direction * (goal - previous) > 0.
+      established = abs(self.trim) * speed2 >= .5 * self.MAX_LAT_ACCEL
+      increment = self.LAT_ACCEL_RATE * dt * (1. if building and established else 3.)
+      demand = previous + max(-increment, min(increment, goal - previous))
+      self.trim = direction * min(allowance, max(0., direction * (demand / speed2 - obs.curvature)))
+      self.lane_demand = (obs.curvature + self.trim) * speed2
+      self.midpoint_check['lane_goal_mps2'] = round(goal, 5)
+    else:
+      self.trim += max(-step, min(step, target-self.trim))
     self.trim = max(-bound, min(bound, self.trim))
     if aim is not None:
       self.midpoint_check['request_mps2'] = round((obs.curvature + self.trim)*obs.speed**2, 5)
@@ -1688,8 +1728,14 @@ class ModelPathRecovery:
     # An ordinary two-line correction may continue through a side
     # warning. Bound only its increases to the packet Toyota can return.
     # This path has no authority to acquire a side or hold a release.
+    # A small return heading can coexist with persistent offset. Only
+    # count it as stalled if eight fresh frames still show the same
+    # side and the car has made less than a centimetre of progress.
+    stalled = (ordinary_pair and self.recovery.lane_demand is not None and len(samples) >= 8
+               and abs(geometry.lane_offset) >= .15 and abs(geometry.lane_slope) * speed * 1.5 < .01
+               and abs(samples[-8][1]) - abs(geometry.lane_offset) < .01)
     paired_rise = (ordinary_pair and geometry.confidence >= .95 and demand <= .25
-                   and geometry.lane_offset * geometry.lane_slope >= 0.
+                   and (geometry.lane_offset * geometry.lane_slope >= 0. or stalled)
                    and geometry.lane_offset * trim > 0. and geometry.lane_offset * geometry.path_bias < 0.
                    and 2.7 <= geometry.lane_width <= 3.6 and abs(geometry.lane_offset) >= .10
                    and abs(geometry.path_bias) >= .08 and len(samples) >= 8)
@@ -1796,6 +1842,16 @@ class ModelPathRecovery:
         self.recovery.release_cap = (.5 * abs(self.recovery.trim), f.checked_at + self.recovery.CONFIRM_SECONDS)
       self.slow_release_ticks += 1
       return achievable / scale
+    # Mirror the next integer release only when the normal Toyota
+    # limiter would send that exact packet during a measured drift.
+    # Never retain the remainder. Reversals and driver input bypass this.
+    if (self.paired_rise and -delta > limits.STEER_DELTA_DOWN
+        and limits.STEER_DELTA_DOWN == 25 and self.geometry.lane_offset * self.geometry.lane_slope > 0.
+        and requested * self.geometry.lane_offset < 0.):
+      achievable = apply_meas_steer_torque_limits(requested, previous, motor_torque, limits)
+      if achievable * previous > 0 and abs(achievable) == abs(previous) - limits.STEER_DELTA_DOWN:
+        self.city_release_ticks += 1
+        return achievable / scale
     if self.city_bend or self.paired_rise:
       # Never delay an unwind. Check the exact motor-limited packet before
       # reducing an increase, using the same motor sample as the pending check.

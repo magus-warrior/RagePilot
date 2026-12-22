@@ -280,7 +280,7 @@ class FrogPilotCamryTorque(LatControl):
       self.return_limit = None
     return steer
 
-  def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles, *, centering=False, fresh_inputs=False):
+  def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles, *, centering=False, fresh_inputs=False, lane_reference=False):
     pid_log = log.ControlsState.LateralTorqueState.new_message()
     # At city speeds the low-speed gain amplifies small wheel and model
     # increments. On a nearly straight road they can trip the steering
@@ -324,7 +324,7 @@ class FrogPilotCamryTorque(LatControl):
                  not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True)))
     # Spread small 20 Hz changes in model curvature across the 100 Hz
     # steering loop. Never store the midpoint correction or wheel feedback.
-    tracking = (centering and steady and CS.vEgo >= 12. and base is not None and math.isfinite(base)
+    tracking = (not lane_reference and centering and steady and CS.vEgo >= 12. and base is not None and math.isfinite(base)
                 and abs(base)*CS.vEgo**2 <= .5 and (CS.vEgo < 22. or highway))
     straight = tracking and abs(base)*CS.vEgo**2 <= .12 and abs(base) <= .00065
     samples = self.straight_samples if straight else self.model_samples
@@ -404,7 +404,7 @@ class FrogPilotCamryTorque(LatControl):
       # Isolate the model contribution to feedforward. Share one model
       # step over two ticks without filtering the measured wheel or trim.
       prior = self.base_demand
-      smooth = highway or (steady and 8. <= CS.vEgo < 22.)
+      smooth = not lane_reference and (highway or (steady and 8. <= CS.vEgo < 22.))
       base_curve = getattr(getattr(model_data, 'action', None), 'desiredCurvature', None) if smooth else None
       self.base_demand = base_curve if base_curve is not None and math.isfinite(base_curve) else None
       if len(samples) >= 2:

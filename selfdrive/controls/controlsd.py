@@ -1040,6 +1040,7 @@ class Controls:
           CC.latActive, CS, self.VM, lp, self.steer_limited, self.desired_curvature, self.curvature_limited,
           self.LaC.delay(self.sm), self.sm['liveLocationKalman'], model_v2, self.frogpilot_toggles,
           fresh_inputs=self.camry_inputs_fresh,
+          lane_reference=self.starpilot_path_recovery.recovery.lane_demand is not None and self.desired_curvature == target,
           centering=self.starpilot_path_recovery.tracking_midpoint and self.desired_curvature == target)
         if (CC.latActive and self.desired_curvature == target and not self.curvature_limited
             and not self.LaC.driver_hold_frames and self.LaC.return_limit is None and CS.canValid
