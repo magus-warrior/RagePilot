@@ -850,7 +850,9 @@ class CamryCenteringFeedback:
     # The pending request is one control tick newer than the exact
     # return. The Camry can release up to 25 CAN units in that tick.
     # Only continue an existing midpoint correction on a same-sign
-    # release. Require its exact acknowledgement on the next tick.
+    # release, including a release all the way to zero. Require its
+    # exact acknowledgement on the next tick. Never infer a zero
+    # release by rounding an opposing request.
     missed = self.pending_release is not None and (not exact or self.older != self.pending_release)
     if missed:
       self.release_misses += 1
@@ -860,7 +862,8 @@ class CamryCenteringFeedback:
       pending = round(self.latest[1] * TOYOTA_STEER_COMMAND_SCALE)
       if abs(self.latest[1] - output.steer) <= .01:
         aligned = True
-      elif self.midpoint_active and pending * sent > 0 and 0 < abs(sent) - abs(pending) <= 25:
+      elif (self.midpoint_active and (pending * sent > 0 or self.latest[1] == 0.) and
+            0 < abs(sent) - abs(pending) <= 25):
         aligned = True
         self.pending_release = self.latest
         self.release_checks += 1

@@ -2960,3 +2960,32 @@ def test_banked_midpoint_matches_achievable_packet_once(side, previous, requeste
   else:
     assert result == value
   assert r.pace_city_request(value, motor, city_limits(), roll=roll) == value
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['zero', 'shorter', 'too_far', 'reversal', 'rounded_reversal', 'inactive',
+                                  'fault', 'old_return', 'wrong_ack', 'clipped_ack', 'missing_ack', 'repeated_ack'])
+def test_midpoint_zero_release_needs_exact_pairs_and_next_acknowledgement(side, case):
+  feedback = ModelPathRecovery().feedback
+  sent = side * {'shorter': 16, 'too_far': 26}.get(case, 25)
+  feedback.record(10., sent / 1500., True)
+  feedback.record(10.01, sent / 1500., True)
+  feedback.check(camry_packet(sent), 10.005, 10.009, True, False)
+  feedback.check(camry_packet(sent), 10.015, 10.019, True, False)
+  request = -side * {'reversal': 1., 'rounded_reversal': .1}.get(case, 0.) / 1500.
+  feedback.record(10.02, request, True)
+  feedback.midpoint_active = case != 'inactive'
+  stamp = 10.015 if case == 'old_return' else 10.025
+  blocked, _, aligned = feedback.check(camry_packet(sent), stamp, 10.029, case != 'fault', True)
+  if case in ('too_far', 'reversal', 'rounded_reversal', 'inactive', 'fault', 'old_return'):
+    assert blocked and not aligned and feedback.pending_release is None
+    return
+  assert aligned and not blocked and feedback.pending_release == (10.02, 0.)
+  feedback.record(10.03, 0., True)
+  packet = camry_packet(side if case == 'wrong_ack' else 0)
+  if case == 'clipped_ack':
+    packet.toadPilotHighTorqueTargetCan = side
+  stamp = 10.025 if case == 'repeated_ack' else 10.035
+  blocked, _, _ = feedback.check(packet, stamp, 10.039, case != 'missing_ack', False)
+  assert blocked == (case not in ('zero', 'shorter'))
+  assert feedback.pending_release is None and feedback.release_misses == int(blocked)
