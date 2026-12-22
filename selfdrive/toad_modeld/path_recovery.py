@@ -60,7 +60,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 42
+  VERSION = 43
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -1109,7 +1109,7 @@ class ModelPathRecovery:
 
   def update(self, model, *, speed, curvature, now, model_time, model_valid,
              enabled, active, override, blinker, limited=False, conditional=False, matched_output=False, clearance_allowed=False,
-             confidence_pct=90, driver_time=None, driver_torque=0., traffic_centering=False, lane_first=False):
+             confidence_pct=90, driver_time=None, driver_torque=0., traffic_centering=False, lane_first=False, midpoint_allowed=False):
     started = self.recovery.evidence_time
     previous_midpoint = self.recovery.midpoint
     previous_direction = self.recovery.evidence_direction
@@ -1213,8 +1213,14 @@ class ModelPathRecovery:
       # Re-publishing a frame with a different timestamp cannot renew its evidence.
       self.corridor_condition = 'repeated_frame'
     geometry = self.geometry
+    # Keep the ordinary midpoint independent of side clearance. A
+    # single marking, opening, wide reference or maneuver never qualifies.
+    ordinary_pair = (midpoint_allowed and not clearance_allowed and not traffic_centering
+                     and 5. <= speed <= 35. and geometry.wide is None and geometry.confidence >= .90
+                     and geometry.clear_midpoint and self.corridor_condition == 'consistent'
+                     and not (self.wide.opened or self.wide.selected))
     midpoint = (lane_first and conditional and enabled and active and fresh and driver_time is not None
-                and (clearance_allowed or traffic_centering) and 2. <= speed <= 35.
+                and (clearance_allowed or traffic_centering or ordinary_pair) and 2. <= speed <= 35.
                 and not (override or blinker or lane_change or turning or self.wide.side or self.wide.direction or self.wide_target)
                 and geometry.clear_midpoint and not (geometry.wide and geometry.wide.opening)
                 and self.corridor_condition in ('consistent', 'path_crossing') and 0. <= now-model_time <= .10
@@ -1264,7 +1270,7 @@ class ModelPathRecovery:
     tracking_gap = (conditional and not matched_output and self.feedback.can_keep_observation
                     and (midpoint or geometry.strong_corridor or bend_measurement or parallel) and driver_time is not None
                     and not self.wide.side and not self.wide.direction and not self.wide_target
-                    and turn_allowed and ((clearance_allowed and speed >= 5.) or (traffic_centering and active)))
+                    and turn_allowed and (((clearance_allowed or (ordinary_pair and midpoint)) and speed >= 5.) or (traffic_centering and active)))
     # A matched return while limited can precede an unpaired one.
     # Count only consecutive unpaired time against 50 ms, and keep a
     # separate 100 ms ceiling on the whole uninterrupted pause.
@@ -1572,8 +1578,10 @@ class ModelPathRecovery:
       now, frame, model_time, geometry, fresh and enabled and self.corridor_condition in ('consistent', 'path_crossing'),
       start=ordinary and self.run_ticks == 1 and midpoint and not self.recovery.path_fallback,
       ended=self.last_run, runs=self.run_count + int(ordinary), driver=override or choosing,
-      wide=bool(target or self.wide.side), active=active_input, clearance=clearance_allowed or traffic_centering, speed=speed)
+      wide=bool(target or self.wide.side), active=active_input, clearance=clearance_allowed or traffic_centering or (ordinary_pair and midpoint), speed=speed)
 
+    if check is not None and ordinary_pair and midpoint:
+      check['side_warning'] = True
     self.status = {'centering_responses': responses,
                    'centering_last_run': self.last_run, 'centering_run_ticks': self.run_ticks,
                    'path_recovery_gate': gate, 'centering_last_reset': self.last_reset,

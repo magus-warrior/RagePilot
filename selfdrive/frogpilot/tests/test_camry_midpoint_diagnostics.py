@@ -130,7 +130,7 @@ def test_loss_after_pending_step_is_attributed_to_steering_only_with_fresh_retur
   assert r.status['centering_last_run'] == end and r.status['centering_midpoint_check'] is None
 
 
-@pytest.mark.parametrize('speed', [3.5, 6.3, 15.])
+@pytest.mark.parametrize('speed', [3.5, 6.3, 15., 29.])
 @pytest.mark.parametrize('veto', ['left', 'right', 'both', 'junction', 'location', 'gas', 'missing'])
 def test_midpoint_loss_records_inputs_only_at_exit(monkeypatch, speed, veto):
   from openpilot.selfdrive.controls import controlsd
@@ -168,6 +168,11 @@ def test_midpoint_loss_records_inputs_only_at_exit(monkeypatch, speed, veto):
     if i == 99:
       assert request > 0. and r.status['centering_reference'] == 'midpoint'
     if event:
+      if speed >= 5. and veto in ('left', 'right'):
+        assert request > 0. and r.last_midpoint_loss is None
+        assert r.status['centering_reference'] == 'midpoint' and r.status['centering_midpoint_check']['side_warning']
+        assert r.status['wide_lane_side'] is None and not r.status['one_line_request_ticks']
+        return
       if speed < 5. and veto == 'junction':
         assert request > 0. and r.last_midpoint_loss is None
         return
@@ -424,3 +429,36 @@ def test_midpoint_response_reports_only_the_observed_clearance_loss_and_wide_sel
   first, last = result[0]['after_1s'], result[0]['after_3s']
   assert not first['wide'] and last['wide'] and first['clearance_lost'] and last['clearance_lost']
   assert not last['gap'] and not last['inactive'] and 'end' not in result[0]
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['ordinary', 'weak', 'ambiguous', 'signal', 'turn', 'change', 'wide', 'driver', 'inactive', 'junction'])
+def test_ordinary_midpoint_with_side_warning_is_strictly_in_lane(side, case):
+  r = ModelPathRecovery()
+  m = model(offset=side*.28, path_bias=-side*.22)
+  for i in range(125):
+    alert = i >= 65
+    if i == 65:
+      if case == 'weak':
+        m.laneLineProbs[1] = .84
+      if case == 'ambiguous':
+        m.laneLineStds[2] = .32
+      if case == 'turn':
+        m.meta.turnDirection = 'left'
+      if case == 'change':
+        m.meta.laneChangeState = 'laneChangeStarting'
+      if case == 'wide':
+        for line, sign in zip(m.laneLines[1:3], (-1, 1)):
+          line.y = [y+sign*.45 for y in line.y]
+    value = paired_step(r, m, i, speed=29., lane_first=True, clearance_allowed=not alert,
+                        midpoint_allowed=not (alert and case == 'junction'), blinker=alert and case == 'signal',
+                        active=not (alert and case == 'inactive'), override=alert and case == 'driver')
+    if i == 64:
+      assert side*value > 0.
+    if alert:
+      assert not r.status['wide_lane_side'] and not r.status['one_line_request_ticks']
+      if case == 'ordinary':
+        assert side*value > 0. and r.recovery.midpoint_check['side_warning']
+        assert r.recovery.midpoint and r.last_midpoint_loss is None
+      else:
+        assert value == 0.

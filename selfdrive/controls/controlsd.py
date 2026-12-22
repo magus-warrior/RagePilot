@@ -897,9 +897,12 @@ class Controls:
       self.starpilot_path_recovery.feedback.can_keep_observation = False
     # Distinguish a failed localization check from one skipped by an earlier veto.
     location_ok = None
-    clearance_allowed = (valid and lateral_active and not fault and CS.vEgo >= 5. and now < getattr(self, 'no_junction_until', 0.) and
-                         CS.gearShifter == 'drive' and not (CS.leftBlindspot or CS.rightBlindspot) and
-                         (location_ok := localizer_ready(self.sm, now)))
+    # A side warning prevents choosing space on either side. It does
+    # not invalidate an ordinary pair of lane boundaries.
+    midpoint_allowed = (valid and lateral_active and not fault and CS.vEgo >= 5.
+                        and now < getattr(self, 'no_junction_until', 0.) and CS.gearShifter == 'drive'
+                        and (location_ok := localizer_ready(self.sm, now)))
+    clearance_allowed = midpoint_allowed and not (CS.leftBlindspot or CS.rightBlindspot)
     # Only ordinary two-line centering can qualify at walking speeds.
     # Single-line and wide-lane logic still require the junction check.
     traffic_centering = (2. <= CS.vEgo < 5. and valid and lateral_active and not fault and
@@ -912,7 +915,8 @@ class Controls:
       model_time=self.sm.logMonoTime['modelV2'] * 1e-9, model_valid=valid,
       enabled=recovery_enabled(self.CP, self.LaC, self.frogpilot_toggles),
       active=lateral_active and (CS.vEgo >= 5. or traffic_centering) and not CS.brakePressed,
-      traffic_centering=traffic_centering, lane_first=not getattr(CS, "gasPressed", False),
+      midpoint_allowed=midpoint_allowed, traffic_centering=traffic_centering,
+      lane_first=not getattr(CS, "gasPressed", False),
       override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited, conditional=True,
       matched_output=paired, clearance_allowed=clearance_allowed,
       confidence_pct=getattr(self, "lane_confidence_pct", 90),
@@ -924,7 +928,8 @@ class Controls:
     loss = status.get('centering_last_midpoint_loss')
     if loss is not None and loss is not prior_loss:
       inputs = dict(valid=bool(valid), lateral_active=bool(lateral_active), fault=bool(fault),
-                    clearance_allowed=bool(clearance_allowed), traffic_centering=bool(traffic_centering),
+                    midpoint_allowed=bool(midpoint_allowed), clearance_allowed=bool(clearance_allowed),
+                    traffic_centering=bool(traffic_centering),
                     junction_clear=now < getattr(self, 'no_junction_until', 0.),
                     localizer_ready=None if location_ok is None else bool(location_ok))
       if self.camry_driver_time is not None and CS.canValid:
