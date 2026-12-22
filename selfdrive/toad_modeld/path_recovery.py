@@ -56,10 +56,11 @@ class Observation:
   midpoint: bool = False
   path_consistent: bool = False
   measured_midpoint: bool = False
+  forward_midpoint: float | None = None
 
 
 class PathRecovery:
-  VERSION = 41
+  VERSION = 42
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -86,6 +87,20 @@ class PathRecovery:
             (curvature * offset < 0. and abs(curvature) <= cls.MAX_UNWIND_CURVATURE
              and abs(curvature) * speed * speed <= cls.MAX_UNWIND_LAT_ACCEL
              and .5 <= lane_curvature / curvature <= 2.))
+
+  @classmethod
+  def midpoint_target(cls, obs):
+    """Absolute curvature from the two lane lines alone, positive right."""
+    if (obs.forward_midpoint is None or not math.isfinite(obs.forward_midpoint)
+        or obs.wide_target_left_m or not .5 <= obs.speed <= 35.):
+      return None
+    preview = max(12., min(30., .8 * obs.speed))
+    horizon = max(12., min(45., 1.5 * obs.speed))
+    # Remove the near tangent to recover road curvature from the same
+    # two lines at preview. Project the heading once over the return.
+    arc = 2. * (obs.forward_midpoint - obs.lane_offset - obs.lane_slope*preview) / preview**2
+    error = obs.lane_offset - math.copysign(cls.CENTER_TARGET_M, obs.lane_offset)
+    return arc + 2. * (error + obs.lane_slope*horizon) / horizon**2
 
   def __init__(self, confidence_pct=90):
     self.confidence_floor = confidence_percent(confidence_pct) / 100.
@@ -381,7 +396,7 @@ class PathRecovery:
     bias = lane_error * path_support
     if obs.midpoint and not self.path_fallback:
       # Use measured heading to discount a return already in progress.
-      # The model still supplies base curvature and all turn limits apply.
+      # The absolute lane target is selected after the geometry checks below.
       bias = lane_error
     elif obs.track_lane:
       # Taper toward zero as the predicted path approaches the center.
@@ -401,12 +416,34 @@ class PathRecovery:
       # more than half the ordinary lateral acceleration allowance.
       bound = min(bound, obs.outside_margin, .06 / obs.speed**2)
     response_distance = max(12., min(45., obs.speed * 1.25))
-    target = direction * min(bound, 2 * bias / response_distance**2)
-    # Longer uninterrupted freeway corrections can build a large step
-    # when feedback cuts out. Bound the target before the existing ramp
-    # so crossing the speed or curvature threshold never snaps the trim.
+    # Select the path before applying steering limits. The centerline
+    # defines both the road arc and the return to center. Keep the
+    # learned turn as the fallback and as the reference for a bounded
+    # handover. Never add steering against a measured return.
+    aim = self.midpoint_target(obs) if obs.midpoint and not (self.path_fallback or outside) else None
+    if aim is None:
+      target = direction * min(bound, 2 * bias / response_distance**2)
+    else:
+      allowance = min(bound, 2 * lane_error / response_distance**2)
+      target = direction * min(allowance, max(0., direction * (aim - obs.curvature)))
+      self.midpoint_check.update(aim_mps2=round(aim*obs.speed**2, 5),
+                                 model_mps2=round(obs.curvature*obs.speed**2, 5))
+    settled = False
     if obs.midpoint and obs.speed >= 22. and abs(obs.curvature)*obs.speed**2 <= .50:
-      target = direction * min(abs(target), self.HIGHWAY_MIDPOINT_ACCEL / obs.speed**2)
+      limit = self.HIGHWAY_MIDPOINT_ACCEL
+      if (aim is not None and obs.verified_frame and obs.confidence >= .95
+          and obs.model_time-self.evidence_time >= self.CONFIRM_SECONDS and lane_error > 0.
+          and direction*self.trim*obs.speed**2 >= limit - .0001
+          and len(samples) >= 8 and all(conf >= .95 for _, _, _, conf in list(samples)[-8:])):
+        # Fit the turn to the measured distance still to recover. Aim
+        # for the same absolute curvature regardless of the model turn.
+        # Convert to the bounded delta only for the existing actuator ramp.
+        settled = True
+        goal = min(max(0., direction*aim), limit * min(1., lane_error/.20) / obs.speed**2)
+        target = direction * max(0., goal - direction*obs.curvature)
+        limit = .070
+        self.midpoint_check['lane_goal_mps2'] = round(direction*goal*obs.speed**2, 5)
+      target = direction * min(abs(target), limit / obs.speed**2)
     # Limit buildup after a rate constraint or a width recheck. The
     # recheck alone never grants permission to pace a steering request.
     # Use the existing ramp to avoid a step when the ceiling changes.
@@ -450,6 +487,8 @@ class PathRecovery:
       # Recheck wheel feedback on each faster step. Wind back at least
       # as quickly as we built up when heading predicts a return.
       rate = min(self.INITIAL_CURVATURE_RATE, 3.*accel_rate)
+      if settled:
+        step = max(step, rate*dt)
       if closing_distance > 0. and abs(target) < abs(self.trim):
         step = max(step, rate*dt)
       elif 0. < direction*self.trim < direction*target:
@@ -479,6 +518,8 @@ class PathRecovery:
           self.midpoint_check['advance_mps2'] = round(self.midpoint_advance * obs.speed**2, 6)
     self.trim += max(-step, min(step, target-self.trim))
     self.trim = max(-bound, min(bound, self.trim))
+    if aim is not None:
+      self.midpoint_check['request_mps2'] = round((obs.curvature + self.trim)*obs.speed**2, 5)
     if obs.midpoint and not self.path_fallback:
       # Keep the display state compatible. A heading discount can fully
       # account for the remaining offset without consulting the path bias.
@@ -525,6 +566,7 @@ class LaneGeometry:
   min_width_m: float | None = None
   max_width_m: float | None = None
   near_lines: tuple[float, float] | None = None
+  forward_midpoint: float | None = None
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -661,7 +703,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
       curves = (boundary_curvature(0), boundary_curvature(1))
     return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
                         strong and stable_shape, stable_shape, curves, parallel, clear_midpoint, max_bias <= 1e-6,
-                        min(widths), max(widths), boundaries[0])
+                        min(widths), max(widths), boundaries[0], centers[-1]+camera_offset)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -1055,6 +1097,8 @@ class ModelPathRecovery:
     self.midpoint_ticks = 0
     self.tracking_midpoint = False
     self.slow_release_ready = False
+    self.line_rise = False
+    self.line_rise_speed = None
     self.slow_release_ticks = 0
     self.city_ready = self.city_bend = False
     self.city_bend_ticks = 0
@@ -1398,7 +1442,8 @@ class ModelPathRecovery:
       verified_frame=verified if midpoint else ((verified and (strong_confirmed or persistent_ready)) or traffic_verified),
       keep_early_measurement=(strong_allowed or traffic_centering) and tracking_gap and paused,
       lane_change=lane_change or turning, blinker=blinker, lane_slope=geometry.lane_slope,
-      lane_curvature=geometry.lane_curvature))
+      lane_curvature=geometry.lane_curvature,
+      forward_midpoint=geometry.forward_midpoint if midpoint and not geometry.wide else None))
     if self.recovery.confirmed:
       if traffic_centering:
         self.traffic_command_frame = frame
@@ -1622,6 +1667,20 @@ class ModelPathRecovery:
     self.status.update(midpoint_slow_release_ticks=self.slow_release_ticks,
                        midpoint_city_rise_ticks=self.city_rise_ticks, midpoint_city_release_ticks=self.city_release_ticks,
                        midpoint_city_paced=self.recovery.city_paced, midpoint_city_bend_ticks=self.city_bend_ticks)
+    # Shape only increases toward the nearer marking. Keep the
+    # normal feedback checks for every centering decision, even when
+    # the preceding request exceeded the physical rise limit.
+    previous_speed, self.line_rise_speed = self.line_rise_speed, speed if active and fresh else None
+    self.line_rise = (previous_speed is not None and abs(speed - previous_speed) <= .5
+                      and conditional and enabled and active and fresh and driver_time is not None
+                      and 18. <= speed <= 35. and not (override or blinker or turning or lane_change or choosing or target)
+                      and lane_first and clearance_allowed and not (geometry.wide or self.wide.side or self.wide.direction)
+                      and self.corridor_condition == 'consistent' and geometry.clear_midpoint
+                      and geometry.strong_corridor and geometry.confidence >= .95
+                      and 0. <= now - model_time <= .10 and abs(curvature) * speed**2 <= .50
+                      and .18 <= abs(geometry.lane_offset) <= .50
+                      and geometry.path_bias * geometry.lane_offset < 0.
+                      and self.feedback.fresh_return and self.feedback.can_keep_observation)
     return curvature + trim
 
   def pace_city_request(self, steer, motor_torque, limits):
@@ -1629,6 +1688,20 @@ class ModelPathRecovery:
     eligible, self.city_ready = self.city_ready, False
     slow, self.slow_release_ready = self.slow_release_ready, False
     f = self.feedback
+    rise, self.line_rise = self.line_rise, False
+    if (rise and not (eligible or slow) and f.latest is not None and math.isfinite(f.latest[1])
+        and f.returned_can is not None and math.isfinite(steer) and math.isfinite(motor_torque)):
+      scale = TOYOTA_STEER_COMMAND_SCALE
+      previous = round(f.latest[1] * scale)
+      requested = round(steer * scale)
+      # Never pace reversals or releases. The pending step must be
+      # achievable, and the integer result must match Toyota exactly.
+      if (requested * previous > 0 and requested * self.geometry.lane_offset > 0. and abs(requested) < .5 * scale
+          and limits.STEER_DELTA_UP == 15 and abs(requested) > abs(previous) + limits.STEER_DELTA_UP
+          and apply_meas_steer_torque_limits(previous, f.returned_can, motor_torque, limits) == previous):
+        achieved = apply_meas_steer_torque_limits(requested, previous, motor_torque, limits)
+        if achieved * previous > 0 and abs(achieved) == abs(previous) + limits.STEER_DELTA_UP:
+          return math.copysign((abs(achieved) - .03) / scale, steer)
     if not ((eligible or slow) and f.latest is not None and f.returned_can is not None and f.blocked_by is None
             and math.isfinite(motor_torque) and math.isfinite(steer) and math.isfinite(f.latest[1])):
       return steer

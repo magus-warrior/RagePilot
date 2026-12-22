@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 41
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 42
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2530,3 +2530,94 @@ def test_v40_recheck_only_complete_stable_city_measurement(sign, case):
   assert 0. < sign*trim*x.speed**2 <= r.PACED_CITY_ACCEL + 1e-6
   assert r.update(replace(x, now=t+.01, model_time=t, frame=x.frame+i, override=True))[0] == 0.
   assert not r.rechecked_width
+
+
+@pytest.mark.parametrize('side', (-1, 1))
+@pytest.mark.parametrize('case', ('rise', 'centered', 'weak', 'blind', 'gas', 'driver', 'signal', 'turn', 'slow', 'fast',
+                                  'opposite', 'unwind', 'reverse', 'zero', 'invalid', 'repeated', 'limited_motor'))
+def test_camry_line_rise_matches_toyota_and_never_queues(side, case):
+  from openpilot.selfdrive.car import apply_meas_steer_torque_limits
+  r, limits = ModelPathRecovery(), city_limits()
+  scene = model(offset=(.12 if case == 'centered' else .28)*side, path_bias=-.22*side)
+  if case == 'weak':
+    scene.laneLineProbs[1] = .89
+  prior = (-side if case == 'opposite' else side) * (400 if case == 'limited_motor' else 150)
+  for i in range(4):
+    now = 10.005 + .01*i
+    stamp = now - (.014 if i == 3 and case == 'repeated' else .004)
+    limited, paired, _ = r.feedback.check(camry_packet(prior), stamp, now, case != 'invalid', False)
+    strong_step(r, scene, i, speed={'slow': 17., 'fast': 36.}.get(case, 25.), override=case == 'driver',
+                blinker=case == 'signal', lane_first=case != 'gas', curvature=.001 if case == 'turn' else 0.,
+                clearance_allowed=case != 'blind', limited=limited, matched_output=paired)
+    r.feedback.record(now+.001, prior/1500., True)
+  req = side * {'opposite': -220, 'unwind': 80, 'reverse': -220, 'zero': 0, 'limited_motor': 450}.get(case, 220)
+  eps = -side*700 if case == 'limited_motor' else 0
+  result = r.pace_city_request(req/1500., eps, limits)
+  if case == 'rise':
+    assert round(result*1500) == apply_meas_steer_torque_limits(req, prior, eps, limits) == side*165
+    assert abs(result) < abs(req/1500.)
+  else:
+    assert result == req/1500.
+  assert r.pace_city_request(req/1500., eps, limits) == req/1500.
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+@pytest.mark.parametrize('speed', [4., 12., 20., 27., 35.])
+def test_lane_target_uses_geometry_independent_of_model(side, speed):
+  preview = max(12., min(30., .8*speed))
+  horizon = max(12., min(45., 1.5*speed))
+  offset, slope, curve = side*.26, -side*.003, side*.00005
+  far = offset + slope*preview + .5*curve*preview**2
+  expected = curve + 2.*(side*.21 + slope*horizon)/horizon**2
+  for turn in [-.0002, 0., .0002]:
+    x = observation(speed=speed, lane_offset=offset, lane_slope=slope, curvature=turn,
+                    midpoint=True, forward_midpoint=far, path_bias=turn*1000)
+    assert PathRecovery.midpoint_target(x) == pytest.approx(expected)
+    assert PathRecovery.midpoint_target(replace(x, forward_midpoint=None)) is None
+    assert PathRecovery.midpoint_target(replace(x, forward_midpoint=math.nan)) is None
+    assert PathRecovery.midpoint_target(replace(x, wide_target_left_m=.1)) is None
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+@pytest.mark.parametrize('case', ['clear', 'weak', 'ambiguous', 'closing', 'driver', 'blocked', 'turn'])
+def test_midpoint_path_and_fallback_with_opposing_model(side, case):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  speed = 27.
+  k = side * (-.20 if case == 'turn' else -.064) / speed**2
+  m = model(offset=side*.26, path_bias=-side*.16, slope=side*(-.009 if case == 'closing' else -.003))
+  if case == 'weak':
+    m.laneLineProbs[1] = .94
+  if case == 'ambiguous':
+    m.laneLineStds[2] = .32
+  r = ModelPathRecovery()
+  for i in range(190):
+    value = paired_step(r, m, i, lane_first=True, speed=speed, curvature=k, override=i == 189 and case == 'driver',
+                        blocked=i == 189 and case == 'blocked')
+    assert abs(value-k)*speed**2 <= .0700001
+  detail = r.recovery.midpoint_check or {}
+  if case == 'clear':
+    assert side*value > 0. and r.status['centering_reference'] == 'midpoint'
+    assert side*detail['aim_mps2'] > 0. and side*detail['model_mps2'] < 0.
+    assert detail['request_mps2'] == pytest.approx(value*speed**2, abs=.00001)
+  elif case in ('driver', 'blocked'):
+    assert value == k and 'aim_mps2' not in detail
+  else:
+    assert side*value < 0.
+    if case == 'ambiguous':
+      assert 'aim_mps2' not in detail
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_same_confirmed_lane_yields_same_request_for_different_opposing_turns(side):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  results = []
+  for model_accel in [-.050, -.060]:
+    r = ModelPathRecovery()
+    m = model(offset=side*.22, path_bias=-side*.16, slope=-side*.0033)
+    for i in range(225):
+      value = paired_step(r, m, i, lane_first=True, speed=27., curvature=side*model_accel/27.**2)
+    results.append(side*value*27.**2)
+    assert results[-1] == pytest.approx(side*r.recovery.midpoint_check['lane_goal_mps2'], abs=1e-5)
+  assert results[0] == pytest.approx(results[1]) and results[0] > 0.
