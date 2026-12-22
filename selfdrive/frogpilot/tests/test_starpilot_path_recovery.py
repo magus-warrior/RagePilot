@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 47
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 48
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2989,3 +2989,46 @@ def test_midpoint_zero_release_needs_exact_pairs_and_next_acknowledgement(side, 
   blocked, _, _ = feedback.check(packet, stamp, 10.039, case != 'missing_ack', False)
   assert blocked == (case not in ('zero', 'shorter'))
   assert feedback.pending_release is None and feedback.release_misses == int(blocked)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+@pytest.mark.parametrize("case", ["verified", "invalid", "stale", "driver", "blink", "gas", "brake", "side", "missing",
+                                  "unpaired", "turn", "low", "high", "closing", "large", "weak", "timing"])
+def test_v48_lane_priority_needs_verified_opposition(sign, case):
+  r = ModelPathRecovery()
+  m = model(offset=sign*.24, path_bias=-sign*.22)
+  speed = {"low": 11., "high": 22.}.get(case, 13.)
+  for i in range(46):
+    now = 10.005 + i*.01
+    opts = dict(lane_first=True, speed=speed)
+    k = -sign * (.08 if case == "large" else .04)/speed**2
+    pkt = camry_packet(150)
+    if i == 45:
+      if case == "driver": opts["override"] = True
+      if case == "gas": opts["lane_first"] = False
+      if case == "blink": opts["blinker"] = True
+      if case == "brake": opts["active"] = False
+      if case == "stale": opts["model_time"] = 9.
+      if case == "timing": opts["driver_time"] = now - .04
+      if case == "side": opts.update(clearance_allowed=False, midpoint_allowed=True)
+      if case == "unpaired": pkt.toadPilotHighTorqueTargetCan += 1
+      if case == "missing": pkt.toadPilotSteerRequest = False
+      if case == "weak": m.laneLineProbs[1] = .25
+      if case == "turn": m.meta.turnDirection = "turnLeft"
+      if case == "closing": m = model(offset=sign*.24, path_bias=-sign*.22, slope=-sign*.008)
+    blocked, pair, _ = r.feedback.check(pkt, now-.004, now, not (case == "invalid" and i == 45), False)
+    value = strong_step(r, m, i, curvature=k, limited=blocked, matched_output=pair, **opts)
+    if i == 45:
+      if case == "verified":
+        assert r.recovery.lane_priority and value*sign > 0.
+        assert r.recovery.lane_demand == pytest.approx(value*speed**2)
+        assert abs(value-k)*speed**2 <= PathRecovery.MAX_LAT_ACCEL
+        assert r.status["centering_midpoint_check"]["lane_priority"]
+        # A model term cannot be added back at the torque filter.
+        assert r.priority_step
+        req = r.pace_city_request(195/1500., 100., city_limits())
+        assert round(req*1500) == (165 if sign > 0 else 125)
+        assert r.pace_city_request(195/1500., 100., city_limits()) == 195/1500.
+      else:
+        assert not r.recovery.lane_priority and not r.priority_step
+    r.feedback.record(now+.001, .1, True)
