@@ -156,6 +156,8 @@ def recovery_snapshot(params_memory, now):
                   persistent_ticks=status.get('persistent_lane_ticks'), persistent_frames=status.get('persistent_lane_frames'),
                   city_bend_ticks=status.get('midpoint_city_bend_ticks'),
                   slow_release_ticks=status.get('midpoint_slow_release_ticks'),
+                  junction_clear_s=status.get('centering_junction_remaining_s'),
+                  wide_prompt_only=status.get('wide_lane_prompt_only'),
                   wide_end=status.get('wide_lane_last_end'), wide_blocked_by=status.get('wide_lane_blocked_by'),
                   wide_frames=status.get('wide_lane_frames'), wide_baseline_m=status.get('wide_lane_baseline_m'),
                   wide_baseline_frames=status.get('wide_lane_baseline_frames'),
@@ -454,6 +456,7 @@ def main():
       junction_inputs_valid = (onroad and healthy and 0 <= now-sm.logMonoTime['frogpilotCarState']*1e-9 <= .25 and
                                cs.canValid and not cs.standstill and 5. <= cs.vEgo <= 45. and position(sm, now) is not None)
       if not junction_inputs_valid:
+        junctions.reset_fork()
         junction = None
       elif tick % 5 == 0:
         junction = junctions.update(sm, cs, now)
@@ -469,6 +472,7 @@ def main():
           if flag_time is not None:
             sample['user_flag_ns'] = flag_time
           sample['junction'] = junction
+          sample['offline_fork'] = junctions.status()
           sample['recovery'] = recovery
           if window is not None and 0 <= start - window['end_mono'] <= .15:
             sample['centering_shadow'] = window
@@ -504,6 +508,7 @@ def main():
           disk_budget_bytes=MAX_TOTAL_BYTES)
         health['junction_inputs_valid'] = bool(junction_inputs_valid)
         health['junction'] = junction
+        health['offline_fork'] = junctions.status()
         recovery = recovery_snapshot(params_memory, time.time()) if onroad and healthy else None
         health['centering_active'] = bool(recovery and recovery['trim'])
         health['shadow_enabled'] = shadow is not None

@@ -120,11 +120,27 @@ def route_hint(nav, speed):
 
 
 class Junctions:
+  # The first matched pair remains a control veto. Only a sustained,
+  # approaching map fork warrants an advisory on the driving display.
+  ENTER_REPORTS = 3
+  ENTER_SECONDS = 6.
+  HOLD_SECONDS = 8.
+
   def __init__(self):
     self.worker = ThreadPoolExecutor(max_workers=1)
     self.pending = self.graph = None
     self.retry = 0.
+    self.reset_fork()
+
+  def reset_fork(self):
     self.last_distance = self.last_time = None
+    self.matches = 0
+    self.show_fork = False
+    self.distance_error = None
+
+  def status(self):
+    return dict(reports=self.matches, visible=self.show_fork, distance_m=self.last_distance,
+                error_m=self.distance_error)
 
   def offline(self, pos, bearing, speed, now):
     if self.pending is not None and self.pending.done():
@@ -152,17 +168,34 @@ class Junctions:
   def hint(self, sm, cs, now):
     fix = position(sm, now)
     if not fix or not cs.canValid or not 5 <= cs.vEgo <= 45 or cs.standstill:
-      self.last_distance = None
+      self.reset_fork()
       return None
     nav = sm['navInstruction']
     if fresh(sm, 'navInstruction', now, 1.5) and nav.maneuverType:
-      self.last_distance = None
+      self.reset_fork()
       return route_hint(nav, cs.vEgo)
     distance = self.offline(*fix, cs.vEgo, now)
     prior, previous_time = self.last_distance, self.last_time
     self.last_distance, self.last_time = distance, now
-    if distance is None or prior is None or not 0 < now-previous_time <= 1.5:
+    if distance is None or not math.isfinite(distance) or distance < 0.:
+      self.reset_fork()
       return None
-    if abs(prior-distance-cs.vEgo*(now-previous_time)) > 8.:
+    if prior is None or not 0 < now-previous_time <= 1.5:
+      self.matches, self.show_fork, self.distance_error = 1, False, None
       return None
-    return dict(source='offline', kind='fork', side=None, distance_m=round(distance))
+    error = abs(prior-distance-cs.vEgo*(now-previous_time))
+    self.distance_error = round(error, 2)
+    if error > 8.:
+      self.matches, self.show_fork = 1, False
+      return None
+    # A weaker match may maintain a visible advisory. It cannot start
+    # one. Never keep a stale fork across a missed fix or a route change.
+    strong = distance < prior and error <= 5.
+    self.matches = min(self.ENTER_REPORTS, self.matches+1) if strong else 1
+    if self.show_fork:
+      self.show_fork = distance <= min(200., cs.vEgo*self.HOLD_SECONDS)
+    else:
+      self.show_fork = self.matches >= self.ENTER_REPORTS and distance <= min(150., cs.vEgo*self.ENTER_SECONDS)
+    # Only 'fork' is displayed. Both kinds veto a clear junction.
+    kind = 'fork' if self.show_fork else 'fork_candidate'
+    return dict(source='offline', kind=kind, side=None, distance_m=round(distance))

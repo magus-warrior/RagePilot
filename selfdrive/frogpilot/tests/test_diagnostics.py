@@ -85,10 +85,12 @@ class DiagnosticsTests(unittest.TestCase):
                   wide_lane_side='right', wide_lane_source='tug', wide_lane_opening=False, wide_lane_target_left_m=-.30,
                   wide_lane_min_gap_m=1.545, wide_lane_request_ticks=7, wide_lane_frames=13,
                   wide_lane_baseline_m=3.09, wide_lane_baseline_age_s=2., wide_lane_min_width_m=4.05,
-                  wide_lane_max_width_m=4.15, wide_lane_blocked_by=None, midpoint_city_bend_ticks=8)
+                  wide_lane_max_width_m=4.15, wide_lane_prompt_only=True, centering_junction_remaining_s=.7,
+                  wide_lane_blocked_by=None, midpoint_city_bend_ticks=8)
     params['ToadPilotSteeringStatus'] = json.dumps(status)
     snapshot = recovery_snapshot(params, 100.5)
     self.assertEqual((snapshot['gate'], snapshot['early_frames']), ('lane_offset', 0))
+    self.assertEqual((snapshot['wide_prompt_only'], snapshot['junction_clear_s']), (True, .7))
     self.assertEqual(snapshot['last_reset'], status['centering_last_reset'])
     self.assertEqual(snapshot['strong_early_ticks'], 5)
     self.assertEqual(snapshot['retained_ticks'], 4)

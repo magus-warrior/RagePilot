@@ -35,7 +35,7 @@ def measured_lane(width=3.09):
 @pytest.mark.parametrize('side', [-1, 1])
 def test_selected_reference_uses_each_marking_and_waits_for_a_stable_lane(side):
   r, m = measured_lane(), scene(side)
-  out = [step(r, m, i, side*75. if 30 <= i < 45 else 0.) for i in range(300)]
+  out = [step(r, m, i, side*75. if 45 <= i < 60 else 0.) for i in range(300)]
   assert out[:160] == [0.]*160
   assert 0. < -side*out[-1]*15**2 <= .060001
   assert max(abs(a-b) for a, b in zip(out, out[1:]))*15**2 <= .000451
@@ -44,13 +44,13 @@ def test_selected_reference_uses_each_marking_and_waits_for_a_stable_lane(side):
   assert r.status['wide_lane_source'] == 'tug'
   assert r.status['wide_lane_request_ticks'] == sum(bool(v) for v in out)
   # Preserve a comfortable gap the car already has on this side.
-  r, m = measured_lane(), scene(side, width=4.04, offset=side*.41, bias=-side*.41)
-  assert not any(step(r, m, i, side*75. if 30 <= i < 45 else 0.) for i in range(300))
+  r, m = measured_lane(), scene(side, width=4.08, offset=side*.41, bias=-side*.41)
+  assert not any(step(r, m, i, side*75. if 45 <= i < 60 else 0.) for i in range(300))
   assert r.status['wide_lane_target_left_m'] == pytest.approx(side*.41)
   # Inside the clearance reference, correct away from the preferred side.
   for offset in (.375, .48):
-    r, m = measured_lane(3.4), scene(side, width=4.01, offset=side*offset, bias=-side*offset)
-    out = [step(r, m, i, side*75. if 30 <= i < 45 else 0.) for i in range(300)]
+    r, m = measured_lane(3.4), scene(side, width=4.08, offset=side*offset, bias=-side*offset)
+    out = [step(r, m, i, side*75. if 45 <= i < 60 else 0.) for i in range(300)]
     assert side*out[-1] > 0.
 
 
@@ -204,7 +204,7 @@ def test_dominant_single_line_only_enforces_clearance_after_opening(side):
 def test_learned_gap_does_not_shrink_while_hanging_to_a_side(side):
   r = ModelPathRecovery()
   normal = scene(width=3.5)
-  wide = scene(width=4.1)
+  wide = scene(width=4.16)
   for i in range(125):
     assert step(r, normal, i) == 0.
   assert r.lane_width.width == pytest.approx(3.5)
@@ -218,8 +218,8 @@ def test_learned_gap_does_not_shrink_while_hanging_to_a_side(side):
   # No renewed approach when already on the selected reference.
   for i in range(1350, 1370):
     offset = side*.07*(1+(i-1350)//5)
-    step(r, scene(width=4.1, offset=offset, bias=-offset), i)
-  settled = scene(width=4.1, offset=.29*side, bias=-.29*side)
+    step(r, scene(width=4.16, offset=offset, bias=-offset), i)
+  settled = scene(width=4.16, offset=.29*side, bias=-.29*side)
   for i in range(1370, 1500):
     assert step(r, settled, i) == 0.
     assert r.status['wide_lane_target_left_m'] == pytest.approx(side*.30)
@@ -258,11 +258,13 @@ def test_far_width_instability_clears_a_live_choice_and_requires_another_tug():
   for i in range(250):
     value = step(r, m, i, 72. if 45 <= i < 60 else 0.)
   assert value < 0.
-  m = scene(width=4.1, opening=-.09)
+  m = scene(width=4.10, opening=-.09)
   for i in range(250, 500):
     assert not step(r, m, i)
     assert r.status['wide_lane_side'] is None
-    if i == 280:
+    if i == 260:
+      m = scene(width=4.10)
+    if i == 305:
       assert r.status['wide_lane_cue'] == 'choose'
 
 
@@ -287,7 +289,8 @@ def test_interrupted_prompt_cannot_renew_its_deadline(loss):
 
 
 @pytest.mark.parametrize('normal,new,expected', [(3.59, 3.8, False), (3.68, 3.82, False), (3.44, 3.8, False), (3.1, 3.99, False), (3.5, 4.09, False),
-                                                 (3.5, 4.10, True), (3.3, 4.01, True)])
+                                                 (3.5, 4.10, False), (3.3, 4.01, False), (3.39, 4.04, False),
+                                                 (3.5, 4.15, True), (3.4, 4.05, True)])
 def test_choice_requires_meaningful_widening_from_measured_lane(normal, new, expected):
   r = ModelPathRecovery()
   for i in range(130):
@@ -311,16 +314,16 @@ def test_maneuver_cannot_rearm_expired_choice(veto):
 
 
 @pytest.mark.parametrize('side', [-1, 1])
-@pytest.mark.parametrize('ordinary,wide,frames', [(3.5, 4.1, 13), (3.5, 4.1, 19), (3.55, 4.15, 24)])
+@pytest.mark.parametrize('ordinary,wide,frames', [(3.5, 4.15, 13), (3.5, 4.15, 19), (3.55, 4.2, 24)])
 def test_wide_reference_honors_the_ordinary_width_used_to_detect_the_transition(side, ordinary, wide, frames):
   r, normal, expanded = measured_lane(), scene(width=ordinary), scene(width=wide)
   for tick in range(frames*5):
     step(r, normal, tick)
   for tick in range(230):
-    step(r, expanded, frames*5+tick, side*75. if 30 <= tick < 45 else 0.)
+    step(r, expanded, frames*5+tick, side*75. if 45 <= tick < 60 else 0.)
   assert r.status['wide_lane_side'] == ('left' if side > 0 else 'right')
   assert r.status['wide_lane_min_gap_m'] == pytest.approx(ordinary*.5)
-  assert r.status['wide_lane_target_left_m'] == pytest.approx(side*(wide-ordinary)*.5)
+  assert r.status['wide_lane_target_left_m'] == pytest.approx(side*.30)
 
 
 @pytest.mark.parametrize('case', ['missing', 'expired', 'lane_change', 'junction', 'brake', 'distant', 'near', 'slight'])
@@ -356,8 +359,8 @@ def test_slight_width_change_keeps_ordinary_centering(side):
 
 @pytest.mark.parametrize('side', [-1, 1])
 @pytest.mark.parametrize('start,end,frames,offer', [
-  (3.1, 4.1, 100, True), (3.1, 4.1, 170, True), (3.5, 4.1, 60, True), (3.5, 4.1, 180, True),
-  (3.5, 4.09, 60, False), (3.5, 4.1, 240, False), (3.1, 3.99, 100, False)])
+  (3.1, 4.1, 100, True), (3.1, 4.1, 170, True), (3.5, 4.15, 60, True), (3.5, 4.15, 180, True),
+  (3.5, 4.09, 60, False), (3.5, 4.15, 240, False), (3.1, 3.99, 100, False)])
 def test_gradual_widening_keeps_the_pre_transition_lane_and_deadline(side, start, end, frames, offer):
   r = measured_lane(start)
   prompted = None
@@ -368,8 +371,8 @@ def test_gradual_widening_keeps_the_pre_transition_lane_and_deadline(side, start
     if r.status['wide_lane_cue'] == 'choose' and prompted is None:
       prompted = i
       assert r.status['wide_lane_baseline_m'] == pytest.approx(start)
-      assert r.status['wide_lane_frames'] >= 5 and r.status['wide_lane_blocked_by'] is None
-      assert width >= max(4., start+.6)-1e-6
+      assert r.status['wide_lane_frames'] >= 8 and r.status['wide_lane_blocked_by'] is None
+      assert width >= max(4.05, start+.65)-1e-6
     if prompted is None or not r.wide.ready:
       assert not request
   assert (prompted is not None) == offer
@@ -395,7 +398,7 @@ def test_wide_choice_uses_both_selected_probabilities_and_requires_fresh_evidenc
       m.laneLineStds[2] = .251
     result = step(r, m, tick, 75.*side if 135 <= tick < 150 else 0., confidence_pct=pct,
                   blinker=drop == 'signal' and tick == 83, clearance_allowed=drop != 'junction' or tick != 83)
-    if tick == 120:
+    if tick == 125:
       assert (r.wide.cue == 'choose') == (drop == 'none')
       assert r.wide.side == 0 and not result
       if drop in ('before', 'signal', 'junction'):
@@ -446,35 +449,35 @@ def test_new_stable_ordinary_width_replaces_the_previous_reference_before_a_smal
 @pytest.mark.parametrize('side', [-1, 1])
 def test_confirmed_prompt_survives_width_noise_but_restarts_steering_evidence(side):
   r = measured_lane(3.39)
-  for tick in range(90):
-    width = 3.94 if 30 <= tick < 85 else 4.03
-    value = step(r, scene(0, width), tick, 75. * side if 35 <= tick < 49 else 0.)
+  for tick in range(105):
+    width = 3.94 if 45 <= tick < 100 else 4.08
+    value = step(r, scene(0, width), tick, 75. * side if 50 <= tick < 64 else 0.)
     assert value == 0.
-    if 30 <= tick < 85:
+    if 45 <= tick < 100:
       assert r.status['wide_lane_prompt_only']
       assert not r.wide.ready and not r.wide.frames
       assert r.status['wide_lane_target_left_m'] == 0.
-    if tick == 33:
+    if tick == 48:
       assert r.wide.cue == 'choose'
   assert r.wide.side == side and len(r.wide.frames) == 1
-  for tick in range(90, 145):
+  for tick in range(105, 160):
     assert step(r, scene(0, 4.03), tick) == 0.
     assert not r.wide.ready
-  step(r, scene(0, 4.03), 145)
+  step(r, scene(0, 4.03), 160)
   assert r.wide.ready
-  step(r, scene(0, 3.94), 150)
+  step(r, scene(0, 3.94), 165)
   assert not r.wide.side and not r.wide.ready
 
 
 @pytest.mark.parametrize('case', ['expired', 'no_offer', 'opening', 'clearance', 'weak', 'narrow', 'skipped'])
 def test_width_recheck_cannot_create_or_extend_permission(case):
   r = measured_lane(3.39)
-  for tick in range(30):
-    step(r, scene(0, 3.94 if case == 'no_offer' else 4.03), tick)
+  for tick in range(45):
+    step(r, scene(0, 3.94 if case == 'no_offer' else 4.08), tick)
   if case != 'no_offer':
     assert r.wide.cue == 'choose'
-  for tick in range(30, 100 if case == 'expired' else 36):
-    if case == 'skipped' and tick < 35:
+  for tick in range(45, 115 if case == 'expired' else 51):
+    if case == 'skipped' and tick < 50:
       continue
     m = scene(1 if case == 'weak' else 0, 3.82 if case == 'narrow' else 3.94,
               opening=.20 if case == 'opening' else 0.)
@@ -493,3 +496,19 @@ def test_relearn_settled_narrowing_after_clearance_reset(delta, learned):
   assert (r.wide.ordinary_stamp is not None) == learned
   if learned:
     assert 3.37 <= r.wide.ordinary_width <= 3.41
+
+
+def test_brief_widening_never_opens_and_confirmed_lane_has_separate_exit_threshold():
+  r = measured_lane(3.39)
+  for tick in range(180):
+    width = 4.04 if tick % 35 < 5 else 4.08
+    assert not step(r, scene(width=width), tick)
+    assert r.wide.cue is None and not r.wide.side
+  for tick in range(180, 230):
+    step(r, scene(width=4.08), tick)
+  assert r.wide.cue == 'choose'
+  opened = r.wide.opened
+  for tick in range(230, 275):
+    step(r, scene(width=4.02), tick)
+    assert r.wide.cue == 'choose' and r.wide.opened == opened
+  assert not step(r, scene(width=3.7), 275) and r.wide.cue is None

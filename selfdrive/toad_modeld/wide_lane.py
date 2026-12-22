@@ -21,6 +21,11 @@ class WideLaneChoice:
   MAX_APPROACH_M = .30
   WINDOW_S = 3.
   FRAME_COUNT = 13
+  # Require more evidence to start an offer than to keep one open.
+  OFFER_WIDTH_M = 4.05
+  OFFER_WIDENING_M = .65
+  OFFER_FRAMES = 8
+  OFFER_SECONDS = .35
   MIN_WIDTH_M = 4.
   MIN_WIDENING_M = .60
   MAX_BASELINE_AGE_S = 10.
@@ -147,7 +152,7 @@ class WideLaneChoice:
     narrowest = min(row.min_width for _, _, row in self.frames)
     if widest - narrowest > .15:
       return False
-    if self.opened is None and len(self.frames) >= 5 and stamp-self.first >= .20-1e-6:
+    if self.opened is None and len(self.frames) >= self.OFFER_FRAMES and stamp-self.first >= self.OFFER_SECONDS-1e-6:
       if self.offer_start is None:
         self.offer_start = self.previous
       if 0. <= self.previous-self.offer_start <= self.WINDOW_S:
@@ -167,7 +172,10 @@ class WideLaneChoice:
         self.ordinary_stamp = None
     evidence = geometry.wide
     recent = self.ordinary_stamp is not None and 0. <= stamp-self.ordinary_stamp <= self.MAX_BASELINE_AGE_S
-    # Brief fluctuations after five confirmed frames can close a prompt
+    entering = self.opened is None
+    min_width = self.OFFER_WIDTH_M if entering else self.MIN_WIDTH_M
+    growth = self.OFFER_WIDENING_M if entering else self.MIN_WIDENING_M
+    # Brief fluctuations after entry can close a prompt
     # between display updates. Never start a prompt, retain an active
     # reference or extend the original deadline on narrower measurements.
     hold = (self.opened is not None and self.last_wide is not None and recent and not (self.selected and self.ready)
@@ -187,9 +195,9 @@ class WideLaneChoice:
       reason = 'geometry'
     elif not self.selected and not recent:
       reason = 'baseline_missing' if self.ordinary_stamp is None else 'baseline_expired'
-    elif not self.MIN_WIDTH_M <= evidence.min_width <= evidence.max_width <= 4.2:
+    elif not min_width <= evidence.min_width <= evidence.max_width <= 4.2:
       reason = 'width'
-    elif evidence.min_width < self.ordinary_width + self.MIN_WIDENING_M - 1e-6:
+    elif evidence.min_width < self.ordinary_width + growth - 1e-6:
       reason = 'widening'
     if hold and reason in ('width', 'widening'):
       reason, prompt_only = None, True
