@@ -61,7 +61,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 44
+  VERSION = 45
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -531,6 +531,15 @@ class PathRecovery:
           step -= withheld
           self.midpoint_advance -= withheld
           self.midpoint_check['advance_mps2'] = round(self.midpoint_advance * obs.speed**2, 6)
+    # A confirmed city drift can spend most of the available time
+    # building trim. Advance only the first half of the normal allowance
+    # while both boundaries and the path still support the same return.
+    if (obs.midpoint and obs.verified_frame and not (self.path_fallback or self.city_paced or self.rechecked_width
+                                                     or outside or bend or obs.traffic_centering or obs.wide_target_left_m)
+        and 12. <= obs.speed < 22. and obs.confidence >= .95 and obs.path_consistent and path_agrees
+        and 2.7 <= obs.lane_width <= 3.6 and 0. < dt <= .015 and lane_error >= .075 and closing_distance < .03
+        and 0. < direction*self.trim < direction*target):
+      step = max(step, min(3.*accel_rate*dt, .5*self.MAX_LAT_ACCEL/obs.speed**2 - abs(self.trim)))
     self.trim += max(-step, min(step, target-self.trim))
     self.trim = max(-bound, min(bound, self.trim))
     if aim is not None:
@@ -1122,7 +1131,7 @@ class ModelPathRecovery:
     self.line_rise = False
     self.line_rise_speed = None
     self.slow_release_ticks = 0
-    self.city_ready = self.city_bend = False
+    self.city_ready = self.city_bend = self.paired_rise = False
     self.city_bend_ticks = 0
     self.city_rise_ticks = self.city_release_ticks = 0
     self.previous_stamp = None
@@ -1676,11 +1685,20 @@ class ModelPathRecovery:
       self.recovery.city_paced = False
     demand = abs(curvature + trim) * speed**2
     self.city_bend = demand > .25
-    self.city_ready = (self.feedback.midpoint_active and 12. <= speed < 22. and clearance_allowed
+    # An ordinary two-line correction may continue through a side
+    # warning. Bound only its increases to the packet Toyota can return.
+    # This path has no authority to acquire a side or hold a release.
+    paired_rise = (ordinary_pair and geometry.confidence >= .95 and demand <= .25
+                   and geometry.lane_offset * geometry.lane_slope >= 0.
+                   and geometry.lane_offset * trim > 0. and geometry.lane_offset * geometry.path_bias < 0.
+                   and 2.7 <= geometry.lane_width <= 3.6 and abs(geometry.lane_offset) >= .10
+                   and abs(geometry.path_bias) >= .08 and len(samples) >= 8)
+    self.city_ready = (self.feedback.midpoint_active and 12. <= speed < 22. and (clearance_allowed or paired_rise)
                        and not (limited or paused or geometry.wide) and matched_output and self.feedback.fresh_return
                        and self.feedback.previous_exact and geometry.confidence >= .90
                        and self.corridor_condition == 'consistent' and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
                        and demand <= .50)
+    self.paired_rise = self.city_ready and paired_rise
     # Only taper an established correction for a modest offset. Leave
     # larger drifts on their normal response. Require eight strong frames
     # and fresh, exact feedback for each candidate release.
@@ -1778,7 +1796,7 @@ class ModelPathRecovery:
         self.recovery.release_cap = (.5 * abs(self.recovery.trim), f.checked_at + self.recovery.CONFIRM_SECONDS)
       self.slow_release_ticks += 1
       return achievable / scale
-    if self.city_bend:
+    if self.city_bend or self.paired_rise:
       # Never delay an unwind. Check the exact motor-limited packet before
       # reducing an increase, using the same motor sample as the pending check.
       if (requested * self.geometry.lane_offset >= 0 or delta < limits.STEER_DELTA_UP or
@@ -1796,5 +1814,8 @@ class ModelPathRecovery:
       self.city_release_ticks += 1
     else:
       return steer
-    self.recovery.city_paced = True
+    # Matching an increase during a warning must not latch the lower
+    # acceleration ceiling after the warning clears.
+    if not self.paired_rise:
+      self.recovery.city_paced = True
     return math.copysign(magnitude / scale, steer)

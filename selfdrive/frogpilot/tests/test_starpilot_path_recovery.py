@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 44
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 45
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2695,3 +2695,103 @@ def test_slow_drift_only_preserves_existing_curvature_and_releases_on_return_hea
   values = [side*paired_step(r, m, i, speed=10., lane_first=True) for i in range(120, 190)]
   assert values[-1] == 0.
   assert all(0. <= b <= a for a, b in zip([value]+values, values))
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('veto', ['none', 'driver', 'turn', 'stale', 'weak', 'unpaired', 'lane_change', 'brake', 'speed',
+                                  'unknown', 'gas', 'blocked', 'wrong_sign', 'release', 'reverse', 'motor'])
+def test_ordinary_warning_matches_only_a_returnable_centering_increase(side, veto):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  from openpilot.selfdrive.car import apply_meas_steer_torque_limits
+
+  r, m = ModelPathRecovery(), model(offset=side*.22, path_bias=-side*.18)
+  args = dict(speed=15., lane_first=True, clearance_allowed=False, midpoint_allowed=True)
+  for i in range(90):
+    paired_step(r, m, i, **args)
+  assert r.paired_rise and r.status['centering_midpoint_check']['side_warning']
+  if veto == 'driver': args['override'] = True
+  if veto == 'turn': args['curvature'] = .003
+  if veto == 'stale': args['model_time'] = 8.
+  if veto == 'weak': m.laneLineProbs[1] = .94
+  if veto == 'unpaired': args['error'] = 1
+  if veto == 'lane_change': m.meta.laneChangeState = 'laneChangeStarting'
+  if veto == 'brake': args['active'] = False
+  if veto == 'speed': args['speed'] = 22.
+  if veto == 'unknown': args['midpoint_allowed'] = False
+  if veto == 'gas': args['lane_first'] = False
+  if veto == 'blocked': args['blocked'] = True
+  paired_step(r, m, 90, **args)
+  direction = side if veto == 'wrong_sign' else -side
+  previous = direction*150
+  requested = direction*{'release': 120, 'reverse': -185}.get(veto, 185)
+  r.feedback.latest = (10.9, previous/1500.)
+  r.feedback.returned_can = previous
+  if veto == "motor":
+    r.feedback.latest = (10.9, direction*345/1500.)
+    r.feedback.returned_can, requested = direction*345, direction*375
+  motor = -direction*600 if veto == 'motor' else 0.
+  result = r.pace_city_request(requested/1500., motor, city_limits())
+  if veto == 'none':
+    assert round(1500*result) == direction*165 == apply_meas_steer_torque_limits(requested, previous, motor, city_limits())
+    assert abs(result) < abs(requested/1500.)
+  else:
+    assert result == requested/1500.
+  assert not r.recovery.city_paced
+  assert r.pace_city_request(requested/1500., motor, city_limits()) == requested/1500.
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('case', ['drift', 'return', 'poor', 'slow', 'fast', 'disagree'])
+def test_city_drift_advances_only_confirmed_initial_growth(side, case):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  v = {'slow': 11.9, 'fast': 22.}.get(case, 15.)
+  m = model(offset=side*.24, path_bias=side*(.18 if case == 'disagree' else -.18),
+            slope=-side*.006 if case == 'return' else 0.)
+  if case == 'poor': m.laneLineProbs[2] = .94
+  r = ModelPathRecovery()
+  a = [v**2*side*paired_step(r, m, i, speed=v, lane_first=True) for i in range(160)]
+  assert max(a[:35]) == 0.
+  assert max(a) <= PathRecovery.MAX_LAT_ACCEL + 1e-6
+  if case == 'drift':
+    assert .051 < a[80] <= .063
+    assert max(b-x for x,b in zip(a,a[1:])) <= 3.*PathRecovery.LAT_ACCEL_RATE*.01 + 1e-7
+    assert max(b-x for x,b in zip(a,a[1:]) if x >= .06) <= PathRecovery.LAT_ACCEL_RATE*.01 + 1e-7
+  else:
+    assert a[80] < .04
+  assert paired_step(r, m, 160, speed=v, lane_first=True, override=True) == 0.
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_returnable_rise_tracks_six_full_steps_and_drops_on_driver_input(sign):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+
+  r = ModelPathRecovery()
+  m = model(offset=-sign*.205, path_bias=sign*.214, slope=-sign*.002)
+  args = dict(speed=15., lane_first=True, clearance_allowed=False, midpoint_allowed=True)
+  for i in range(90):
+    paired_step(r, m, i, **args)
+  f = r.feedback
+  previous = sign*274
+  f.latest, f.returned_can = (10.886, previous/1500.), previous
+  for i in range(90, 96):
+    now = 10.005 + i*.01
+    request = r.pace_city_request(sign*370/1500., sign*300, city_limits())
+    assert round(request*1500.) == previous + sign*15
+    f.record(now-.009, request, True)
+    limited, paired, aligned = f.check(camry_packet(previous), now-.004, now, True, True)
+    assert not limited and paired and aligned
+    result = strong_step(r, m, i, limited=limited, matched_output=paired, **args)
+    assert result*sign < 0 and r.paired_rise
+    previous = round(request*1500.)
+  assert previous == sign*364
+  assert strong_step(r, m, 96, override=True, **args) == 0.
+  assert r.pace_city_request(sign*.30, sign*300, city_limits()) == sign*.30
+
+
+def test_side_warning_does_not_pace_when_lane_heading_already_returns():
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  r, m = ModelPathRecovery(), model(offset=.22, path_bias=-.18, slope=-.001)
+  for i in range(90):
+    paired_step(r, m, i, speed=15., lane_first=True, clearance_allowed=False, midpoint_allowed=True)
+  assert r.status['centering_midpoint_check']['side_warning']
+  assert not r.paired_rise
