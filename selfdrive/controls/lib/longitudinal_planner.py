@@ -441,6 +441,24 @@ def rolling_surplus(leads, speed, follow, planned, measured, model_accel):
   return pickup, easing
 
 
+def opening_coast_weight(leads, speed, planned, measured, model_accel):
+  """Release mild residual braking on a verified pullaway. No positive boost."""
+  if not (10. < speed < 18. and -.30 <= planned < 0. and -.5 < measured < -.2 and .05 < model_accel < 1.5):
+    return 0.
+  weight = min(interp(speed, [10., 11., 17., 18.], [0., 1., 1., 0.]), interp(model_accel, [.05, .25], [0., 1.]))
+  for lead in leads:
+    if (freeway_radar_track(lead) is None or lead.radarTrackId != leads[0].radarTrackId
+        or not traffic_radar_match(lead, leads[0], speed) or not 0. < lead.aLeadK < 1.5):
+      return 0.
+    motion = min(lead.vRel, lead.vLead - speed)
+    # Allow at most two seconds of measured opening, capped at one
+    # metre. Never credit a forecast acceleration or reduce headway.
+    room = lead.dRel - speed - STOP_DISTANCE + min(1., 2. * motion)
+    weight = min(weight, interp(motion, [.2, .5, 2., 3.], [0., 1., 1., 0.]),
+                 interp(lead.aLeadK, [0., .15], [0., 1.]), clip(room / .5, 0., 1.))
+  return weight
+
+
 def rolling_opening_weight(leads, speed, follow, cruise):
   """Scale the pickup gain by StarPilot's tracked-lead bias, after rolling_surplus validates the returns."""
   if not 12. <= speed < 22. or not leads[0].status:
@@ -843,6 +861,7 @@ class LongitudinalPlanner:
     self.rolling_radar = None
     self.freeway_radar = None
     self.surplus_radar = None
+    self.opening_coast = None
     self.traffic_radar = None
     self.traffic_preview = (0., 0.)
     self.traffic_recovery = 0.
@@ -1326,6 +1345,8 @@ class LongitudinalPlanner:
     # sustained surplus to ease the cost of changing an existing plan.
     # Never modify measured obstacles, stop constraints or cruise speed.
     prior, self.surplus_radar = self.surplus_radar, None
+    recovery = 0.
+    coast, self.opening_coast = self.opening_coast, None
     if (radar_follow and controls.personality == log.LongitudinalPersonality.aggressive and controls.enabled
         and controls.longControlState == LongCtrlState.pid and self.allow_throttle and not cs.steeringPressed
         and not sm['frogpilotCarState'].forceCoast and not sm['radarState'].radarErrors
@@ -1338,6 +1359,14 @@ class LongitudinalPlanner:
         leads = self.lead_one, self.lead_two
         tracks = tuple(freeway_radar_track(lead) for lead in leads)
         tracking_speed = max(v_ego, self.v_desired_filter.x)
+        if (fp.tFollow == 1. and 0. <= fp.trafficModeBlend < 1. and not controls.forceDecel
+            and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)
+            and len(model.position.x) == ModelConstants.IDX_N and model.position.x[-1] >= 6. * tracking_speed):
+          weight = opening_coast_weight(leads, tracking_speed, self.a_desired, cs.aEgo, model.action.desiredAcceleration)
+          if weight > 0.:
+            self.opening_coast = radar_time, tracks, weight, leads[0].dRel
+            if coast and coast[1] == tracks and 0 < radar_time - coast[0] <= 100_000_000 and leads[0].dRel > coast[3]:
+              recovery = min(weight, coast[2])
         pickup, easing = rolling_surplus(leads, tracking_speed, mpc_headway,
                                         self.a_desired, cs.aEgo, model.action.desiredAcceleration)
         if traffic_blend or sm['frogpilotCarState'].trafficMode:
@@ -1384,6 +1413,16 @@ class LongitudinalPlanner:
 
     ramp_fraction = 1.0 - immediate_target / traffic_braking_target if traffic_braking_target < 0.0 else 0.0
     self.traffic_coast_preview = False
+    if recovery > 0.:
+      # Release only the negative portion of a rising plan. Leave the
+      # current node and every positive reference unchanged.
+      history = self.mpc.prev_a
+      window = (T_IDXS_MPC > 0.) & (T_IDXS_MPC < 1.)
+      if np.all(np.diff(history[T_IDXS_MPC <= 1.]) >= 0.):
+        advance = recovery * np.where(window, np.clip(-history, 0., .10), 0.)
+        if np.any(advance > 0.):
+          self.mpc.prev_a = history + advance
+          release_weight = 0.
     if (self.traffic_recovery > 0. and rolling_follow and traffic_blend == 1. and self.allow_throttle
         and traffic_braking_target == 0. and self.model_accel_limits[1] > 0.
         and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)):

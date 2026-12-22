@@ -545,3 +545,60 @@ def test_traffic_coast_preview_cannot_cross_zero_or_change_the_solution(tmp_path
     assert out.aTarget == pytest.approx(original, abs=1e-5)
   assert out.shouldStop == stopping
   np.testing.assert_array_equal(p.mpc.prev_a, history)
+
+
+@pytest.mark.parametrize("case", ["opening", "first", "first_or_changed", "stale", "duplicate", "coast", "driver", "brake",
+                                  "signal", "stop", "red", "short", "lead_brake", "weak", "model_brake", "standard",
+                                  "relaxed", "full_traffic", "not_rising", "short_path", "gas", "inactive", "coasting", "narrowing"])
+def test_aggressive_coast_releases_only_negative_history(tmp_path, monkeypatch, case):
+  p, sm, flags = traffic_inputs(tmp_path, speed=11.8, gap=18.7, relative=1., accel=-.26)
+  cs, model, fp, radar = (sm[k] for k in ('carState', 'modelV2', 'frogpilotPlan', 'radarState'))
+  fp.trafficModeBlend = .55
+  model.action.desiredAcceleration = .36
+  model.position.x = [i*4. for i in range(33)]
+  for lead in (radar.leadOne, radar.leadTwo):
+    lead.aLeadK = .45
+  plan(p, sm, flags, monkeypatch, 0)
+  if case == 'first': p.opening_coast = None
+  cs.aEgo = -.15 if case == 'coasting' else -.28
+  for lead in (radar.leadOne, radar.leadTwo):
+    lead.dRel += -.05 if case == 'narrowing' else .05
+  if case == 'first_or_changed':
+    for lead in (radar.leadOne, radar.leadTwo):
+      lead.radarTrackId += 1
+  if case == 'coast': sm['frogpilotCarState'].forceCoast = True
+  if case == 'driver': cs.steeringPressed = True
+  if case == 'brake': cs.brakePressed = True
+  if case == 'gas': cs.gasPressed = True
+  if case == 'inactive': sm['carControl'].longActive = False
+  if case == 'signal': cs.rightBlinker = True
+  if case == 'stop': model.action.shouldStop = True
+  if case == 'red': fp.redLight = True
+  if case == 'short': radar.leadOne.dRel = radar.leadTwo.dRel = 15.
+  if case == 'lead_brake': radar.leadTwo.aLeadK = -.3
+  if case == 'weak': radar.leadTwo.modelProb = .89
+  if case == 'model_brake': model.action.desiredAcceleration = -.1
+  if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+  if case == 'full_traffic': fp.trafficModeBlend = 1.
+  if case == 'short_path': model.position.x = [i for i in range(33)]
+  p.a_desired = -.12
+  times = lp.T_IDXS_MPC
+  before = -.12 + (-.2 if case == 'not_rising' else .20) * times
+  p.mpc.prev_a = before.copy()
+  saved = []
+  orig = p.mpc.update
+
+  def capture(*args, **kwargs):
+    saved.append(p.mpc.prev_a.copy())
+    return orig(*args, **kwargs)
+
+  monkeypatch.setattr(p.mpc, 'update', capture)
+  plan(p, sm, flags, monkeypatch, {'duplicate': 0, 'stale': 3}.get(case, 1))
+  if case == 'opening':
+    assert np.any(saved[0] > before)
+    assert np.all(saved[0] >= before)
+    assert np.all(saved[0] <= np.maximum(before, 0.))
+    assert np.all(saved[0][times >= 1.] == before[times >= 1.])
+    assert saved[0][0] == before[0]
+  else:
+    np.testing.assert_array_equal(saved[0], before)
