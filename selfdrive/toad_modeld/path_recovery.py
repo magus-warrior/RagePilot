@@ -57,10 +57,11 @@ class Observation:
   path_consistent: bool = False
   measured_midpoint: bool = False
   forward_midpoint: float | None = None
+  slow_drift: bool = False
 
 
 class PathRecovery:
-  VERSION = 43
+  VERSION = 44
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -73,6 +74,9 @@ class PathRecovery:
   # Tightening needs independent support from each boundary.
   MAX_UNWIND_CURVATURE = .004
   MAX_UNWIND_LAT_ACCEL = 1.5
+  # Only an existing verified two-line correction may cross the
+  # acquisition boundary. Never acquire a lane from a large displacement.
+  CONTINUATION_LIMIT_M = .65
   MAX_LAT_ACCEL = .12
   HIGHWAY_MIDPOINT_ACCEL = .045
   PACED_CITY_ACCEL = .035
@@ -221,6 +225,9 @@ class PathRecovery:
     dt = 0. if self.previous_time is None else obs.now - self.previous_time
     self.previous_time = obs.now
     self.gate = None
+    continuing = (obs.slow_drift and obs.midpoint and self.midpoint and self.confirmed
+                  and not obs.evidence_only and self.trim * obs.lane_offset > 0.)
+    limit_m = self.CONTINUATION_LIMIT_M if continuing else .50
     if not all(math.isfinite(v) for v in values):
       self.gate = 'invalid_input'
     elif not obs.geometry_valid:
@@ -238,9 +245,9 @@ class PathRecovery:
       self.gate = 'lane_quality'
     elif not self.turn_allowed(obs.curvature, obs.speed, obs.lane_offset, obs.lane_curvature) and not obs.outside_margin > 0.:
       self.gate = 'turn'
-    elif abs(obs.lane_offset) > .5:
+    elif abs(obs.lane_offset) > limit_m:
       self.gate = 'lane_offset'
-    elif abs(obs.path_bias) > .5:
+    elif abs(obs.path_bias) > limit_m:
       self.gate = 'path_bias'
     if self.gate:
       self.reset()
@@ -449,6 +456,14 @@ class PathRecovery:
     # Use the existing ramp to avoid a step when the ceiling changes.
     if (self.city_paced or self.rechecked_width) and obs.midpoint and 12. <= obs.speed < 22. and abs(obs.curvature)*obs.speed**2 <= .50:
       target = direction * min(abs(target), self.PACED_CITY_ACCEL / obs.speed**2)
+    if continuing:
+      # Continue the correction already in progress without building
+      # extra curvature beyond the normal acquisition range. Wind it
+      # down as soon as heading projects a return to the lane.
+      target = direction * min(abs(target), abs(self.trim), self.PACED_CITY_ACCEL / obs.speed**2)
+      if closing_distance >= self.PATH_RELEASE_BAND_M:
+        target = 0.
+      self.midpoint_check['slow_drift'] = True
     # After an achievable low-speed release, wind down the existing
     # correction with the normal ramp. Let it grow normally again after
     # one confirmation window, even on a long uninterrupted approach.
@@ -567,6 +582,7 @@ class LaneGeometry:
   max_width_m: float | None = None
   near_lines: tuple[float, float] | None = None
   forward_midpoint: float | None = None
+  slow_drift: bool = False
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
@@ -688,11 +704,17 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
     # positions of both lines still determine the midpoint.
     asymmetric = (confidence < .90 and stable_width and
                   any(prob >= .90 and std <= .18 for prob, std in zip(probabilities, uncertainty)))
-    clear_midpoint = ((max(uncertainty) <= (.25 if stable_width else .20) or asymmetric) and
-                      min(widths) >= 2.7 and max(widths) <= 3.85 and spread <= .15 and
-                      abs(slope) <= .04 and max_bias <= .50 and
+    midpoint_shape = ((max(uncertainty) <= (.25 if stable_width else .20) or asymmetric) and
+                      min(widths) >= 2.7 and max(widths) <= 3.85 and spread <= .15 and abs(slope) <= .04 and
                       not any(b*offset > 0. and abs(b) > PathRecovery.DEAD_BAND_M for b in biases) and
                       abs(centers[-1] - (offset-camera_offset + lookahead*(slope+quadratic*lookahead))) <= .25)
+    clear_midpoint = midpoint_shape and max_bias <= .50
+    # Require independent agreement at 5 m, 10 m and preview. An opening,
+    # a crossing path or a distant reference cannot use this measurement.
+    slow_drift = (midpoint_shape and stable_shape and stable_width and confidence >= .95
+                  and 5. <= speed < 12. and .50 < abs(offset) <= PathRecovery.CONTINUATION_LIMIT_M
+                  and max_bias <= PathRecovery.CONTINUATION_LIMIT_M and all(b*offset < 0. for b in biases)
+                  and min(-boundaries[0][0], boundaries[0][1]) >= 1.)
     if (strong and stable_shape) or clear_midpoint:
       # Use the same 0–10 m fit independently on each boundary.
       def boundary_curvature(side):
@@ -703,7 +725,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
       curves = (boundary_curvature(0), boundary_curvature(1))
     return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
                         strong and stable_shape, stable_shape, curves, parallel, clear_midpoint, max_bias <= 1e-6,
-                        min(widths), max(widths), boundaries[0], centers[-1]+camera_offset)
+                        min(widths), max(widths), boundaries[0], centers[-1]+camera_offset, slow_drift)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
@@ -1219,10 +1241,23 @@ class ModelPathRecovery:
                      and 5. <= speed <= 35. and geometry.wide is None and geometry.confidence >= .90
                      and geometry.clear_midpoint and self.corridor_condition == 'consistent'
                      and not (self.wide.opened or self.wide.selected))
+    # A confirmed low-speed drift can continue only on fresh paired
+    # feedback and an uninterrupted sequence of the same two boundaries.
+    history_samples = self.recovery.midpoint_samples
+    slow_drift = (geometry.slow_drift and self.recovery.midpoint and self.recovery.confirmed
+                  and clearance_allowed and not (traffic_centering or limited or geometry.wide) and self.wide.opened is None
+                  and 5. <= speed < 12. and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE
+                  and self.corridor_condition == 'consistent' and matched_output and self.feedback.previous_exact
+                  and self.feedback.fresh_return and len(history_samples) >= 8 and 0. <= now-model_time <= .075
+                  and self.recovery.previous_frame is not None and 0 <= frame-self.recovery.previous_frame <= 1
+                  and 0. <= model_time-history_samples[-1][0] <= .10
+                  and abs(geometry.lane_offset-history_samples[-1][1]) <= .05
+                  and all(row[3] >= .95 and abs(row[2]-geometry.lane_width) <= .10
+                          and row[1]*geometry.lane_offset > 0. for row in list(history_samples)[-8:]))
     midpoint = (lane_first and conditional and enabled and active and fresh and driver_time is not None
                 and (clearance_allowed or traffic_centering or ordinary_pair) and 2. <= speed <= 35.
                 and not (override or blinker or lane_change or turning or self.wide.side or self.wide.direction or self.wide_target)
-                and geometry.clear_midpoint and not (geometry.wide and geometry.wide.opening)
+                and (geometry.clear_midpoint or slow_drift) and not (geometry.wide and geometry.wide.opening)
                 and self.corridor_condition in ('consistent', 'path_crossing') and 0. <= now-model_time <= .10
                 and PathRecovery.turn_allowed(curvature, speed, geometry.lane_offset, geometry.lane_curvature))
     if midpoint and (abs(curvature) > PathRecovery.MAX_BASE_CURVATURE or abs(curvature)*speed**2 > .50):
@@ -1439,7 +1474,8 @@ class ModelPathRecovery:
       active=active and (not (limited or tracking_gap) or paused),
       override=override or choosing, evidence_only=paused,
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
-      highway_bias=highway_bias, midpoint=midpoint, path_consistent=self.corridor_condition == 'consistent',
+      highway_bias=highway_bias, midpoint=midpoint, slow_drift=slow_drift and not margin,
+      path_consistent=self.corridor_condition == 'consistent',
       traffic_centering=traffic_centering, early_allowed=(traffic_centering or clearance_allowed) and matched_output,
       measured_midpoint=(geometry.strong_corridor and self.feedback.fresh_return and
                          (persistent or (strong_confirmed and geometry.confidence >= .90

@@ -370,7 +370,7 @@ def test_weak_path_bias_cannot_start_a_new_recovery():
 
 def test_wrapper_publishes_recovery_version_and_confirmation():
   recovery, _, _, _ = exercise_wrapper()
-  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 43
+  assert recovery.status['path_recovery_version'] == PathRecovery.VERSION == 44
   assert recovery.status['path_recovery_confirmed'] is True
 
 
@@ -2621,3 +2621,77 @@ def test_same_confirmed_lane_yields_same_request_for_different_opposing_turns(si
     results.append(side*value*27.**2)
     assert results[-1] == pytest.approx(side*r.recovery.midpoint_check['lane_goal_mps2'], abs=1e-5)
   assert results[0] == pytest.approx(results[1]) and results[0] > 0.
+
+
+def slow_drift_tick(recovery, tick, side=1., offset=.42, **kwargs):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  m = model(offset=side*offset, path_bias=-side*(offset-.04))
+  m.laneLineProbs[1] = kwargs.pop('confidence', .99)
+  m.laneLineStds[2] = kwargs.pop('uncertainty', .08)
+  if kwargs.pop('opening', False):
+    m.laneLines[2].y = [y + x*.025 for x, y in zip(m.laneLines[2].x, m.laneLines[2].y)]
+  if kwargs.pop('changing', False):
+    m.meta.laneChangeState = 'laneChangeStarting'
+  if kwargs.pop('crossing', False):
+    m.position.y = [side*.75]*len(m.position.x)
+  return paired_step(recovery, m, tick, lane_first=True, speed=kwargs.pop('speed', 10.), **kwargs)
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_confirmed_slow_drift_continues_over_half_meter_only_with_two_strong_boundaries(side):
+  r = ModelPathRecovery()
+  values = []
+  for i in range(135):
+    offset = min(.60, .42 + max(0, i//5-12)*.02)
+    values.append(side*slow_drift_tick(r, i, side, offset))
+  assert max(values[:35]) == 0.
+  assert 0. < min(values[40:]) <= max(values) <= PathRecovery.MAX_LAT_ACCEL/100.
+  assert r.status['centering_reference'] == 'midpoint'
+  assert r.status['wide_lane_side'] is None
+  assert r.status['centering_midpoint_check']['frames'] >= 8
+  assert r.status['centering_midpoint_check']['slow_drift']
+  assert values[-1]*100 <= PathRecovery.PACED_CITY_ACCEL + 1e-6
+  assert slow_drift_tick(r, 135, side, .66) == 0.
+  assert all(slow_drift_tick(r, i, side, .56) == 0. for i in range(136, 260))
+
+
+@pytest.mark.parametrize('change', [
+  dict(override=True), dict(blinker=True), dict(changing=True), dict(active=False),
+  dict(conditional=False), dict(clearance_allowed=False, midpoint_allowed=True),
+  dict(confidence=.94), dict(uncertainty=.26), dict(opening=True), dict(crossing=True),
+  dict(error=1), dict(blocked=True), dict(valid=False), dict(model_time=10.),
+  dict(speed=12.), dict(speed=4.9), dict(speed=25.), dict(curvature=.002),
+])
+def test_slow_drift_drops_immediately_and_cannot_reacquire_outside_normal_range(change):
+  r = ModelPathRecovery()
+  for i in range(90):
+    trim = slow_drift_tick(r, i, offset=.42+max(0, i//5-12)*.02)
+  assert trim > 0.
+  assert slow_drift_tick(r, 90, offset=.54, **change) == change.get('curvature', 0.)
+  assert not any(slow_drift_tick(r, i, offset=.54) for i in range(91, 210))
+
+
+def test_slow_drift_cannot_bridge_a_jump_or_begin_beyond_acquisition_limit():
+  r = ModelPathRecovery()
+  assert not any(slow_drift_tick(r, i, offset=.54) for i in range(125))
+  for i in range(125, 225):
+    trim = slow_drift_tick(r, i)
+  assert trim > 0.
+  assert slow_drift_tick(r, 225, offset=.54) == 0.
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_slow_drift_only_preserves_existing_curvature_and_releases_on_return_heading(side):
+  from openpilot.selfdrive.frogpilot.tests.test_camry_v20 import paired_step
+  r = ModelPathRecovery()
+  for i in range(80):
+    value = side*slow_drift_tick(r, i, side, .48)
+  assert value > 0.
+  for i in range(80, 120):
+    previous = value
+    value = side*slow_drift_tick(r, i, side, .52)
+    assert 0. < value <= previous
+  m = model(offset=side*.52, path_bias=-side*.48, slope=-side*.006)
+  values = [side*paired_step(r, m, i, speed=10., lane_first=True) for i in range(120, 190)]
+  assert values[-1] == 0.
+  assert all(0. <= b <= a for a, b in zip([value]+values, values))
