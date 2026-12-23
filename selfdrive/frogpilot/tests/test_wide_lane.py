@@ -2,7 +2,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
+from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, SteadyCentering
 
 
 def scene(side=1, width=4.10, opening=0., offset=0., bias=0.):
@@ -36,16 +36,20 @@ def measured_lane(width=3.09):
 def test_selected_reference_uses_each_marking_and_waits_for_a_stable_lane(side):
   r, m = measured_lane(), scene(side)
   out = [step(r, m, i, side*75. if 30 <= i < 45 else 0.) for i in range(300)]
-  assert out[:160] == [0.]*160
+  # Nothing moves before the tug is released and accepted.
+  assert out[:46] == [0.]*46
   assert 0. < -side*out[-1]*15**2 <= .060001
-  assert max(abs(a-b) for a, b in zip(out, out[1:]))*15**2 <= .000451
+  assert all(-side*v >= 0. for v in out)
+  assert max(abs(a-b) for a, b in zip(out, out[1:]))*15**2 <= SteadyCentering.RATE*.01 + 1e-9
   assert r.status['wide_lane_target_left_m'] == pytest.approx(side*.30)
   assert r.status['wide_lane_min_gap_m'] == pytest.approx(1.545)
   assert r.status['wide_lane_source'] == 'tug'
   assert r.status['wide_lane_request_ticks'] == sum(bool(v) for v in out)
   # Preserve a comfortable gap the car already has on this side.
   r, m = measured_lane(), scene(side, width=4.04, offset=side*.41, bias=-side*.41)
-  assert not any(step(r, m, i, side*75. if 30 <= i < 45 else 0.) for i in range(300))
+  out = [step(r, m, i, side*75. if 30 <= i < 45 else 0.) for i in range(300)]
+  # Without a choice the car heads for the midpoint. Once chosen, it stays put.
+  assert all(side*v >= 0. for v in out[:46]) and not any(out[46:])
   assert r.status['wide_lane_target_left_m'] == pytest.approx(side*.41)
   # Inside the clearance reference, correct away from the preferred side.
   for offset in (.375, .48):
@@ -66,8 +70,9 @@ def test_release_selects_over_the_stronger_line_and_holds_until_narrowing(side, 
       assert not value and r.status['wide_lane_source'] != 'tug'
     if i == 97:
       assert r.status['wide_lane_cue'] == ('left' if side > 0 else 'right')
-    if i < 200:
+    if i < 97:
       assert value == 0.
+    assert side*value <= 0.
   assert r.status['wide_lane_source'] == 'tug' and r.status['wide_lane_cue'] is None
   assert side*value < 0.
   assert step(r, scene(-side, width=3.5), 400) == 0.
@@ -89,8 +94,9 @@ def test_opening_never_prompts_or_carries_a_tug_into_a_stable_lane(side):
     value = step(r, m, i, side*72. if 245 <= i < 265 else 0.)
     if i == 240:
       assert r.status['wide_lane_cue'] == 'choose'
-    if i < 365:
+    if i < 265:
       assert value == 0.
+    assert side*value <= 0.
   assert side*value < 0. and r.status['wide_lane_source'] == 'tug'
 
 
@@ -137,7 +143,9 @@ def test_preference_never_survives_a_veto(reason):
     m.position.y[2] -= .1
     m.position.y[4] += .1
   if reason == 'jump': m = scene(0, offset=.2, bias=-.2)
-  assert step(r, m, 265 if reason == 'skip' else 260, **changes) == changes.get('curvature', 0.)
+  value = step(r, m, 265 if reason == 'skip' else 260, **changes) - changes.get('curvature', 0.)
+  # Ordinary centering may start toward the midpoint. Nothing remains toward the chosen side.
+  assert value == 0. or (reason == 'jump' and 0. < value*15**2 <= SteadyCentering.RATE*.01 + 1e-9)
   assert r.status['wide_lane_side'] is None and not r.status['wide_lane_target_left_m']
 
 
@@ -171,7 +179,7 @@ def test_dominant_single_line_only_enforces_clearance_after_opening(side):
   r = ModelPathRecovery()
   # Teach a normal lane width first so the widening veto is active.
   for i in range(130):
-    step(r, scene(width=3.10, offset=.05, bias=-.05), i)
+    step(r, scene(width=3.10, offset=.01, bias=-.01), i)
   assert r.lane_width.width == pytest.approx(3.10)
 
   def single(width, distance):
@@ -218,10 +226,12 @@ def test_learned_gap_does_not_shrink_while_hanging_to_a_side(side):
   # No renewed approach when already on the selected reference.
   for i in range(1350, 1370):
     offset = side*.07*(1+(i-1350)//5)
-    step(r, scene(width=4.1, offset=offset, bias=-offset), i)
+    held = abs(step(r, scene(width=4.1, offset=offset, bias=-offset), i))
   settled = scene(width=4.1, offset=.29*side, bias=-.29*side)
   for i in range(1370, 1500):
-    assert step(r, settled, i) == 0.
+    value = step(r, settled, i)
+    # The stored trim keeps the position. It never grows on the reference.
+    assert -side*value >= 0. and abs(value) <= held + 1e-12
     assert r.status['wide_lane_target_left_m'] == pytest.approx(side*.30)
   assert not step(r, wide, 1500, blinker=True)
   assert r.status['wide_lane_side'] is None
@@ -260,8 +270,9 @@ def test_far_width_instability_clears_a_live_choice_and_requires_another_tug():
   assert value < 0.
   m = scene(width=4.1, opening=-.09)
   for i in range(250, 500):
-    assert not step(r, m, i)
-    assert r.status['wide_lane_side'] is None
+    # Only the small ordinary response to the lane's own heading remains.
+    assert abs(step(r, m, i))*15**2 < .02
+    assert r.status['wide_lane_side'] is None and not r.status['wide_lane_target_left_m']
     if i == 280:
       assert r.status['wide_lane_cue'] == 'choose'
 

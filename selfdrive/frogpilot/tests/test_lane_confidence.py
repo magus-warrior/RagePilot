@@ -27,14 +27,17 @@ def test_slider_change_resets_evidence_and_keeps_limits(side, paired):
   else:
     m.laneLineProbs[1 if side == 1 else 2] = .76
   assert not any(step(r, m, i) for i in range(150))
-  assert not any(step(r, m, i, confidence_pct=70) for i in range(150, 250))
+  early = [step(r, m, i, confidence_pct=70) for i in range(150, 250)]
+  # One marking still has to confirm its gap. Two markings center continuously from zero.
+  assert abs(early[0])*14**2 <= .0011 and all(side*v >= 0. for v in early) and (paired or not any(early))
   out = [step(r, m, i, confidence_pct=70) for i in range(250, 370)]
   assert 0 < side*out[-1]*14**2 <= (.12 if paired else .06) + 1e-9
   assert r.status['lane_confidence_pct'] == 70
   assert step(r, m, 370, confidence_pct=90) == 0.
   assert r.status['lane_confidence_pct'] == 90
   assert not r.status['path_recovery_confirmed']
-  assert not any(step(r, m, i, confidence_pct=75) for i in range(371, 455))
+  late = [step(r, m, i, confidence_pct=75) for i in range(371, 455)]
+  assert abs(late[0])*14**2 <= .0011 and all(side*v >= 0. for v in late) and (paired or not any(late))
 
 
 @pytest.mark.parametrize('event', ['narrow_edge', 'widening', 'weak', 'steering', 'limit', 'signal', 'junction'])

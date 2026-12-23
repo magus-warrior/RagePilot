@@ -2,7 +2,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
+from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, SteadyCentering
 from openpilot.selfdrive.toad_modeld.single_line_clearance import LaneWidth, TYPICAL_WIDTH_M, clear_junction_until, measure_boundary
 
 
@@ -71,8 +71,13 @@ def test_cancels_clearance_and_requires_fresh_evidence(sign, cause):
   if cause == 'two_lines': m.laneLineProbs[3-side] = .98
   if cause == 'speed': args['speed'] = 4.
   if cause == 'curve': args['curvature'] = -.003
-  assert step(r,m,200,**args) == args.get('curvature',0.)
-  assert not r.status['path_recovery_active']
+  value = step(r,m,200,**args) - args.get('curvature',0.)
+  if cause == 'two_lines':
+    # Two markings hand over to ordinary centering, which starts from nothing.
+    assert 0. < sign*value*14**2 <= SteadyCentering.RATE*.01 + 1e-9
+    assert r.status['centering_condition'] == 'consistent'
+  else:
+    assert value == 0. and not r.status['path_recovery_active']
   assert not any(step(r,scene(sign),i) for i in range(205,285))
 
 

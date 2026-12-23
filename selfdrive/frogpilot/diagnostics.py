@@ -67,21 +67,20 @@ def recovery_snapshot(params_memory, now):
     status = json.loads(params_memory.get('ToadPilotSteeringStatus') or b'{}')
     age = now - status['published_at_unix']
     if 0 <= age <= 1.2:
-      return dict(age_s=round(age, 3), state=status['path_recovery_state'],
+      return dict(age_s=round(age, 3), state=status['path_recovery_state'], version=status.get('path_recovery_version'),
                   last_reset=status.get('centering_last_reset'),
-                  gate=status.get('path_recovery_gate'), early_frames=status.get('centering_evidence_frames'),
+                  gate=status.get('path_recovery_gate'), mode=status.get('centering_mode'),
                   confirmed=status['path_recovery_confirmed'], trim=status['path_recovery_curvature_delta'],
+                  lat_accel=status.get('centering_lat_accel'), stored_lat_accel=status.get('centering_stored_lat_accel'),
+                  filtered_offset_m=status.get('centering_filtered_offset_m'), at_limit=status.get('centering_at_limit'),
                   condition=status.get('centering_condition'), gap_m=status.get('visible_line_gap_m'),
                   center_to_line_target_m=status.get('visible_line_target_m'),
                   confidence_pct=status.get('lane_confidence_pct', 90),
                   line_check=status.get('visible_line_check'), one_line_ticks=status.get('one_line_request_ticks'),
-                  two_line_ticks=status.get('two_line_request_ticks'), strong_early_ticks=status.get('strong_lane_early_ticks'),
-                  retained_ticks=status.get('retained_lane_ticks'), outside_ticks=status.get('outside_bend_ticks'),
-                  outside_margin=status.get('outside_bend_margin'),
-                  persistent_ticks=status.get('persistent_lane_ticks'), persistent_frames=status.get('persistent_lane_frames'),
+                  two_line_ticks=status.get('two_line_request_ticks'),
                   wide_end=status.get('wide_lane_last_end'),
                   wide_side=status.get('wide_lane_side'), wide_cue=status.get('wide_lane_cue'),
-                  paired=status.get('centering_paired'), strong_frames=status.get('strong_lane_frames'),
+                  paired=status.get('centering_paired'),
                   wide_source=status.get('wide_lane_source'), wide_opening=status.get('wide_lane_opening'),
                   wide_target_left_m=status.get('wide_lane_target_left_m'), wide_min_gap_m=status.get('wide_lane_min_gap_m'),
                   wide_ticks=status.get('wide_lane_request_ticks'))
