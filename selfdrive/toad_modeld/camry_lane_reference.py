@@ -52,6 +52,8 @@ def _preview(model, speed, geometry):
 
 class CamryLaneReference:
   """Keep camera history separate from the per-tick permission to steer."""
+  MAX_SPEED = 25.
+
   def __init__(self, *, bend_entry=False):
     self.bend_entry = bend_entry
     self.entry_weight = self.heading_speed = 0.
@@ -326,7 +328,7 @@ class CamryLaneReference:
   def choose(self, model, speed, stamp, now, recovery, *, ready, paired, blocked, previous, measured, fallback, clearance=False):
     self.hysteresis = None
     wide = recovery.wide
-    self.ready = (ready and 10. <= speed < 25. and 0. <= now-stamp <= .10 and isfinite(previous) and isfinite(measured)
+    self.ready = (ready and 10. <= speed < self.MAX_SPEED and 0. <= now-stamp <= .10 and isfinite(previous) and isfinite(measured)
                   and not (wide.side or wide.direction or recovery.wide_target or wide.opened is not None or wide.selected))
     if self.ready:
       self.reason = self._target(model, speed, stamp, now, recovery, paired, blocked, measured)

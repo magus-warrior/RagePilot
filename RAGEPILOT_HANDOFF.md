@@ -12,9 +12,34 @@ On a trustworthy marked lane, steer toward the painted midpoint, ease the correc
 
 The common base was `727c1775`. The device history through `12206167` added 71 commits including direct lane tracking, v58 bend acquisition and the replay tools. Claude's four commits through `35ad2080` started at v20 and added a continuous two-line trim, the synthetic benchmark, its tests and a [lane controller proposal](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md). Both histories belong on this branch.
 
-* **Selected at the next start** is v59, `RagePilotController`, for the Camry's existing torque selection. It inherits the FrogPilot torque loop. The regular two-line target comes from `CamryLaneReference`. It uses the road arc, measured offset, lane heading and measured turn through the steering delay. It can own the target at 10 to below 25 m/s when the lane, driver, localization, junction and exact software return checks pass. The fallback stays available. The v58 bend-entry adjustment is enabled.
+* **Selected before v60** was v59, `RagePilotController`, for the Camry's existing torque selection. It inherits the FrogPilot torque loop. The regular two-line target comes from `CamryLaneReference`. It uses the road arc, measured offset, lane heading and measured turn through the steering delay. It can own the target at 10 to below 25 m/s when the lane, driver, localization, junction and exact software return checks pass. The fallback stays available. The v58 bend-entry adjustment is enabled.
 * **Available for replay** is Claude's v21 `SteadyCentering` and `SteadyPathRecovery` in `tools/ragepilot_offline/steady_centering.py`. They share the current geometry, wide-lane and single-line helpers. The live control loop never imports this module. Its version number identifies the other development line. It keeps a learned correction against model bias. The v21 maximum is 0.30 m/s² and its rate is 0.10 m/s³. At full output the signal, inactive and stale gates take 0.60 s to release. Weak paint can take 11 s. Driver steering clears it on the same update. The older quarter-second example started at a lower output.
 * **Still open** are the remaining wheel reversals, ordinary highway drift, and validation of bend entry against fresh measurements. The tests preserve the live confirmation and handoff checks alongside the continuous-law tests. The merge retains the current longitudinal, wide-lane, driver, fault, Toyota and Panda behavior.
+
+## v60: smoothed lane reference (December 23, undriven)
+
+`SteadyLaneReference` in `selfdrive/controls/lib/ragepilot_camry.py` now supplies the two-line target. It subclasses the v59 `DriftLaneReference`, so eligibility, the feedback checks, the torque allowance and the slowdown adjustments are unchanged. Three things differ.
+
+* **Smoothed estimate.** v59 fed the median of the last three camera frames into gains near 1.9 s⁻² on position and 2.3 s⁻¹ on drift, tripling the gain between 2 and 5.5 cm. Lane jitter came out as steering. v60 predicts position and drift between frames from the wheel's measured turn relative to the road arc and lets each frame correct that by a small share. One fixed pair of gains follows, critically damped at 0.8 rad/s.
+* **Learned push.** The same estimate carries a steady sideways acceleration, bounded at 0.15 m/s², and adds it to the target. v59 had no such term and settled about 6 cm off for a 0.05 m/s² push in the benchmark. The push is kept for 10 s across an interruption.
+* **Hold through an unmatched return.** When only the torque return check fails, v60 keeps the present curvature for up to 0.30 s. v59 handed to the model's line and back. Camera doubt, the driver, a signal, gas, brake and wide-lane selection still hand back on the same tick.
+
+The speed ceiling for the lane target moves from 25 to 35 m/s. This is the largest untested change. The slowdown adjustments keep their 25 m/s ceiling.
+
+Benchmark with lane direction error added, three seeds, after 20 s. No torque or rack model.
+
+| Case | Reference | Mean offset | RMS | Within 5 cm | Request reversals above 0.06 m/s² per minute |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 20 m/s | v59 | 1.0 cm | 4.1 cm | 79% | 149 |
+| 20 m/s | v60 | 0.6 cm | 3.5 cm | 85% | 23 |
+| 27 m/s | v59 (model fallback) | 15.8 cm | 16.0 cm | 0% | 23 |
+| 27 m/s | v60 | 0.6 cm | 3.6 cm | 84% | 24 |
+| 20 m/s with 0.05 m/s² push | v59 | 6.0 cm | 7.3 cm | 40% | 152 |
+| 20 m/s with 0.05 m/s² push | v60 | 1.1 cm | 3.5 cm | 85% | 23 |
+
+v60 takes about 5 s to come inside 5 cm from 32 cm out. v59 took about 4 s. The jitter, wander and mismatch rates in the benchmark are assumptions. Check them against a recording: the first thing to read from a v60 drive is `lane_reference_holding`, `lane_reference_push_mps2`, `lane_reference_estimate_m` against `left_m`, and wheel reversals in direct lane time.
+
+Known limits. The estimate trusts the road arc from `_preview`; an arc error on a bend acts as a push and is learned within 10 to 15 s, which is slow for a short bend. The benchmark has no bends. The bend-entry reduction and `_step` pacing from v58 still run on top of the new goal and were not retuned.
 
 ## Wobble while slowing
 
@@ -41,7 +66,7 @@ At 25 m/s and above, direct `CamryLaneReference` tracking hands back to `ModelPa
 From the checkout, run the matched synthetic comparison with
 
 ```sh
-PYTHONPATH=. python3 tools/ragepilot_centering_sim.py --compare
+PYTHONPATH=tools/ragepilot_offline:. python3 tools/ragepilot_centering_sim.py --compare
 ```
 
 The simulated model prefers a line 22 cm left of center. After 20 s of settling, three seeds averaged the following results. The comparison uses artificial paired publications and a delayed curvature response. It does not run the Camry torque controller.
@@ -60,10 +85,11 @@ PYTHONPATH=. python3 -m pytest -q -p no:cacheprovider \
   selfdrive/frogpilot/tests/test_ragepilot_camry.py \
   selfdrive/frogpilot/tests/test_camry_lane_reference.py \
   selfdrive/frogpilot/tests/test_steady_centering.py \
+  selfdrive/frogpilot/tests/test_steady_lane_reference.py \
   selfdrive/frogpilot/tests/test_diagnostics.py \
   selfdrive/frogpilot/tests/test_starpilot_path_recovery.py
 ```
 
-The x86 desktop stand-ins are opt-in through `PYTHONPATH=tools/ragepilot_offline:.`. Use the real native modules on the device. Check the checkout, running manager revision, boot and fresh `ToadPilotSteeringStatus` separately. For v59 expect `steering_controller=RagePilotController` and `path_recovery_version=59`. See the device guide in `/data/toadpilot/NEXT_DRIVE.md`. Compare the first second, approach time, time inside 5 cm and outside 10 cm, rebound, reversals and handoff. Record gas and sub-10 m/s transitions separately.
+The x86 desktop stand-ins are opt-in through `PYTHONPATH=tools/ragepilot_offline:.`. Use the real native modules on the device. Check the checkout, running manager revision, boot and fresh `ToadPilotSteeringStatus` separately. For v60 expect `steering_controller=RagePilotController` and `path_recovery_version=60`. See the device guide in `/data/toadpilot/NEXT_DRIVE.md`. Compare the first second, approach time, time inside 5 cm and outside 10 cm, rebound, reversals and handoff. Record gas and sub-10 m/s transitions separately.
 
 The [original v21 notes](https://github.com/magus-warrior/ToadPilot/blob/35ad2080497c99f7f112ed4db5979576a6873c40/RAGEPILOT_HANDOFF.md) preserve its starting assumptions and historical results.

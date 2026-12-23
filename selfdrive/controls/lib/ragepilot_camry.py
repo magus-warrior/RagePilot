@@ -14,7 +14,7 @@ from openpilot.selfdrive.car import apply_meas_steer_torque_limits
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as SCALE
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque, SteeringErrorFilter
 from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
-from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
+from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference, _bound
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
 
 
@@ -274,6 +274,100 @@ class DriftLaneReference(CamryLaneReference):
     return rate+self.rate_change
 
 
+class SteadyLaneReference(DriftLaneReference):
+  """Steer from a smoothed estimate of position and drift across the lane.
+
+  Each camera frame's midpoint and lane direction carry a centimetre or two
+  of jitter. Feeding them straight into the position and drift gains turns
+  that jitter into steering, most visibly at low speed where a given lateral
+  acceleration needs more wheel. Here the wheel's measured turn relative to
+  the road arc predicts the car's motion between frames and each frame
+  corrects that prediction a little. Position and drift then pass through
+  one fixed pair of gains. Eligibility, the torque allowance and the
+  feedback checks keep the observed offset from the parent classes.
+  """
+  MAX_SPEED = 35.   # the gains work in lateral acceleration, so they hold at highway speed
+  LAG = .42         # steering delay used by the parent projection, seconds
+  RESPONSE = .8     # closed-loop rate, rad/s, critically damped
+  # Estimator gains per 20 Hz camera frame, for three equal poles at 0.6 rad/s.
+  POSITION = .09    # share of a frame's position error applied to position
+  DRIFT = .054      # the same error applied to drift, per second
+  PUSH = .0108      # and to the steady sideways push, per second squared
+  PUSH_LIMIT = .15  # learned push, m/s²
+  REMEMBER = 10.    # how long the learned push outlasts an interruption, seconds
+  HEADING = .03     # share of a frame's lane-direction error applied to drift
+  LIMIT = .27       # correction on top of the road arc, m/s²
+  HOLD = .30        # longest unmatched torque return bridged, seconds
+  CAMERA = frozenset(('repeated_frame', 'uncertain', 'geometry', 'preview', 'confirming', 'width', 'confidence',
+                      'precision', 'bend', 'excluded', 'initial'))
+
+  def __init__(self):
+    super().__init__()
+    self.estimate = self.drift = self.push = self.wheel = 0.
+    self.tick = self.seen = self.kept = None
+    self.holding = False
+
+  def choose(self, model, speed, stamp, now, recovery, **kwargs):
+    measured, previous = kwargs.get('measured', 0.), kwargs.get('previous', 0.)
+    self.wheel = measured * speed**2 if isfinite(measured) and isfinite(speed) else float('nan')
+    self.tick_now = now
+    choice = super().choose(model, speed, stamp, now, recovery, **kwargs)
+    if self.active:
+      self.kept = now
+    # A torque return that differs from the request is usually one rate
+    # limited packet. Keep the present turn through it. Camera doubt, the
+    # driver, a signal or a wide lane still hand back on the same tick.
+    self.holding = bool(self.kept is not None and not self.active and self.ready and self.reason not in self.CAMERA
+                        and 0. < now-self.kept <= self.HOLD and isfinite(previous))
+    recovery.status.update(lane_reference_holding=self.holding,
+                           lane_reference_estimate_m=self.estimate if self.active else None,
+                           lane_reference_drift_mps=self.drift if self.active else None,
+                           lane_reference_push_mps2=self.push if self.active else None)
+    if self.holding:
+      return previous
+    if not self.active:
+      self.kept = None
+    return choice
+
+  def _tracking_rate(self, heading_speed, lateral):
+    now, wheel = self.tick_now, self.wheel
+    elapsed = now-self.tick if self.tick is not None else None
+    if elapsed is None or not (.005 <= elapsed <= self.HOLD and isfinite(wheel) and isfinite(self.estimate+self.drift+self.push)):
+      # Start from the observed medians. Road crown outlasts a short
+      # interruption, so keep the learned push for a few seconds only.
+      if elapsed is None or not (0. < elapsed <= self.REMEMBER and isfinite(self.push)):
+        self.push = 0.
+      self.estimate, self.drift, self.seen = self.offset, heading_speed, self.stamp
+    else:
+      # Positive lateral acceleration turns right and slows leftward drift.
+      turn = _bound(wheel-self.arc, .5) - self.push
+      self.estimate += elapsed*self.drift - .5*turn*elapsed**2
+      self.drift -= elapsed*turn
+      if self.seen != self.stamp:
+        # One correction per camera frame. Repeated ticks only predict.
+        self.seen = self.stamp
+        frame = self.frames[-1][1]
+        error = _bound(frame.lane_offset-self.estimate, .10)
+        self.estimate += self.POSITION*error
+        self.drift += self.DRIFT*error + self.HEADING*(frame.lane_slope*self.speed-self.drift)
+        self.push = _bound(self.push + self.PUSH*error, self.PUSH_LIMIT)
+    self.tick = now
+    self.rate_change = 0.
+    return self.drift
+
+  def _goal(self, wheel):
+    lag = self.LAG
+    relative = _bound(wheel-self.arc-self.push, .20)
+    forward = self.estimate + lag*self.drift - .5*relative*lag**2
+    arriving = self.drift - lag*relative
+    self.projected = forward
+    # The parent torque allowance reads this. Full by 20 cm of projected error.
+    x = min(1., max(0., (abs(forward)-.05)/.15)) if self.offset*forward > 0. else 0.
+    self.recovery_gain = x*x*(3.-2.*x)
+    correction = self.RESPONSE**2*forward + 2.*self.RESPONSE*arriving
+    return _bound(self.arc+_bound(self.push+correction, self.LIMIT), .85)
+
+
 class RagePilotController(FrogPilotCamryTorque):
   """Run the same torque loop and feedback check for every centering step."""
 
@@ -282,7 +376,7 @@ class RagePilotController(FrogPilotCamryTorque):
       raise ValueError('Camry TSS2 torque controller required')
     self.response = WheelResponse()
     self.recovery = ModelPathRecovery()
-    self.lane = DriftLaneReference()
+    self.lane = SteadyLaneReference()
     self.nearby = NearbyCorrections()
     super().__init__(CP, CI)
 

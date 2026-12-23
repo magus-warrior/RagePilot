@@ -246,7 +246,8 @@ def test_midpoint_gradient_hysteresis_and_unmodified_measurement(sign):
   assert update(.05) == 0.
   assert update(.01) == pytest.approx(.005)
   old = l.offset
-  goal = l._goal(0.)
+  # The blended midpoint belongs to the earlier goal, kept for replay.
+  goal = DriftLaneReference._goal(l, 0.)
   assert l.offset == old
   assert l.projected == pytest.approx(old+sign*.005)
   assert sign*goal > 0.
