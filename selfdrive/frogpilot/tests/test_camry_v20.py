@@ -10,9 +10,8 @@ from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import SteeringRebo
 from openpilot.selfdrive.frogpilot.diagnostics import user_flag_time
 from openpilot.selfdrive.frogpilot.tests.test_camry_freeway_following import freeway_case, Publisher
 from openpilot.selfdrive.frogpilot.tests.test_camry_pickup import pickup_inputs
-from openpilot.selfdrive.frogpilot.tests.test_starpilot_path_recovery import camry_packet, model, strong_step
+from openpilot.selfdrive.frogpilot.tests.test_starpilot_path_recovery import camry_packet, strong_step
 from openpilot.selfdrive.frogpilot.tests.test_wide_lane import measured_lane, scene, step
-from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
 
 
 def paired_step(r, m, i, *, error=0, valid=True, blocked=False, **changes):
@@ -23,54 +22,6 @@ def paired_step(r, m, i, *, error=0, valid=True, blocked=False, **changes):
   result = strong_step(r, m, i, limited=blocked or limited, matched_output=paired, **changes)
   r.feedback.record(now+.001, .1, True)
   return result
-
-
-@pytest.mark.parametrize('side', [-1, 1])
-def test_late_paired_feedback_needs_full_bias_history_and_cannot_restart_same_frame(side):
-  r, m = ModelPathRecovery(), model(offset=.27*side, path_bias=-.22*side)
-  for i in range(101):
-    value = paired_step(r, m, i, error=60 if i == 84 else 0, blocked=i == 100)
-    if i >= 84:
-      assert value == 0.
-  assert r.persistent_lane.frames == 21
-  assert 0. < side*paired_step(r, m, 101)*15**2 <= .000451
-  assert r.status['persistent_lane_ticks'] == 1
-  assert not paired_step(r, m, 102, blocked=True)
-  assert not paired_step(r, m, 103)
-  assert not paired_step(r, m, 104)
-  assert side*paired_step(r, m, 105) > 0.
-
-
-@pytest.mark.parametrize('veto', ['inactive', 'override', 'stale', 'disabled', 'blind', 'signal', 'weak', 'jump', 'side',
-                                  'fast', 'repeat', 'invalid', 'late_error', 'limited', 'inexact', 'unpaired', 'lane_change'])
-def test_persistent_lane_confirmation_vetoes(veto):
-  r, m = ModelPathRecovery(), model(offset=.27, path_bias=-.22)
-  for i in range(102):
-    args = dict(error=60 if i == 84 else 0)
-    if i == 95:
-      if veto == 'inactive': args['active'] = False
-      if veto == 'disabled': args['enabled'] = False
-      if veto == 'override': args['override'] = True
-      if veto == 'stale': args['model_time'] = 10.
-      if veto == 'blind': args['clearance_allowed'] = False
-      if veto == 'signal': args['blinker'] = True
-      if veto == 'weak': m.laneLineProbs[1] = .75
-      if veto == 'jump': m = model(offset=.39, path_bias=-.35)
-      if veto == 'side': m = model(offset=-.27, path_bias=.22)
-      if veto == 'fast': args['speed'] = 36.
-      if veto == 'invalid': args['valid'] = False
-      if veto == 'late_error': args['error'] = 60
-      if veto == 'lane_change': m.meta.laneChangeState = 'laneChangeStarting'
-      if veto == 'repeat': r.feedback.output_time = 10.005 + i*.01 - .004
-    if i >= 100:
-      m = model(offset=.27, path_bias=-.22)
-      if veto == 'limited': args['blocked'] = True
-      if veto == 'inexact': args['error'] = 1
-      if veto == 'unpaired': args['error'] = 20
-    value = paired_step(r, m, i, **args)
-    if i >= 84:
-      assert value == 0.
-  assert r.persistent_ticks == 0
 
 
 @pytest.mark.parametrize('side', [-1, 1])

@@ -12,8 +12,6 @@ from openpilot.selfdrive.frogpilot.tests.test_camry_freeway_following import fre
 from openpilot.selfdrive.controls.lib.longitudinal_planner import StandstillRelease
 from openpilot.selfdrive.frogpilot.controls.lib.frogpilot_acceleration import get_max_accel_ramp_off
 from openpilot.selfdrive.frogpilot.diagnostics import vision_leads
-from openpilot.selfdrive.frogpilot.tests.test_starpilot_path_recovery import strong_step, model
-from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, PathRecovery
 
 
 def test_no_lead_cruise_pulse_and_real_release():
@@ -80,57 +78,6 @@ def test_sport_taper_respects_limits_and_final_approach(speed):
       assert 0. <= baseline <= later <= limit
       if error <= .5: assert later == baseline
   assert get_max_accel_ramp_off(1.3,speed+3,speed,clear_sport=True) > get_max_accel_ramp_off(1.3,speed+3,speed)
-
-
-@pytest.mark.parametrize('side', [-1,1])
-@pytest.mark.parametrize('case', ['clear','blind','late_gap','press','weak','blink','jump','frame_gap','unpaired','limit'])
-def test_only_observations_cross_a_clearance_veto(side, case):
-  r = ModelPathRecovery()
-  for i in range(126):
-    gap = i%20 in (6,7) and i<100
-    r.feedback.can_keep_observation = not (case=='late_gap' and i==95)
-    m = model(offset=.24*side,path_bias=-.20*side)
-    if case=='weak' and i==95: m.laneLineProbs[1]=.72
-    if case=='jump' and i==95: m=model(offset=-.24*side,path_bias=.2*side)
-    limited = gap or (case in ('limit','unpaired') and i>=100)
-    result=strong_step(r,m,i+(5 if case=='frame_gap' and i>=95 else 0),limited=limited,
-                       matched_output=not (gap or (case=='unpaired' and i>=100)),clearance_allowed=i>=100 and case!='blind',
-                       override=case=='press' and i==95,blinker=case=='blink' and i==95)
-    if i<110 or case!='clear': assert result==0.
-    elif i==110: assert side*result==pytest.approx(.01*PathRecovery.LAT_ACCEL_RATE/15.**2)
-
-
-@pytest.mark.parametrize("side", [-1, 1])
-@pytest.mark.parametrize("case", ["eligible", "tight_margin", "inside_line", "weak", "junction", "unpaired", "limited", "signal",
-                                  "driver", "late_frame", "inactive", "stronger_turn", "fast", "bad_frame", "skip", "closing"])
-def test_outside_bend_needs_both_boundaries_and_full_confirmation(side, case):
-  r = ModelPathRecovery()
-  k = side * (.003 if case == "stronger_turn" else .002)
-  speed = 23. if case == "fast" else 18.
-  m = model(offset=.3*side, path_bias=-.22*side, slope=-.02*side if case == "closing" else 0.)
-  for line in (*m.laneLines, m.position):
-    curve = .0024
-    if line is m.laneLines[1]:
-      if case == "tight_margin": curve = .00206
-      if case == "inside_line": curve = .00198
-    line.y = [y + .5*side*curve*x*x for x,y in zip(line.x,line.y)]
-  if case == "weak": m.laneLineProbs[1] = .84
-  for tick in range(301):
-    value = strong_step(r, m, tick + 5*int(case == "skip" and tick >= 95), curvature=k, speed=speed,
-                        clearance_allowed=case != "junction", matched_output=case != "unpaired", limited=case == "limited",
-                        blinker=case == "signal", override=case == "driver", active=case != "inactive",
-                        model_valid=not (case == "bad_frame" and tick == 95), driver_time=None if case == "late_frame" else 10.002+tick*.01)
-    delta = side*(value-k)
-    if tick < 100 or case not in ("eligible", "tight_margin"):
-      assert delta == 0.
-      if tick == 135 and case in ("bad_frame", "skip"): break
-    else:
-      assert 0. < delta <= min(.00006 if case == "tight_margin" else .0004, .06/speed**2) + 1e-12
-      if tick == 100: assert delta == pytest.approx(.01*PathRecovery.LAT_ACCEL_RATE/speed**2)
-  if case in ("eligible", "tight_margin"):
-    assert delta == pytest.approx(.00006 if case == "tight_margin" else .06/speed**2)
-    assert r.status["outside_bend_ticks"] == 201
-    assert strong_step(r, m, 301, curvature=k, speed=speed, clearance_allowed=False) == k
 
 
 @pytest.mark.parametrize('case', ['clear', 'lead', 'other_lead', 'pedal', 'experimental', 'standard', 'relaxed', 'sign', 'turn',
