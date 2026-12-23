@@ -191,6 +191,12 @@ class CamryLaneReference:
     reach = max(abs(self.offset), abs(self.offset+.85*rate), abs(.85*rate))
     if self.duration > 150 and reach < .08:
       rate += min(1., (self.duration-150)/50., (.08-reach)/.035)*(heading_speed-rate)
+    # Inside a bend the heading can turn back toward center before the
+    # older position samples catch up. Phase out their contribution from
+    # 5 to 10 cm of inside error, once both lines are established.
+    if self.arc*self.offset < 0.:
+      weight = min(1., (self.duration-100)/25., abs(self.arc)/.15, max(0., (abs(self.offset)-.05)/.05))
+      rate += weight*(heading_speed-rate)
     return rate
 
   def _goal(self, wheel):
@@ -218,9 +224,15 @@ class CamryLaneReference:
       weight = min(1., abs(self.rate)/.06, abs(self.offset)/.04, -support/.05)
       rate += weight*(self.rate-rate)
     # Restore the ordinary correction through a fast crossing on a
-    # straight or supporting bend. Fade back to the distance taper
-    # when the road bends in the direction of travel.
+    # straight or supporting bend. On the inside of a turn, anticipate
+    # departure only when travel continues past center through the
+    # steering delay. Fade in over the first 4 cm past that crossing.
     crossing = min((abs(self.rate)-.15)/.10, 1.+support/.10)
+    if self.hysteresis is None and self.duration > 100 and support < 0. and self.rate*forward > 0.:
+      departure = abs(self.offset + .70*self.rate)
+      motion = min(1., (self.duration-100)/25., abs(forward)/.04, (-support-.04)/.10,
+                   (abs(self.rate)-.055)/.06, (departure-.06)/.05)
+      crossing = max(crossing, motion)
     distance = min(1., max(0., (abs(self.offset)-.04)/.09, crossing))
     limit = .18 + .09 * distance**2 * (3.-2.*distance)
     correction = _bound((rate-target_rate)/.44, limit)

@@ -625,3 +625,46 @@ def test_pace_small_settled_changes_only(sign):
     setattr(ref, field, value)
     assert ref._step(0., 0.) == pytest.approx(sign*.008)
     setattr(ref, field, before)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_inside_bend_uses_current_heading_as_offset_grows(sign):
+  ref = CamryLaneReference()
+  ref.arc = -sign*.2
+  ref.offset = sign*.10
+  heading, lateral = sign*.02, sign*.12
+  for ref.duration, expected in [(100, .06), (110, .044), (125, .02)]:
+    assert ref._tracking_rate(heading, lateral) == pytest.approx(sign*expected)
+  # A turn in the heading can precede the change in measured displacement.
+  assert ref._tracking_rate(-heading, lateral) == pytest.approx(-heading)
+  for ref.offset, expected in [(sign*.075, .04), (sign*.05, .06), (-sign*.10, .06)]:
+    assert ref._tracking_rate(heading, lateral) == pytest.approx(sign*expected)
+  ref.offset = sign*.10
+  ref.arc = 0.
+  assert ref._tracking_rate(heading, lateral) == pytest.approx(sign*.06)
+  ref.arc = -sign*.2
+  for ref.hysteresis in ('width', 'confidence', 'precision'):
+    assert ref._tracking_rate(heading, lateral) == pytest.approx(sign*.06)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_inside_bend_anticipates_departure_only_on_established_lines(sign):
+  ref = CamryLaneReference()
+  ref.offset = sign*.04
+  ref.rate = sign*.12
+  ref.arc = -sign*.2
+  for ref.duration, expected in [(100, .18), (110, .21168), (125, .27)]:
+    assert ref._goal(ref.arc) == pytest.approx(ref.arc+sign*expected)
+  for ref.hysteresis in ('width', 'confidence', 'precision'):
+    assert ref._goal(ref.arc) == pytest.approx(ref.arc+sign*.18)
+  ref.hysteresis = None
+  for ref.arc in (0., sign*.2):
+    assert ref._goal(ref.arc) == pytest.approx(ref.arc+sign*.18)
+  ref.arc = -sign*.2
+  ref.offset = -sign*.10
+  ref.rate = sign*.18
+  # Still short of the midpoint at the steering delay.
+  assert ref._goal(ref.arc) == pytest.approx(ref.arc+sign*(.18+.09*20/27))
+  ref.offset = sign*.04
+  ref.rate = -sign*.12
+  assert ref._goal(ref.arc) == pytest.approx(ref.arc-sign*.18)
