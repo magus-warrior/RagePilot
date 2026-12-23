@@ -191,9 +191,19 @@ class CamryLaneReference:
     rate = .5*(self.rate+arriving)
     if self.rate*self.offset >= 0. and self.rate*rate < 0.:
       rate = 0.
-    # At a crossing the trailing velocity and projected position can both
-    # demand a full reversal. Taper only the correction, never the road arc.
-    distance = min(1., max(0., (abs(self.offset)-.04)/.09))
+    # Positive support means the road bends against lateral travel.
+    # When it bends with travel, the projected position already credits
+    # a wheel slowing the approach. Fade that credit out of the rate
+    # term as motion builds. Keep the settled response near zero.
+    support = self.arc * copysign(1., self.rate)
+    if self.offset*self.rate < 0. and self.rate*relative > 0. and support < 0.:
+      weight = min(1., abs(self.rate)/.06, abs(self.offset)/.04, -support/.05)
+      rate += weight*(self.rate-rate)
+    # Restore the ordinary correction through a fast crossing on a
+    # straight or supporting bend. Fade back to the distance taper
+    # when the road bends in the direction of travel.
+    crossing = min((abs(self.rate)-.15)/.10, 1.+support/.10)
+    distance = min(1., max(0., (abs(self.offset)-.04)/.09, crossing))
     limit = .18 + .09 * distance**2 * (3.-2.*distance)
     correction = _bound((rate-target_rate)/.44, limit)
 
@@ -218,6 +228,13 @@ class CamryLaneReference:
         and self.offset*self.arc > 0. and abs(self.goal) == .85 and self.goal*prior > .85**2
         and self.goal*wheel > .85**2):
       step = .004
+    # Below the ceiling, unwind more gradually only while the lane
+    # arc, goal and wheel all oppose a fast crossing. A change of
+    # direction or lost support restores the normal step immediately.
+    elif (self.hysteresis is None and abs(self.rate) > .25 and abs(prior) <= .85
+          and self.arc*self.rate > 0. and wheel*self.rate > 0. and self.goal*self.rate > 0.
+          and self.goal*prior > self.goal**2):
+      step *= 1. - .5 * min(1., (abs(self.rate)-.25)/.05)
     return prior + _bound(self.goal-prior, step)
 
   def choose(self, model, speed, stamp, now, recovery, *, ready, paired, blocked, previous, measured, fallback, clearance=False):

@@ -515,3 +515,62 @@ def test_settled_midpoint_restores_full_tracking_before_departure(sign):
     if abs(offset) <= .04:
       expected = max(-.18, min(.18, expected))
     assert ref._goal(ref.arc) == pytest.approx(ref.arc+expected)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_fast_crossing_keeps_correction_through_midpoint(sign):
+  ref = CamryLaneReference()
+  ref.arc = sign*.11
+  for offset in (-.025, 0., .025):
+    ref.offset = sign*offset
+    for speed, correction in ((.15, .18), (.20, .225), (.25, .27), (.30, .27)):
+      ref.rate = sign*speed
+      assert ref._goal(ref.arc) == pytest.approx(ref.arc + sign*correction)
+  ref.arc = sign*.77
+  assert ref._goal(ref.arc) == pytest.approx(sign*.85)
+  ref.rate = ref.offset = 0.
+  assert ref._goal(ref.arc) == pytest.approx(ref.arc)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_approach_counts_wheel_slowing_in_position_projection(sign):
+  ref = CamryLaneReference()
+  ref.arc, ref.offset, ref.rate = sign*.10, sign*.06, -sign*.06
+  # The wheel is already slowing the approach. Keep the observed rate
+  # while the projection accounts for that change in position.
+  projected = sign*(.06 - .42*.06 + .5*.15*.42**2)
+  assert ref._goal(-sign*.05) == pytest.approx(ref.arc + (ref.rate+.85*projected)/.44)
+  assert ref.projected == pytest.approx(projected)
+  # Adverse wheel motion still enters both the rate and the projection.
+  projected = sign*(.06 - .42*.06 - .5*.05*.42**2)
+  assert ref._goal(sign*.15) == pytest.approx(ref.arc + (ref.rate-sign*.21*.05+.85*projected)/.44)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_fast_crossing_paces_only_supported_release(sign):
+  ref = CamryLaneReference()
+  ref.arc, ref.goal, ref.rate = sign*.11, sign*.38, sign*.30
+  prior, wheel = sign*.56, sign*.48
+  assert ref._step(prior, wheel) == pytest.approx(sign*.556)
+  assert ref._step(sign*.382, wheel) == pytest.approx(ref.goal)
+  assert ref._step(sign*.25, wheel) == pytest.approx(sign*.258)
+  assert ref._step(-prior, wheel) == pytest.approx(-sign*.552)
+  assert ref._step(prior, -wheel) == pytest.approx(sign*.552)
+  assert ref._step(sign*.9, wheel) == pytest.approx(sign*.892)
+  ref.rate = sign*.275
+  assert ref._step(prior, wheel) == pytest.approx(sign*.554)
+  for field, value in [('rate', sign*.25), ('rate', -ref.rate), ('arc', -ref.arc),
+                       ('goal', -ref.goal), ('hysteresis', 'width')]:
+    before = getattr(ref, field)
+    setattr(ref, field, value)
+    assert ref._step(prior, wheel) == pytest.approx(sign*.552)
+    setattr(ref, field, before)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_crossing_taper_on_bend_in_direction_of_motion(sign):
+  ref = CamryLaneReference()
+  ref.rate = sign*.27
+  for bend, correction in ((0., .27), (-.05, .225), (-.1, .18), (-.25, .18)):
+    ref.arc = sign*bend
+    assert ref._goal(ref.arc) == pytest.approx(ref.arc+sign*correction)
