@@ -62,7 +62,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 58
+  VERSION = 59
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03

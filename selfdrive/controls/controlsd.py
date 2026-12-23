@@ -30,6 +30,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque
+from openpilot.selfdrive.controls.lib.ragepilot_camry import RagePilotController
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, should_stop_for_long_control
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
@@ -204,13 +205,17 @@ class Controls:
       self.LaC = LatControlPID(self.CP, self.CI)
     elif self.CP.lateralTuning.which() == 'torque':
       if self.CP.carName == "toyota" and self.CP.carFingerprint == TOADPILOT_FINGERPRINT:
-        self.LaC = FrogPilotCamryTorque(self.CP, self.CI)
+        self.LaC = RagePilotController(self.CP, self.CI)
         self.camry_torque_limits = ToyotaControllerParams(self.CP)
       else:
         self.LaC = LatControlTorque(self.CP, self.CI)
 
-    self.starpilot_path_recovery = ModelPathRecovery()
-    self.camry_lane = CamryLaneReference(bend_entry=True)
+    if isinstance(self.LaC, RagePilotController):
+      self.starpilot_path_recovery = self.LaC.recovery
+      self.camry_lane = self.LaC.lane
+    else:
+      self.starpilot_path_recovery = ModelPathRecovery()
+      self.camry_lane = CamryLaneReference(bend_entry=True)
     self.no_junction_until = 0.
     self.lane_confidence_pct = 90
     self.toadpilot_lane_centering = ToadPilotLaneCentering()
@@ -1052,31 +1057,16 @@ class Controls:
       if len(long_plan.speeds):
         actuators.speed = long_plan.speeds[-1]
 
-      if isinstance(self.LaC, FrogPilotCamryTorque):
+      if isinstance(self.LaC, RagePilotController):
         requested_curvature = self._camry_path_curvature(CS, model_v2, CC.latActive)
         target = get_lateral_target_curvature(CC.latActive, self.curvature, requested_curvature)
         self.desired_curvature, self.curvature_limited = clip_curvature(
           CS.vEgo, self.desired_curvature, target, planner_curves=True, roll=lp.roll)
         actuators.curvature = self.desired_curvature
-        direct = self.camry_lane.active and self.desired_curvature == target and not self.curvature_limited
-        before_i = self.LaC.pid.i
-        actuators.steer, actuators.steeringAngleDeg, lac_log = self.LaC.update(
-          CC.latActive, CS, self.VM, lp, self.steer_limited, self.desired_curvature, self.curvature_limited,
-          self.LaC.delay(self.sm), self.sm['liveLocationKalman'], model_v2, self.frogpilot_toggles,
-          fresh_inputs=self.camry_inputs_fresh,
-          ordinary_lane=direct,
-          lane_reference=direct or (self.starpilot_path_recovery.recovery.lane_demand is not None and self.desired_curvature == target),
-          centering=direct or (self.starpilot_path_recovery.tracking_midpoint and self.desired_curvature == target))
-        if (CC.latActive and not self.curvature_limited
-            and not self.LaC.driver_hold_frames and self.LaC.return_limit is None and CS.canValid
-            and not (CS.steeringPressed or CS.gasPressed or CS.brakePressed or CS.leftBlinker or CS.rightBlinker)):
-          if not direct and self.desired_curvature == target:
-            actuators.steer = self.starpilot_path_recovery.pace_city_request(
-              actuators.steer, CS.steeringTorqueEps, self.camry_torque_limits, roll=lp.roll if self.camry_inputs_fresh else 0.)
-          actuators.steer = self.camry_lane.finish(
-            actuators.steer, CS.steeringTorqueEps, self.camry_torque_limits, self.starpilot_path_recovery, self.LaC.pid, before_i)
-          lac_log.output = actuators.steer
-          lac_log.i = float(self.LaC.pid.i)
+        actuators.steer, actuators.steeringAngleDeg, lac_log = self.LaC.steer(
+          CC.latActive, CS, self.camry_driver_time, self.VM, lp, self.steer_limited, self.desired_curvature, target,
+          self.curvature_limited, self.LaC.delay(self.sm), self.sm['liveLocationKalman'], model_v2,
+          self.frogpilot_toggles, self.camry_inputs_fresh, self.camry_torque_limits)
       else:
         # Steering PID loop and lateral MPC
         toadpilot_config = config_from_toggles(self.frogpilot_toggles)

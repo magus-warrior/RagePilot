@@ -139,6 +139,9 @@ def recovery_snapshot(params_memory, now):
     age = now - status['published_at_unix']
     if 0 <= age <= 1.2:
       return dict(age_s=round(age, 3), state=status['path_recovery_state'],
+                  version=status.get('path_recovery_version'), mode=status.get('centering_mode'),
+                  lat_accel=status.get('centering_lat_accel'), stored_lat_accel=status.get('centering_stored_lat_accel'),
+                  filtered_offset_m=status.get('centering_filtered_offset_m'), at_limit=status.get('centering_at_limit'),
                   reference=status.get('centering_reference'), midpoint_ticks=status.get('midpoint_ticks'),
                   lane_reference={k[15:]: v for k, v in status.items() if k.startswith('lane_reference_')},
                   responses=status.get('centering_responses', []),

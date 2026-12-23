@@ -1,0 +1,407 @@
+"""RAGE Pilot centering for the Camry TSS2 torque controller.
+
+Retain the normal lane target, FrogPilot tune and Toyota command checks.
+During a straight slowdown, account for wheel movement that has already
+happened before building more torque close to the measured midpoint.
+"""
+from collections import deque
+from math import copysign, isfinite, radians
+from statistics import median
+
+import numpy as np
+
+from openpilot.selfdrive.car import apply_meas_steer_torque_limits
+from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as SCALE
+from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque, SteeringErrorFilter
+from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
+from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
+
+
+class WheelResponse:
+  """Measure wheel travel over 50 ms and deceleration over 200 ms."""
+
+  def __init__(self):
+    self.history = deque(maxlen=21)
+
+  def observe(self, stamp, output_time, speed, angle, offset, rate, eps, driver, roll, returned):
+    history = self.history
+    if not (all(map(isfinite, (stamp, output_time, speed, angle, offset, rate, eps, driver, roll, returned))) and
+            abs(stamp-output_time) < .004 and 10. <= speed < 25. and abs(angle-offset) < 18. and abs(returned) < 1200):
+      history.clear()
+      return None
+    if history and not (.005 <= stamp-history[-1][0] <= .015 and .005 <= output_time-history[-1][1] <= .015):
+      history.clear()
+    history.append((stamp, output_time, angle, speed))
+    if len(history) < 21 or abs(stamp-history[0][0]-.20) >= .005 or abs(stamp-history[-6][0]-.05) >= .005:
+      return None
+
+    return angle-history[-6][2]
+
+
+class ResponseFilter(SteeringErrorFilter):
+  """Revise one feedback error before proportional and friction compensation."""
+
+  def __init__(self):
+    super().__init__()
+    self.travel = self.applied = self.ease = self.target = 0.
+
+  def update(self, error, eligible, window=5):
+    residual = super().update(error, eligible, window)
+    # Consume this observation once. Never queue a steering request.
+    travel, ease = self.travel, self.ease
+    self.travel = self.ease = 0.
+    self.applied = 0.
+    if residual*travel > 0.:
+      self.applied = copysign(min(abs(travel), .75*abs(residual), .12), residual)
+    if ease:
+      opposing = max(0., min(1., -self.target*copysign(1., residual)/.04))
+      # Attenuate feedback near the midpoint. The lane
+      # feedforward stays intact even when feedback opposes the goal.
+      portion = ease * (.90 + .05*opposing)
+      self.applied += portion*(residual-self.applied)
+    return residual-self.applied
+
+
+def ease_buildup(request, pending, returned, eps, limits, *, share, offset, travel, desired, measured, departure):
+  """Soften a same-direction increase near center once the turn has begun.
+
+  Use confirmed and reachable pending torque to establish direction. The
+  accelerations are the PID setpoint and wheel-based estimate in m/s².
+  Positive Toyota torque and wheel angle turn left, positive acceleration
+  turns right. Keep the existing release and sign change paths intact.
+  """
+  if not (all(map(isfinite, (request, pending, returned, eps, share, offset, travel, desired, measured))) and
+          0. < share <= 1. and limits.STEER_DELTA_UP == 15 and limits.STEER_DELTA_DOWN == 25 and
+          request*pending > 0. and pending*returned > 0. and abs(request*SCALE) > abs(pending) and
+          apply_meas_steer_torque_limits(pending, returned, eps, limits) == pending):
+    return request
+
+  direction = copysign(1., request)
+  progress = travel*direction
+  # Only pace the start of the rise, with full effect at 100–200 units.
+  # Restore full response by 300 units, outside 3 cm,
+  # when turning away, or once the wheel travels 0.60° within 50 ms.
+  scale = min(1., (abs(pending)-80)/20, (300-abs(pending))/100, -measured*direction/.02, -desired*direction/.08,
+              (progress+.20)/.15, (.60-progress)/.30, (.03-abs(offset))/.015)
+  step = limits.STEER_DELTA_UP-round(13*share*max(0., scale))
+  # When heading has already strengthened the lane demand and the wheel
+  # is moving into that correction, avoid an additional increase in torque.
+  if pending*departure.goal < 0. and pending*measured < 0.:
+    pace = min(share, (.04-abs(offset))/.015, (.20-abs(departure.arc))/.10,
+               (abs(pending)-60)/30., (300-abs(pending))/80., (progress-.10)/.25, abs(departure.rate_change)/.010)
+    step = min(step, limits.STEER_DELTA_UP-round(limits.STEER_DELTA_UP*max(0., pace)))
+  if step == limits.STEER_DELTA_UP:
+    return request
+  return copysign(min(abs(request), (abs(pending)+step)/SCALE), request)
+
+
+class MidpointSmoother:
+  """Blend each end of the existing position difference at its original time."""
+
+  def __init__(self):
+    self.clear()
+
+  def clear(self, stamp=None):
+    self.near = False
+    # Rejected evidence cannot start a blend later on the same frame.
+    self.stamp = stamp
+    self.adjustment = self.rate_adjustment = 0.
+
+  @staticmethod
+  def _center(triple, speed):
+    # The median normally describes the middle frame. Align the neighboring
+    # positions to that time before combining them. On a constant heading
+    # all three estimates then agree, even with uneven frame spacing.
+    at = triple[1][0]
+    points = [g.lane_offset + (at-t)*speed*g.lane_slope for t, g, _ in triple]
+    return (points[0] + 2.*points[1] + points[2])*.25
+
+  def update(self, lane, speed, heading, lateral):
+    h = list(lane.frames)
+    if (not lane.share or lane.hysteresis or lane.observed_at is None or len(h) != 8 or
+        not all(map(isfinite, (speed, lane.offset, lane.arc, heading, lateral, lane.share))) or
+        not (10. <= speed < 25. and 0. < lane.share <= 1. and abs(lane.offset) < .060 and abs(lane.arc) < .20 and abs(heading) < .15) or
+        any(not all(map(isfinite, (g.lane_offset, g.lane_slope, g.lane_width))) for _, g, _ in h) or
+        any(not .030 <= right[0]-left[0] <= .070 for left, right in zip(h, h[1:]))):
+      self.clear(h[-1][0] if h else None)
+      return lateral
+    # The torque loop runs faster than the camera. One frame contributes
+    # one estimate. Keep the unmodified heading and wheel response live.
+    stamp = h[-1][0]
+    if self.stamp == stamp:
+      return lateral+self.rate_adjustment
+    if self.stamp is not None and not .030 <= stamp-self.stamp <= .070:
+      self.clear()
+    self.stamp = stamp
+    self.adjustment = self.rate_adjustment = 0.
+    # Hysteresis selects the blend. The gain itself varies continuously
+    # with distance. There is no band in which centering is disabled.
+    self.near = abs(lane.offset) < (.060 if self.near else .045)
+    if not self.near:
+      return lateral
+    old, new = h[:3], h[-3:]
+    offset = self._center(new, speed)
+    delta = offset - self._center(old, speed)
+    width = median(g.lane_width for _, g, _ in new) - median(g.lane_width for _, g, _ in old)
+    if not all(map(isfinite, (offset, delta, width))):
+      self.clear(h[-1][0] if h else None)
+      return lateral
+    # Preserve the normal discount for an apparent shift in just one line.
+    rate = copysign(max(0., abs(delta)-.5*abs(width)), delta)/(new[1][0]-old[1][0])
+    weight = lane.share*min(1.-abs(lane.offset)/.060, (.20-abs(lane.arc))/.10, (.15-abs(heading))/.05)
+    self.adjustment = weight*(offset-lane.offset)
+    self.rate_adjustment = weight*(rate-lateral)
+    return lateral+self.rate_adjustment
+
+
+class NearbyCorrections:
+  """Recalculate one rise using the last eight achievable changes in effort."""
+
+  def __init__(self):
+    self.changes = deque(maxlen=8)
+    self.clear()
+
+  def clear(self):
+    self.changes.clear()
+    self.last = None
+    self.side = 0.
+    self.moving = self.near = False
+    self.adjustment = 0
+
+  def revise(self, lane, f, now, travel, request, paced, eps, limits):
+    # The base lane reference has already checked the allowable torque,
+    # the reachable pending request and the pair of prior publications.
+    if not (lane.active and lane.ready and lane.observed_at == now and not lane.hysteresis and
+            f.checked_at == now and f.fresh_return and f.previous_exact and not f.blocked_by and
+            f.latest and f.returned_can is not None and f.output_time is not None and 0. <= now-f.output_time <= .015 and
+            travel is not None and all(map(isfinite, (travel, request, paced, eps, f.latest[1], f.returned_can,
+                                                      lane.share, lane.offset, lane.projected, lane.rate, lane.arc))) and
+            0. < lane.share <= 1. and abs(lane.offset) < .06 and abs(lane.projected) < .09 and
+            abs(lane.rate) < .14 and abs(lane.arc) < .20 and limits.STEER_DELTA_UP == 15 and limits.STEER_DELTA_DOWN == 25):
+      self.clear()
+      return paced
+    pending = round(f.latest[1]*SCALE)
+    step = round(paced*SCALE)
+    if not (f.expected_step == (f.latest, step) and pending*request > 0. and
+            pending*f.returned_can > 0 and step*pending > 0 and
+            apply_meas_steer_torque_limits(pending, f.returned_can, eps, limits) == pending):
+      self.clear()
+      return paced
+    if self.side*pending <= 0. or self.last is None or not .005 <= now-self.last <= .015:
+      self.clear()
+    self.last = now
+    self.side = copysign(1., pending)
+    self.near = abs(lane.offset) < (.060 if self.near else .045)
+    self.moving = abs(travel) >= (.10 if self.moving else .25)
+    self.adjustment = 0
+    change = abs(step)-abs(pending)
+    self.changes.append(change)
+    # Every release contributes to the next estimate and passes immediately.
+    # A real reversal starts over. A sustained ramp recovers the full step.
+    if change <= 0 or not (self.near and self.moving) or len(self.changes) < 2:
+      return paced
+    share = min(lane.share, (.20-abs(lane.arc))/.10, (.09-abs(lane.projected))/.03, (.14-abs(lane.rate))/.04)
+    blend = share*(1.-abs(lane.offset)/.060)
+    mean = max(0., sum(self.changes)/len(self.changes))
+    rise = max(1, min(change, round(change+blend*(mean-change))))
+    adjusted = int(self.side)*(abs(pending)+rise)
+    if adjusted == step or apply_meas_steer_torque_limits(adjusted, pending, eps, limits) != adjusted:
+      return paced
+    self.adjustment = adjusted-step
+    return adjusted/SCALE
+
+
+class DriftLaneReference(CamryLaneReference):
+  """Compare the lane tangent with measured motion on a short, clear approach.
+
+  Only the last tick's slowdown estimate can carry over to choose(). The
+  underlying reference still checks eligibility, continuity and feedback.
+  """
+
+  def __init__(self):
+    super().__init__(bend_entry=True)
+    self.midpoint = MidpointSmoother()
+    self.clear_motion()
+
+  def clear_motion(self):
+    self.slowdown = None
+    self.speed = 0.
+    self.observed_at = None
+    self.share = self.rate_change = 0.
+
+  def choose(self, model, speed, stamp, now, recovery, *, observed=True, **kwargs):
+    prior = self.slowdown
+    self.clear_motion()
+    self.speed = speed
+    if observed and isfinite(now):
+      self.observed_at = now
+      if prior and self.active and .005 <= now-prior[0] <= .015:
+        self.share = prior[1]
+    choice = super().choose(model, speed, stamp, now, recovery, **kwargs)
+    if not self.active:
+      self.midpoint.clear(self.stamp)
+    return choice
+
+  def _goal(self, wheel):
+    if not self.midpoint.adjustment:
+      return super()._goal(wheel)
+    # Use the blended midpoint only to compute this goal. All camera
+    # eligibility checks and torque allowances keep the observed offset.
+    observed = self.offset
+    self.offset += self.midpoint.adjustment
+    try:
+      return super()._goal(wheel)
+    finally:
+      self.offset = observed
+
+  def _tracking_rate(self, heading_speed, lateral):
+    lateral = self.midpoint.update(self, self.speed, heading_speed, lateral)
+    rate = super()._tracking_rate(heading_speed, lateral)
+    self.rate_change = 0.
+    # Give the tangent extra weight only when both estimates show
+    # departure and the heading indicates faster outward travel.
+    if (self.duration < 20 or self.hysteresis or not 0. < self.share <= 1. or
+        heading_speed*rate <= rate**2 or self.offset*rate <= 0.):
+      return rate
+    # Require at least 1 cm of projected travel over the same 0.85 s
+    # used by the centering band. Fade back to normal tracking by 4 cm.
+    weight = max(0., min(self.share, (.20-abs(self.arc))/.10, (.13-abs(heading_speed))/.04,
+                         abs(self.offset)/.012, abs(heading_speed)/.03))
+    weight *= max(0., min(1., (abs(heading_speed)-abs(rate))/.02))
+    weight *= max(0., min(1., (.04-abs(self.offset))/.015, (.85*abs(rate)-.01)/.015))
+    self.rate_change = weight*(heading_speed-rate)
+    return rate+self.rate_change
+
+
+class RagePilotController(FrogPilotCamryTorque):
+  """Run the same torque loop and feedback check for every centering step."""
+
+  def __init__(self, CP, CI):
+    if CP.carFingerprint != TOADPILOT_FINGERPRINT or CP.carName != 'toyota' or CP.lateralTuning.which() != 'torque':
+      raise ValueError('Camry TSS2 torque controller required')
+    self.response = WheelResponse()
+    self.recovery = ModelPathRecovery()
+    self.lane = DriftLaneReference()
+    self.nearby = NearbyCorrections()
+    super().__init__(CP, CI)
+
+  def _reset_history(self):
+    super()._reset_history()
+    self.error_filter = ResponseFilter()
+    self.response.history.clear()
+    self.lane.clear_motion()
+    self.lane.midpoint.clear()
+    self.nearby.clear()
+    self.build_share = self.motion = 0.
+    self.travel_deg = None
+    self.raw_steer = 0.
+
+  def prepare(self, cs, stamp, now, vm, params, valid):
+    lane, f = self.lane, self.recovery.feedback
+    self.error_filter.travel = self.error_filter.applied = 0.
+    self.build_share = 0.
+    self.travel_deg = None
+    self.error_filter.ease = 0.
+    wide = self.recovery.wide
+    if not (valid and lane.ready and lane.active and not lane.hysteresis and f.previous_exact and
+            not (wide.side or wide.direction or wide.opened is not None or wide.selected or self.recovery.wide_target) and
+            f.fresh_return and not f.blocked_by and f.checked_at == now and
+            f.returned_can is not None and f.output_time is not None and
+            stamp is not None and 0. <= now-stamp <= .03 and 0. <= now-f.output_time <= .015 and
+            all(map(isfinite, (lane.offset, lane.projected, lane.rate, lane.arc, lane.goal))) and
+            cs.canValid and cs.gearShifter == 'drive' and not (cs.standstill or cs.steerFaultTemporary or cs.steerFaultPermanent or
+            cs.steeringPressed or cs.leftBlinker or cs.rightBlinker or cs.brakePressed or cs.gasPressed or
+            self.driver_hold_frames or self.return_limit is not None)):
+      self.response.history.clear()
+      self.motion = 0.
+      return
+    v = cs.vEgo
+    change = self.response.observe(stamp, f.output_time, v, cs.steeringAngleDeg, params.angleOffsetDeg, cs.steeringRateDeg,
+                                   cs.steeringTorqueEps, cs.steeringTorque, params.roll, f.returned_can)
+    if change is None or not isfinite(change):
+      self.motion = 0.
+      return
+    self.travel_deg = change
+    # The lane reference handles position, heading and road arc. Protect
+    # fast crossings and taper this adjustment back out as travel grows.
+    reach = max(abs(lane.offset), abs(lane.projected), abs(lane.rate)*.60)
+    decel = (self.response.history[0][3]-v)/.2
+    share = max(0., min(1., (.10-reach)/.045, (.12-abs(lane.arc))/.06, (.13-abs(lane.rate))/.05,
+                          (decel-1.)/.5, (v-10.-.50*decel)))
+    # Decay only the amount of easing over at most half a second at
+    # 100 Hz. Sign and demand are recomputed every tick. Fade out before
+    # the existing lane reference hands back at 10 m/s.
+    # Start only with rapid travel on a nearly straight road. The wider
+    # taper above lets an existing adjustment fade as the road turns.
+    onset = min(1., (abs(change)-.65)/.10, (.06-abs(lane.arc))/.03)
+    self.motion = max(0., self.motion-.02, onset) if share else 0.
+    # Positive lane acceleration calls for a right turn. Give movement
+    # into that turn more weight than movement away from it.
+    # At zero demand neither side is favored. Ramp in the directional
+    # weight over the same 0.04 m/s² used by the feedback filter.
+    direction = max(-1., min(1., lane.goal/.04))
+    toward = max(0., min(1., -change*direction/.5))
+    self.error_filter.ease = share*self.motion*(.5+.5*toward)
+    self.build_share = max(0., min(share, (decel-1.25)/.65, self.motion))
+    self.error_filter.target = lane.goal
+    if self.error_filter.ease:
+      # Positive wheel angle turns left. Positive lateral PID error turns right.
+      factor = vm.curvature_factor(v)
+      if not (isfinite(factor) and factor > 0. and isfinite(vm.sR) and vm.sR > 0.):
+        self.build_share = self.error_filter.ease = self.motion = 0.
+        self.travel_deg = None
+        self.response.history.clear()
+        return
+      self.error_filter.travel = -self.error_filter.ease*radians(change)*factor*v**2/vm.sR
+
+  def steer(self, active, cs, stamp, vm, params, limited, curvature, target, clipped, delay, llk, model, toggles, fresh, limits):
+    lane, recovery = self.lane, self.recovery
+    f = recovery.feedback
+    now = f.checked_at
+    direct = lane.active and curvature == target and not clipped
+    self.prepare(cs, stamp, now, vm, params, active and direct and fresh and now is not None and lane.observed_at == now)
+    if self.travel_deg is None:
+      self.nearby.clear()
+      lane.midpoint.clear(lane.stamp)
+    lane.slowdown = (now, self.build_share) if self.build_share else None
+    before_i = self.pid.i
+    raw, angle, log = self.update(active, cs, vm, params, limited, curvature, clipped, delay, llk, model, toggles,
+                                  fresh_inputs=fresh, ordinary_lane=direct,
+                                  centering=direct or (recovery.tracking_midpoint and curvature == target),
+                                  lane_reference=direct or (recovery.recovery.lane_demand is not None and curvature == target))
+    # Preserve the float32 boundary from the original actuator message.
+    request = float(np.float32(raw))
+    if (active and not clipped and not self.driver_hold_frames and self.return_limit is None and cs.canValid and
+        not (cs.steeringPressed or cs.gasPressed or cs.brakePressed or cs.leftBlinker or cs.rightBlinker)):
+      if not direct and curvature == target:
+        request = recovery.pace_city_request(request, cs.steeringTorqueEps, limits, roll=params.roll if fresh else 0.)
+      if direct and self.build_share and f.latest and isfinite(f.latest[1]):
+        adjusted = ease_buildup(request, round(f.latest[1]*SCALE), f.returned_can, cs.steeringTorqueEps, limits,
+                                share=self.build_share, offset=lane.offset, travel=self.travel_deg,
+                                desired=log.desiredLateralAccel, measured=log.actualLateralAccel,
+                                departure=lane)
+        if (adjusted-request)*(self.pid.i-before_i) > 0.:
+          self.pid.i = before_i
+        request = adjusted
+      prior = request
+      request = lane.finish(request, cs.steeringTorqueEps, limits, recovery, self.pid, before_i)
+      if direct and self.travel_deg is not None:
+        revised = self.nearby.revise(lane, f, now, self.travel_deg, prior, request, cs.steeringTorqueEps, limits)
+        if revised != request:
+          if (revised-request)*(self.pid.i-before_i) > 0.:
+            self.pid.i = before_i
+          # The next check must verify the final publication, never the
+          # intermediate step. Do not touch the actual return or limits.
+          step = round(revised*SCALE)
+          f.expected_step = (f.latest, step)
+          recovery.status['centering_midpoint_check']['step_can'] = step
+          request = revised
+        if lane.share or self.error_filter.applied:
+          recovery.status['centering_midpoint_check'].update(
+            wheel_travel_50ms_deg=round(float(self.travel_deg), 4), slowdown_share=round(float(self.build_share), 4),
+            filtered_offset_m=round(float(lane.offset+lane.midpoint.adjustment), 5),
+            feedback_reduction=round(float(self.error_filter.applied), 5), combined_change_can=self.nearby.adjustment)
+      log.output, log.i = request, float(self.pid.i)
+    self.raw_steer = raw
+    return float(np.float32(request)), angle, log

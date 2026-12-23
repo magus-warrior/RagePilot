@@ -1,0 +1,69 @@
+# RAGE PILOT development handoff
+
+Updated December 23, 2026 for the Camry TSS2 Hybrid.
+
+**Start on `RagePilot` in `magus-warrior/ToadPilot`.** The branch named `ToadPilot` is retired. The repository name, parameter names and device paths still use ToadPilot. Check the branch explicitly on a new clone.
+
+## What the driver wants
+
+On a trustworthy marked lane, steer toward the painted midpoint, ease the correction as the car approaches it and stay there. Combine closely spaced corrections into one revised request. Unwind early enough to avoid a second swing. Preserve driver override, the selected wide-lane side, one-line clearance, the FrogPilot profiles and StarPilot recovery. Measure the car's offset from both boundaries and the steering wheel movement separately from the software request and return.
+
+## What was merged
+
+The common base was `727c1775`. The device history through `12206167` added 71 commits including direct lane tracking, v58 bend acquisition and the replay tools. Claude's four commits through `35ad2080` started at v20 and added a continuous two-line trim, the synthetic benchmark, its tests and a [lane controller proposal](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md). Both histories belong on this branch.
+
+* **Selected at the next start** is v59, `RagePilotController`, for the Camry's existing torque selection. It inherits the FrogPilot torque loop. The regular two-line target comes from `CamryLaneReference`. It uses the road arc, measured offset, lane heading and measured turn through the steering delay. It can own the target at 10 to below 25 m/s when the lane, driver, localization, junction and exact software return checks pass. The fallback stays available. The v58 bend-entry adjustment is enabled.
+* **Available for replay** is Claude's v21 `SteadyCentering` and `SteadyPathRecovery` in `tools/ragepilot_offline/steady_centering.py`. They share the current geometry, wide-lane and single-line helpers. The live control loop never imports this module. Its version number identifies the other development line. It keeps a learned correction against model bias. The v21 maximum is 0.30 m/s² and its rate is 0.10 m/s³. At full output the signal, inactive and stale gates take 0.60 s to release. Weak paint can take 11 s. Driver steering clears it on the same update. The older quarter-second example started at a lower output.
+* **Still open** are the remaining wheel reversals, ordinary highway drift, and validation of bend entry against fresh measurements. The tests preserve the live confirmation and handoff checks alongside the continuous-law tests. The merge retains the current longitudinal, wide-lane, driver, fault, Toyota and Panda behavior.
+
+## Wobble while slowing
+
+Read `selfdrive/controls/lib/ragepilot_camry.py` and its call from `selfdrive/controls/controlsd.py`. The new adjustment needs 200 ms of continuous feedback. In a nearly straight lane as the car slows, it reacts to rapid wheel travel over 50 ms. The onset ramps from 0.65° to 0.75°. It fades near a speed or geometry handoff. At small offsets, align nearby camera measurements to the same time and use recent achievable increases to revise one same-direction step. Pass releases through immediately. Recheck both the pending command and the return from the correct earlier publication. Keep the steering limit and driver gates intact.
+
+The following are means over 18 response assumptions applied to each recorded slowdown. The response model adds changes to recorded disturbances. The same disturbances can produce wheel reversals even with a flat simulated command.
+
+| Measure | Short v58 | Short v59 | Longer v58 | Longer v59 |
+| --- | ---: | ---: | ---: | ---: |
+| Sum of absolute changes in returned effort, CAN units | 1,802 | 1,160 | 5,466 | 5,204 |
+| Wheel range, degrees | 7.45 | 6.18 | 5.79 | 5.67 |
+| Wheel reversals of at least 0.5° | 3 | 3 | 6 | 5.39 |
+| Mean absolute offset, cm | 1.76 | 1.80 | 2.71 | 2.68 |
+| Time within 5 cm, seconds | 1.08 | 1.08 | 3.32 | 3.36 |
+
+The clearest gain is a smaller command swing. The short case still has three reversals and essentially unchanged centering. In the original short event the wheel kept moving right another 2.46° in 61 ms after the software return had changed back to left. Check the measured angle, the second angle where present, driver torque, EPS, lane heading and yaw against the two earlier command publications.
+
+Fixed-input replay covered 206 overlapping windows, 164,692 control ticks including 158,773 recorded ticks. The integer software return changed in two windows. Direct lane time was unchanged. There were 10,298 shared ticks with a paired target-to-return difference above 15 units and zero new ones. In the delayed simulations, count handoffs separately. Eight new mismatches appeared after gas and one below 10 m/s across the two slowdowns, with 15 removed. None began during direct centering. A narrower deceleration trigger caused a much worse low-speed transition and was discarded.
+
+## Highway drift and the next comparison
+
+At 25 m/s and above, direct `CamryLaneReference` tracking hands back to `ModelPathRecovery`. Trace the fallback separately. In an older v41 highway recording, clear two-line samples averaged 11.8 cm absolute offset with a left bias. Many correction runs ended on limited feedback or waiting for path bias. Replaying three fixed highway sections with v21 held its trim longer and also produced more paired steering discrepancies. Keep eligibility distinct from successful delivery.
+
+From the checkout, run the matched synthetic comparison with
+
+```sh
+PYTHONPATH=. python3 tools/ragepilot_centering_sim.py --compare
+```
+
+The simulated model prefers a line 22 cm left of center. After 20 s of settling, three seeds averaged the following results. The comparison uses artificial paired publications and a delayed curvature response. It does not run the Camry torque controller.
+
+| Speed | Current mean absolute error | v21 mean absolute error | Current time within 5 cm | v21 time within 5 cm |
+| --- | ---: | ---: | ---: | ---: |
+| 20 m/s | 2.81 cm | 1.44 cm | 85.8% | 95.1% |
+| 27 m/s | 14.21 cm | 1.44 cm | 0.1% | 95.1% |
+
+At 20 m/s the current controller reached the 5 cm band in roughly 3 s. The continuous trim took about 25 s. The next experiment should combine quick acquisition with stable holding on highways. First test disagreement with an intentional model deviation, slowly diverging paint, changes of road arc, delayed returns and immediate driver takeover. Avoid carrying a stale trim through a fork or a maneuver. Do not increase the confidence grace period just to extend the indicator. That worsened a separate 46 mph bend replay.
+
+## Verification and next capture
+
+```sh
+PYTHONPATH=. python3 -m pytest -q -p no:cacheprovider \
+  selfdrive/frogpilot/tests/test_ragepilot_camry.py \
+  selfdrive/frogpilot/tests/test_camry_lane_reference.py \
+  selfdrive/frogpilot/tests/test_steady_centering.py \
+  selfdrive/frogpilot/tests/test_diagnostics.py \
+  selfdrive/frogpilot/tests/test_starpilot_path_recovery.py
+```
+
+The x86 desktop stand-ins are opt-in through `PYTHONPATH=tools/ragepilot_offline:.`. Use the real native modules on the device. Check the checkout, running manager revision, boot and fresh `ToadPilotSteeringStatus` separately. For v59 expect `steering_controller=RagePilotController` and `path_recovery_version=59`. See the device guide in `/data/toadpilot/NEXT_DRIVE.md`. Compare the first second, approach time, time inside 5 cm and outside 10 cm, rebound, reversals and handoff. Record gas and sub-10 m/s transitions separately.
+
+The [original v21 notes](https://github.com/magus-warrior/ToadPilot/blob/35ad2080497c99f7f112ed4db5979576a6873c40/RAGEPILOT_HANDOFF.md) preserve its starting assumptions and historical results.
