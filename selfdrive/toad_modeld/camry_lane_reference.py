@@ -191,8 +191,25 @@ class CamryLaneReference:
     rate = .5*(self.rate+arriving)
     if self.rate*self.offset >= 0. and self.rate*rate < 0.:
       rate = 0.
-    correction = _bound((rate-target_rate)/.44, .27)
+    # At a crossing the trailing velocity and projected position can both
+    # demand a full reversal. Taper only the correction, never the road arc.
+    distance = min(1., max(0., (abs(self.offset)-.04)/.09))
+    limit = .18 + .09 * distance**2 * (3.-2.*distance)
+    correction = _bound((rate-target_rate)/.44, limit)
     return _bound(self.arc+correction, .85)
+
+  def _step(self, prior, wheel):
+    # Reacquiring a bend can put the prior turn above the lane ceiling.
+    # If drifting out and the wheel and lane still support that turn,
+    # unwind more gradually down to the normal target. Never hold or add
+    # effort above the ceiling. Resume normal release on the first tick
+    # of recovery, weak evidence, or a change of direction.
+    step = .008
+    if (self.hysteresis is None and abs(self.offset) >= .10 and self.offset*self.rate > 0.
+        and self.offset*self.arc > 0. and abs(self.goal) == .85 and self.goal*prior > .85**2
+        and self.goal*wheel > .85**2):
+      step = .004
+    return prior + _bound(self.goal-prior, step)
 
   def choose(self, model, speed, stamp, now, recovery, *, ready, paired, blocked, previous, measured, fallback, clearance=False):
     self.hysteresis = None
@@ -213,9 +230,9 @@ class CamryLaneReference:
                            blocked_by=f.blocked_by, pending_can=round(f.latest[1]*SCALE) if f.latest else None)
     if self.active:
       # The previous demand determines the reachable step only. Apply the
-      # same slew bound in either direction, without a midpoint dead band.
+      # lane target every tick, without a midpoint dead band.
       prior = previous * speed**2
-      target = (prior + _bound(self.goal-prior, .008)) / speed**2
+      target = self._step(prior, measured * speed**2) / speed**2
       f.midpoint_active = True
       self.runs += int(not old)
       self.ticks += 1

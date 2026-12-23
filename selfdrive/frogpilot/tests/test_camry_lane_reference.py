@@ -432,3 +432,59 @@ def test_handoff_requires_verified_step_toward_center(monkeypatch, case):
     record(c, 51, command)
     tick(monkeypatch, c, cs, 52, lane(10), returned=-14)
     assert not ref.active and ref.reason == 'lane_step_miss'
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_crossing_limits_only_the_correction(sign):
+  ref = CamryLaneReference()
+  ref.arc = sign*.06
+  ref.rate = sign*.15
+  for offset, expected in ((0., .18), (.04, .18), (.085, .225), (.13, .27), (.24, .27)):
+    ref.offset = sign*offset
+    assert ref._goal(ref.arc) == pytest.approx(ref.arc + sign*expected)
+  ref.offset = ref.rate = 0.
+  assert ref._goal(ref.arc) == pytest.approx(ref.arc)
+  # A small error still commands a correction in either direction.
+  for offset in (.001, -.001):
+    ref.offset = offset
+    assert (ref._goal(ref.arc) - ref.arc)*offset > 0.
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_bend_reentry_release_is_conditional(sign):
+  ref = CamryLaneReference()
+  ref.arc, ref.offset, ref.rate = sign*.77, sign*.23, sign*.20
+  prior, wheel = sign*1.11, sign*1.05
+  ref.goal = ref._goal(wheel)
+  assert ref.goal == sign*.85
+  assert ref._step(prior, wheel) == pytest.approx(sign*1.106)
+  assert ref._step(sign*.851, wheel) == pytest.approx(sign*.85)
+  assert ref._step(sign*.80, wheel) == pytest.approx(sign*.808)
+  assert ref._step(-prior, wheel) == pytest.approx(sign*-1.102)
+  for unsupported in (-wheel, sign*.84, 0.):
+    assert ref._step(prior, unsupported) == pytest.approx(sign*1.102)
+  for field, value in [('offset', sign*.09), ('rate', 0.), ('rate', -ref.rate),
+                       ('arc', -ref.arc), ('goal', sign*.84), ('hysteresis', 'confidence')]:
+    before = getattr(ref, field)
+    setattr(ref, field, value)
+    assert ref._step(prior, wheel) == pytest.approx(sign*1.102)
+    setattr(ref, field, before)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_reacquire_bend_and_cancel_on_next_tick(monkeypatch, sign):
+  c, cs = setup()
+  cs.vEgo = 22.5
+  v2 = cs.vEgo**2
+  c.curvature = sign*1.05/v2
+  c.desired_curvature = sign*1.11/v2
+  for i in range(36):
+    m = lane(i//5, sign*.23, sign*.20/cs.vEgo, sign*.77/v2, width=3.3)
+    value = tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+  assert c.camry_lane.active
+  assert value*v2 == pytest.approx(sign*1.106)
+  c.desired_curvature = value
+  cs.steeringPressed = True
+  tick(monkeypatch, c, cs, 36, m)
+  assert not c.camry_lane.active and not c.camry_lane.frames
