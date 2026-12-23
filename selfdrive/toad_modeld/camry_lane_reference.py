@@ -11,6 +11,7 @@ from statistics import median
 
 from openpilot.selfdrive.car import apply_meas_steer_torque_limits
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as SCALE
+from openpilot.selfdrive.toad_modeld.line_return import LineReturn
 from openpilot.selfdrive.toad_modeld.path_recovery import lane_geometry
 
 
@@ -52,6 +53,7 @@ def _preview(model, speed, geometry):
 class CamryLaneReference:
   """Keep camera history separate from the per-tick permission to steer."""
   def __init__(self):
+    self.line_return = LineReturn()
     self.frames = deque(maxlen=8)
     self.frame = self.stamp = self.floor = None
     self.good = self.ticks = self.runs = self.duration = 0
@@ -192,7 +194,7 @@ class CamryLaneReference:
     correction = _bound((rate-target_rate)/.44, .27)
     return _bound(self.arc+correction, .85)
 
-  def choose(self, model, speed, stamp, now, recovery, *, ready, paired, blocked, previous, measured, fallback):
+  def choose(self, model, speed, stamp, now, recovery, *, ready, paired, blocked, previous, measured, fallback, clearance=False):
     self.hysteresis = None
     wide = recovery.wide
     self.ready = (ready and 10. <= speed < 25. and 0. <= now-stamp <= .10 and isfinite(previous) and isfinite(measured)
@@ -243,12 +245,36 @@ class CamryLaneReference:
                   lane_reference_rate_mps=self.rate if self.active else None, lane_reference_checks=f.lane_checks,
                   lane_reference_misses=f.lane_misses, lane_reference_hysteresis=self.hysteresis if self.active else None,
                   lane_reference_hysteresis_ticks=self.hysteresis_ticks)
+    # A separate last-choice path. Never write the midpoint history, its
+    # feedback state, torque allowance, or the wide-lane selection.
+    available = (clearance and ready and not self.active and self.handoff_until < now
+                 and recovery.geometry.condition == 'weak_lines' and not recovery.tracking_midpoint
+                 and status.get('centering_reference') in ('model', 'line') and not status.get('path_recovery_active')
+                 and not (wide.side or wide.direction or wide.opened is not None or recovery.wide_target)
+                 and target == model.action.desiredCurvature and f.checked_at == now and f.can_keep_observation
+                 and f.fresh_return and f.blocked_by not in ('release_miss', 'lane_step_miss'))
+    exact = bool(paired and not blocked and f.previous_exact and f.latest and f.returned_can is not None
+                 and abs(round(f.latest[1]*SCALE)-f.returned_can) <= 15)
+    follow = self.line_return
+    delta = follow.update(model, speed, stamp, now, measured, recovery, available, exact)
+    status['line_return'] = dict(ticks=follow.ticks, active=bool(delta), anchor_m=follow.anchor,
+                                 goal_m=follow.goal, side=follow.side, spent=follow.spent)
+    if delta:
+      status.update(centering_reference='line_return', centering_condition='consistent',
+                    path_recovery_gate=None, path_recovery_active=True, path_recovery_confirmed=True,
+                    path_recovery_state='recovering', path_recovery_curvature_delta=delta)
+      return target+delta
     return target
 
   def finish(self, steer, eps, limits, recovery, pid, before_i):
     """Recompute one achievable packet. Never store a remainder or hold a release."""
     f = recovery.feedback
     now = f.checked_at
+    if self.line_return.trim:
+      # Do not accumulate a one-line correction in the common integrator.
+      # The vehicle and driver limits downstream still apply.
+      pid.i = before_i
+      return steer
     if not (self.ready and isfinite(steer) and isfinite(eps) and f.latest and f.fresh_return
             and f.returned_can is not None and now is not None and limits.STEER_DELTA_UP == 15 and limits.STEER_DELTA_DOWN == 25):
       self.handoff_until = 0.

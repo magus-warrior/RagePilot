@@ -150,6 +150,7 @@ def recovery_snapshot(params_memory, now):
                   condition=status.get('centering_condition'), gap_m=status.get('visible_line_gap_m'),
                   center_to_line_target_m=status.get('visible_line_target_m'),
                   confidence_pct=status.get('lane_confidence_pct', 90),
+                  line_return=status.get('line_return'),
                   line_check=status.get('visible_line_check'), one_line_ticks=status.get('one_line_request_ticks'),
                   two_line_ticks=status.get('two_line_request_ticks'), strong_early_ticks=status.get('strong_lane_early_ticks'),
                   retained_ticks=status.get('retained_lane_ticks'), outside_ticks=status.get('outside_bend_ticks'),

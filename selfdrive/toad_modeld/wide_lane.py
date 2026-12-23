@@ -160,7 +160,7 @@ class WideLaneChoice:
     self.ready = len(self.frames) == self.FRAME_COUNT and stamp-self.frames[0][1] >= .55
     return True
 
-  def update(self, geometry, frame, stamp, now, driver_time, torque, pressed, allowed, minimum_gap, *, observe_width=True):
+  def update(self, geometry, frame, stamp, now, driver_time, torque, pressed, allowed, minimum_gap, *, observe_width=True, weak_pair=False):
     if observe_width:
       self.observe_ordinary(geometry, frame, stamp, now)
     else:
@@ -183,9 +183,12 @@ class WideLaneChoice:
             and 0. <= stamp - self.last_wide <= .60 and geometry.confidence >= .90 and evidence is not None
             and max(3.85, self.ordinary_width + .45) <= evidence.min_width <= evidence.max_width <= 4.2
             and evidence.max_width - evidence.min_width <= .10)
-    prompt_only = False
+    prompt_only = weak_pair
     reason = None
-    if evidence is not None and evidence.opening:
+    if weak_pair and (entering or self.last_wide is None or not recent or not 0. <= now-self.last_wide <= .60
+                      or not 0. <= now-self.opened <= self.WINDOW_S or self.selected and self.ready):
+      reason = 'weak_lines'
+    elif evidence is not None and evidence.opening:
       reason = 'opening'
     elif not geometry.valid:
       reason = geometry.condition

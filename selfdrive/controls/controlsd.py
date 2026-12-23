@@ -944,7 +944,7 @@ class Controls:
                     lane_reference_gas_pressed=CS.gasPressed)
       result = lane.choose(model, CS.vEgo, self.sm.logMonoTime['modelV2'] * 1e-9, now, self.starpilot_path_recovery,
                            ready=ready, paired=paired, blocked=limited,
-                           previous=self.desired_curvature, measured=self.curvature, fallback=result)
+                           previous=self.desired_curvature, measured=self.curvature, fallback=result, clearance=clearance_allowed)
     # The status heartbeat can arrive after a blind spot or junction veto
     # has cleared. Attach the inputs once, on the tick that lost the lane.
     loss = status.get('centering_last_midpoint_loss')

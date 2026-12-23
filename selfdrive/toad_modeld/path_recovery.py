@@ -62,7 +62,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 51
+  VERSION = 52
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -1460,8 +1460,30 @@ class ModelPathRecovery:
     minimum_gap = max(TYPICAL_WIDTH_M, self.lane_width.width) * .5
     observe_width = (conditional and enabled and fresh and active and clearance_allowed
                      and not (override or blinker or lane_change or turning))
-    self.wide.update(geometry, frame, model_time, now, driver_time, driver_torque, override, allowed, minimum_gap,
-                     observe_width=observe_width)
+    # A brief simultaneous probability dip can finish a gesture in an
+    # existing wide-lane offer. This second fit is for gesture timing only.
+    # Never give it to clearance, centering, or the steering reference.
+    offer = geometry
+    weak_pair = False
+    if (geometry.condition == 'weak_lines' and self.wide.opened is not None and not (self.wide.ready and self.wide.selected)
+        and self.wide.last_wide is not None and 0. <= now-self.wide.last_wide <= .60
+        and lane_first and conditional and enabled and fresh and active and clearance_allowed
+        and 5. <= speed < 15. and matched_output and not limited and not (blinker or lane_change or turning)
+        and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE):
+      try:
+        both = all(.40 <= model.laneLineProbs[i] < self.recovery.confidence_floor
+                   and 0. <= model.laneLineStds[i] <= .18 for i in (1, 2))
+      except (AttributeError, IndexError, TypeError, ValueError):
+        both = False
+      if both:
+        candidate = lane_geometry(model, speed, confidence_floor=.40)
+        if (candidate.valid and candidate.wide is not None and not candidate.wide.opening
+            and 4.05 <= candidate.min_width_m <= candidate.max_width_m <= 4.2
+            and candidate.max_width_m-candidate.min_width_m <= .10
+            and (candidate.condition == 'consistent' or candidate.path_centered)):
+          offer, weak_pair = candidate, True
+    self.wide.update(offer, frame, model_time, now, driver_time, driver_torque, override, allowed or weak_pair, minimum_gap,
+                     observe_width=observe_width, weak_pair=weak_pair)
     choosing = bool(self.wide.direction) or (self.wide.selected_at is not None and model_time <= self.wide.selected_at)
     if choosing:
       condition = 'driver'
