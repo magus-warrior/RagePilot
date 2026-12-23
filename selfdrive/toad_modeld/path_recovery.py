@@ -62,7 +62,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 50
+  VERSION = 51
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -661,7 +661,7 @@ class LaneGeometry:
   slow_drift: bool = False
 
 
-def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90, lane_only=False):
+def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90, lane_only=False, continuing=False):
   """Fit the lane boundaries. A lane-only fit never samples the predicted path."""
   try:
     probabilities = [float(model.laneLineProbs[i]) for i in (1, 2)]
@@ -780,7 +780,11 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90, lane
     # positions of both lines still determine the midpoint.
     asymmetric = (confidence < .90 and stable_width and
                   any(prob >= .90 and std <= .18 for prob, std in zip(probabilities, uncertainty)))
-    midpoint_shape = ((max(uncertainty) <= (.25 if stable_width else .20) or asymmetric) and
+    # Keep computing both boundary fits through a small, short-lived loss of
+    # precision on one line. The caller checks the age and full lane history.
+    supported = (lane_only and continuing and confidence >= .80 and spread <= .05
+                 and max(uncertainty) <= .23 and any(p >= .90 and s <= .16 for p, s in zip(probabilities, uncertainty)))
+    midpoint_shape = ((max(uncertainty) <= (.25 if stable_width else .20) or asymmetric or supported) and
                       min(widths) >= 2.7 and max(widths) <= 3.85 and spread <= .15 and abs(slope) <= .04 and
                       not any(b*offset > 0. and abs(b) > PathRecovery.DEAD_BAND_M for b in biases) and
                       abs(centers[-1] - (offset-camera_offset + lookahead*(slope+quadratic*lookahead))) <= .25)
@@ -887,16 +891,16 @@ class CamryCenteringFeedback:
       self.release_misses += 1
     self.pending_release = None
     aligned = False
-    # A prepared midpoint step is tied to both publications. A software
-    # rate limit alone does not authorize continuing. Each new step needs
-    # the exact preceding acknowledgement, including on extended ramps.
+    # A prepared step during lane tracking or the paced handoff is tied
+    # to both publications. A normal rate limit alone cannot authorize a
+    # continuation. Verify the preceding return and the next published step.
     predicted, self.expected_step = self.expected_step, None
     lane_miss = self.pending_lane is not None and (not exact or self.older != self.pending_lane)
     self.pending_lane = None
     if lane_miss:
       self.lane_misses += 1
       missed = True
-    if (limited and not missed and exact and self.previous_exact and self.midpoint_active
+    if (limited and not missed and exact and self.previous_exact
         and predicted is not None and self.older == predicted[0]
         and round(self.latest[1] * TOYOTA_STEER_COMMAND_SCALE) == predicted[1]):
       self.pending_lane = self.latest

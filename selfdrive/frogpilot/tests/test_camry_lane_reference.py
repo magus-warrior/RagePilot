@@ -97,7 +97,7 @@ def test_lane_owns_steering_through_torque_and_pacing(monkeypatch, k):
 
 
 @pytest.mark.parametrize('case', ['press', 'brake', 'gas', 'stale', 'fault', 'signal', 'lane_change', 'turn', 'junction',
-                                  'side', 'blind', 'disabled', 'weak', 'jump', 'bad_can', 'edge', 'width', 'repeated',
+                                  'side', 'disabled', 'weak', 'jump', 'bad_can', 'edge', 'width', 'repeated',
                                   'inactive', 'return_hold', 'bad_motor', 'hold', 'calibration', 'short_preview'])
 def test_cancel_before_next_step(monkeypatch, case):
   c, cs = setup()
@@ -115,7 +115,6 @@ def test_cancel_before_next_step(monkeypatch, case):
   if case == 'turn': m.meta.turnDirection = 'left'
   if case == 'junction': c.no_junction_until = 0.
   if case == 'side': c.starpilot_path_recovery.wide.selected = 1
-  if case == 'blind': cs.rightBlindspot = True
   if case == 'disabled': c.frogpilot_toggles.toadpilot_enabled = False
   if case == 'weak': m.laneLineProbs[2] = .59
   if case == 'jump': m = lane(10, offset=.04)
@@ -217,3 +216,219 @@ def test_freeze_only_against_actual_packet_limit(monkeypatch, change, raw, expec
   c.LaC.pid.i = change
   c.camry_lane.finish(raw, 0., LIMITS, c.starpilot_path_recovery, c.LaC.pid, 0.)
   assert c.LaC.pid.i == expected
+
+
+def marginal(frame, kind, side=1):
+  m = lane(frame, width=3.5 if kind == 'confidence' else 3.73)
+  if kind == 'confidence':
+    m.laneLineProbs[side] = .76
+    m.laneLineStds[side] = .26
+  else:
+    m.laneLineStds[side] = .22
+  return m
+
+
+@pytest.mark.parametrize('kind', ['confidence', 'precision'])
+@pytest.mark.parametrize('side', [1, 2])
+def test_dip_requires_recent_strict_evidence(monkeypatch, kind, side):
+  c, cs = setup()
+  width = 3.5 if kind == 'confidence' else 3.73
+  ref = c.camry_lane
+  for i in range(50):
+    tick(monkeypatch, c, cs, i, marginal(i//5, kind, side))
+    assert not ref.active
+    record(c, i)
+  for i in range(50, 100):
+    tick(monkeypatch, c, cs, i, lane(i//5, width=width))
+    record(c, i)
+  assert ref.active and ref.runs == 1
+  trusted = ref.trusted_at
+  for i in range(100, 130):
+    tick(monkeypatch, c, cs, i, marginal(i//5, kind, side))
+    if i < 115:
+      assert ref.active and ref.trusted_at == trusted
+      assert c.starpilot_path_recovery.status['lane_reference_hysteresis'] == kind
+    else:
+      assert not ref.active
+    record(c, i)
+  assert ref.runs == 1 and ref.hysteresis_ticks == 15
+
+
+def test_width_hysteresis_uses_current_two_line_fit(monkeypatch):
+  c, cs = setup()
+  ref = c.camry_lane
+  for i in range(65):
+    m = lane(i//5, width=3.5 if i < 50 else 3.63, offset=.20 if i < 50 else .23)
+    tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+  assert ref.active and ref.runs == 1 and ref.hysteresis == 'width'
+  assert ref.offset == pytest.approx(.23)
+  tick(monkeypatch, c, cs, 65, lane(13, width=3.71, offset=.23))
+  assert not ref.active and ref.reason == 'width'
+
+
+@pytest.mark.parametrize('case', ['floor', 'low', 'imprecise', 'both', 'gap', 'fault', 'driver', 'output', 'opening'])
+def test_hysteresis_does_not_mask_loss(monkeypatch, case):
+  c, cs = setup()
+  if case == 'floor':
+    c.lane_confidence_pct = 90
+  for i in range(55):
+    m = lane(i//5) if i < 50 else marginal(i//5, 'precision')
+    tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+  assert c.camry_lane.active and c.camry_lane.hysteresis == 'precision'
+  m = marginal(11, 'precision')
+  if case == 'floor': m.laneLineProbs[1] = .89
+  if case == 'low': m.laneLineProbs[1] = .59
+  if case == 'imprecise': m.laneLineStds[1] = .24
+  if case == 'both': m.laneLineStds[2] = .21
+  if case == 'gap': m.frameId += 1
+  if case == 'fault': cs.steerFaultPermanent = True
+  if case == 'driver': cs.steeringPressed = True
+  if case == 'opening':
+    right = m.laneLines[2]
+    right.y = [y+.02*x for x, y in zip(right.x, right.y)]
+  tick(monkeypatch, c, cs, 55, m, returned=1 if case == 'output' else 0)
+  assert not c.camry_lane.active
+  assert c.starpilot_path_recovery.status['lane_reference_hysteresis'] is None
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_projected_error_tapers_extra_torque_through_center(monkeypatch, sign):
+  c, cs = setup()
+  r, ref = c.starpilot_path_recovery, c.camry_lane
+  for i in range(51):
+    tick(monkeypatch, c, cs, i, lane(i//5, offset=sign*.22))
+    record(c, i)
+  gains = []
+  for error in (.25, .20, .15, .125, .10, .05, .01, 0.):
+    ref.offset = sign*error
+    ref.rate = ref.arc = 0.
+    assert ref._goal(0.)*sign >= 0.
+    gains.append(ref.recovery_gain)
+    ref.finish(-sign*.4, 0., LIMITS, r, c.LaC.pid, 0.)
+    assert r.status['centering_midpoint_check']['allowance_can'] == 100+round(250*ref.recovery_gain)
+    ref.finish(sign*.4, 0., LIMITS, r, c.LaC.pid, 0.)
+    assert r.status['centering_midpoint_check']['allowance_can'] == 100
+  assert gains == sorted(gains, reverse=True)
+  assert gains[:2] == [1., 1.] and gains[3] == pytest.approx(.5) and gains[-3:] == [0.]*3
+  ref.offset, ref.rate = sign*.05, -sign*.30
+  assert ref._goal(0.)*sign < 0. and ref.recovery_gain == 0.
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_unresponsive_motor_still_permits_verified_toyota_steps(monkeypatch, sign):
+  c, cs = setup()
+  r, ref = c.starpilot_path_recovery, c.camry_lane
+  requests = [0., 0.]
+  for i in range(90):
+    returned = round(requests[-2]*1500)
+    tick(monkeypatch, c, cs, i, lane(i//5, offset=-sign*.25), returned=returned)
+    raw = sign*.40 if 45 <= i < 75 else 0.
+    req = ref.finish(raw, 0., LIMITS, r, c.LaC.pid, 0.)
+    if i >= 45:
+      expected = min(350, (i-44)*15) if i < 75 else max(0, 350-(i-74)*25)
+      assert ref.active and round(req*1500) == sign*expected
+    record(c, i, req)
+    c.steer_limited = abs(req-returned/1500.) > .01
+    requests.append(req)
+  assert r.feedback.lane_checks > 20 and not r.feedback.lane_misses
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_eps_change_does_not_pass_through_raw_request(monkeypatch, sign):
+  c, cs = setup()
+  r, ref = c.starpilot_path_recovery, c.camry_lane
+  for i in range(50):
+    tick(monkeypatch, c, cs, i, lane(i//5, offset=-sign*.24), returned=sign*350)
+    record(c, i, sign*(365 if i == 49 else 350)/1500)
+  tick(monkeypatch, c, cs, 50, lane(10, offset=-sign*.24), returned=sign*350)
+  assert ref.active
+  step = ref.finish(sign*.65, 0., LIMITS, r, c.LaC.pid, 0.)
+  assert round(step*1500) == sign*350
+  assert r.status['centering_midpoint_check']['achievable_pending_can'] == sign*350
+  assert r.feedback.expected_step is None
+  record(c, 50, step)
+  tick(monkeypatch, c, cs, 51, lane(10, offset=-sign*.24), returned=sign*350)
+  assert not ref.active
+
+
+@pytest.mark.parametrize('speed', [16., 23.])
+@pytest.mark.parametrize('side', ['left', 'right', 'both'])
+def test_occupied_adjacent_lane_preserves_midpoint_and_torque(monkeypatch, speed, side):
+  sequences = []
+  for occupied in (False, True):
+    c, cs = setup()
+    cs.vEgo = speed
+    r, ref = c.starpilot_path_recovery, c.camry_lane
+    results = []
+    requests = [0., 0.]
+    for i in range(86):
+      cs.leftBlindspot = occupied and side != 'right' and i < 65
+      cs.rightBlindspot = occupied and side != 'left' and i >= 47
+      m = lane(i//5, offset=.04, k=.00012, width=3.55, predicted=-.40)
+      returned = round(requests[-2]*1500)
+      value = tick(monkeypatch, c, cs, i, m, returned=returned)
+      command = 0.
+      if i >= 35:
+        assert ref.active and ref.duration == i-34
+        c.desired_curvature = value
+        vm = NS(calc_curvature=lambda angle, v, roll: -(.00012 if i % 4 else .00016))
+        raw, _, _ = c.LaC.update(True, cs, vm, NS(roll=0., angleOffsetDeg=0.), False, value, False, .42, None, m, None,
+                                 fresh_inputs=True, centering=True, lane_reference=True, ordinary_lane=True)
+        command = ref.finish(raw, 0., LIMITS, r, c.LaC.pid, 0.)
+        results.append((value, ref.goal, raw, command))
+        assert r.status['lane_reference_left_blindspot'] == cs.leftBlindspot
+        assert r.status['lane_reference_right_blindspot'] == cs.rightBlindspot
+      record(c, i, command)
+      requests.append(command)
+      c.steer_limited = abs(command-returned/1500.) > .01
+    assert ref.runs == 1 and not r.feedback.lane_misses
+    sequences.append(results)
+  assert sequences[0] == sequences[1]
+
+
+@pytest.mark.parametrize('case', ['signal', 'side', 'driver', 'gas', 'weak', 'stale', 'fault', 'lane_change'])
+def test_occupied_side_does_not_override_other_exclusions(monkeypatch, case):
+  c, cs = setup()
+  cs.rightBlindspot = True
+  for i in range(50):
+    tick(monkeypatch, c, cs, i, lane(i//5))
+    record(c, i)
+  assert c.camry_lane.active
+  m = lane(10)
+  if case == 'signal': cs.rightBlinker = True
+  if case == 'side': c.starpilot_path_recovery.wide.selected = 1
+  if case == 'driver': cs.steeringPressed = True
+  if case == 'gas': cs.gasPressed = True
+  if case == 'weak': m.laneLineProbs[1] = .50
+  if case == 'fault': cs.steerFaultTemporary = True
+  if case == 'lane_change': m.meta.laneChangeState = 'laneChangeStarting'
+  tick(monkeypatch, c, cs, 50, m, stale=case == 'stale')
+  assert not c.camry_lane.active
+
+
+@pytest.mark.parametrize('case', ['toward', 'away', 'wrong', 'stale', 'lost', 'expired'])
+def test_handoff_requires_verified_step_toward_center(monkeypatch, case):
+  c, cs = setup()
+  r, ref = c.starpilot_path_recovery, c.camry_lane
+  sign = 1 if case == 'away' else -1
+  for i in range(50):
+    tick(monkeypatch, c, cs, i, lane(i//5))
+    record(c, i)
+  assert ref.active
+  # Reproduce a recently interrupted run with an exact return, a timed
+  # pending request, and a software limit that has stayed set for 100 ms.
+  ref.handoff_until = 10.49 if case == 'expired' else 10.7
+  c.steer_limited = True
+  r.feedback.lag_start = 10.30
+  tick(monkeypatch, c, cs, 50, lane(10))
+  assert not ref.active and ref.reason == 'sustained_limit'
+  command = ref.finish(sign*.1, 0., LIMITS, r, c.LaC.pid, 0.)
+  record(c, 50, command if case != 'wrong' else sign*.02)
+  tick(monkeypatch, c, cs, 51, lane(10), stale=case=='stale')
+  assert ref.active == (case in ('toward', 'lost'))
+  if case == 'lost':
+    record(c, 51, command)
+    tick(monkeypatch, c, cs, 52, lane(10), returned=-14)
+    assert not ref.active and ref.reason == 'lane_step_miss'

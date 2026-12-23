@@ -280,7 +280,7 @@ class FrogPilotCamryTorque(LatControl):
       self.return_limit = None
     return steer
 
-  def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles, *, centering=False, fresh_inputs=False, lane_reference=False):
+  def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles, *, centering=False, fresh_inputs=False, lane_reference=False, ordinary_lane=False):
     pid_log = log.ControlsState.LateralTorqueState.new_message()
     # At city speeds the low-speed gain amplifies small wheel and model
     # increments. On a nearly straight road they can trip the steering
@@ -289,8 +289,12 @@ class FrogPilotCamryTorque(LatControl):
     # The model must not switch torque filtering on or off underneath it.
     base = desired_curvature if lane_reference and centering else getattr(getattr(model_data, 'action', None), 'desiredCurvature', 0.)
     probs = getattr(model_data, 'laneLineProbs', ())
+    # Preserve the same torque filtering while following the ordinary lane,
+    # including when another vehicle enters either blind spot.
+    ordinary = ordinary_lane and lane_reference and centering
+    sides_clear = not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True))
     gentle = (22. <= CS.vEgo <= 35. and len(probs) >= 3 and .90 <= probs[1] <= 1. and .90 <= probs[2] <= 1.
-              and not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True))
+              and (ordinary or sides_clear)
               and base is not None and desired_curvature*base > 0. and abs(desired_curvature) <= abs(base)
               and abs(base) <= .0015 and abs(base)*CS.vEgo**2 <= 1.)
     steady = (active and 2. <= CS.vEgo <= 35. and not curvature_limited and
@@ -303,13 +307,13 @@ class FrogPilotCamryTorque(LatControl):
     # The stronger two-line case already has its own feedback filter.
     model_only = (fresh_inputs and steady and 8. <= CS.vEgo < 22. and not centering and len(probs) >= 3 and
                   0. <= probs[1] <= 1. and 0. <= probs[2] <= 1. and min(probs[1], probs[2]) < .85 <= max(probs[1], probs[2]) and
-                  not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True)) and
+                  sides_clear and
                   getattr(CS, 'gearShifter', None) == 'drive' and not getattr(CS, 'standstill', True) and
                   base is not None and abs(desired_curvature - base) < 1e-9 and abs(base) <= .0015)
     if steady and CS.vEgo < 22.:
       probs = getattr(model_data, 'laneLineProbs', ())
       steady = (len(probs) >= 3 and .85 <= probs[1] <= 1. and .85 <= probs[2] <= 1. and
-                not (getattr(CS, 'leftBlindspot', False) or getattr(CS, 'rightBlindspot', False)))
+                (ordinary or not (getattr(CS, 'leftBlindspot', False) or getattr(CS, 'rightBlindspot', False))))
     if steady and CS.vEgo < 8.:
       steady = (getattr(CS, 'gearShifter', None) == 'drive' and not getattr(CS, 'standstill', True) and
                 min(probs[1], probs[2]) >= .90 and abs(desired_curvature) <= .004)
@@ -321,7 +325,7 @@ class FrogPilotCamryTorque(LatControl):
     if highway:
       probs = getattr(model_data, 'laneLineProbs', ())
       highway = (len(probs) >= 3 and .90 <= probs[1] <= 1. and .90 <= probs[2] <= 1. and
-                 not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True)))
+                 (ordinary or sides_clear))
     # Spread small 20 Hz changes in model curvature across the 100 Hz
     # steering loop. Never store the midpoint correction or wheel feedback.
     tracking = (not lane_reference and centering and steady and CS.vEgo >= 12. and base is not None and math.isfinite(base)

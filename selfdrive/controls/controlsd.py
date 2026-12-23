@@ -938,8 +938,12 @@ class Controls:
                         or CS.leftBlinker or CS.rightBlinker or self.LaC.driver_hold_frames or self.LaC.return_limit is not None)
                and str(model.meta.laneChangeState) == 'off' and str(model.meta.turnDirection) == 'none'
                and math.isfinite(CS.steeringTorqueEps) and math.isfinite(model.action.desiredCurvature))
+      # A neighboring vehicle affects side choices and lane changes.
+      # Keep the current lane's two-line midpoint independent of those checks.
+      status.update(lane_reference_left_blindspot=CS.leftBlindspot, lane_reference_right_blindspot=CS.rightBlindspot,
+                    lane_reference_gas_pressed=CS.gasPressed)
       result = lane.choose(model, CS.vEgo, self.sm.logMonoTime['modelV2'] * 1e-9, now, self.starpilot_path_recovery,
-                           ready=ready, clear=clearance_allowed, paired=paired, blocked=limited,
+                           ready=ready, paired=paired, blocked=limited,
                            previous=self.desired_curvature, measured=self.curvature, fallback=result)
     # The status heartbeat can arrive after a blind spot or junction veto
     # has cleared. Attach the inputs once, on the tick that lost the lane.
@@ -1060,6 +1064,7 @@ class Controls:
           CC.latActive, CS, self.VM, lp, self.steer_limited, self.desired_curvature, self.curvature_limited,
           self.LaC.delay(self.sm), self.sm['liveLocationKalman'], model_v2, self.frogpilot_toggles,
           fresh_inputs=self.camry_inputs_fresh,
+          ordinary_lane=direct,
           lane_reference=direct or (self.starpilot_path_recovery.recovery.lane_demand is not None and self.desired_curvature == target),
           centering=direct or (self.starpilot_path_recovery.tracking_midpoint and self.desired_curvature == target))
         if (CC.latActive and not self.curvature_limited
