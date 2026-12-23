@@ -257,7 +257,8 @@ class SteadyCentering:
   setting, or invalid input end it in a single step.
   """
   VERSION = 21
-  MAX_LAT_ACCEL = PathRecovery.MAX_LAT_ACCEL
+  # Enough to overrule a model that pulls back to its own preferred line.
+  MAX_LAT_ACCEL = .30
   MAX_CURVATURE = PathRecovery.MAX_CURVATURE
   DEAD_BAND_M = .02       # A soft band: the error grows from zero at its edge.
   FILTER_SECONDS = .30    # Smooths frame-to-frame lane jitter.
@@ -756,7 +757,7 @@ class ModelPathRecovery:
       confirmed = mode == 'measure'
       if single:
         # The fading two-line trim and the one-line clearance share one bound.
-        bound = min(SteadyCentering.MAX_CURVATURE, SteadyCentering.MAX_LAT_ACCEL / max(speed, .5)**2)
+        bound = min(SteadyCentering.MAX_CURVATURE, PathRecovery.MAX_LAT_ACCEL / max(speed, .5)**2)
         trim, state = max(-bound, min(bound, trim + gap_trim)), gap_state
         condition = 'left_line' if self.boundary.direction > 0 else 'right_line'
         confirmed, gate = bool(gap_trim), None

@@ -6,7 +6,7 @@
 
 **What was wrong.** Centering v20 worked in bursts. It waited for a confirmed offset, ramped a small correction, then dropped it to zero the moment the car neared the midpoint or any check blinked (a 1% steering-return mismatch, a blind spot, a path sample crossing). The driving model then steered back to the side it prefers and the cycle restarted. That is the stream of small corrections, and it is why the car never settled in the middle.
 
-**What changed.** `SteadyCentering` in `selfdrive/toad_modeld/path_recovery.py` replaces the two-line confirm-and-release logic with one continuous trim. It keeps a slow running total of the measured offset, so it finds the steady correction that cancels the model's preference and holds it. The 0.12 m/s² and 0.0015 1/m bounds are unchanged. Toyota and Panda limits are untouched.
+**What changed.** `SteadyCentering` in `selfdrive/toad_modeld/path_recovery.py` replaces the two-line confirm-and-release logic with one continuous trim. It keeps a slow running total of the measured offset, so it finds the steady correction that cancels the model's preference and holds it. Its bound is raised from 0.12 to 0.30 m/s² so it can overrule a model that keeps pulling to its own line; the 0.0015 1/m curvature bound is unchanged (it is the tighter limit below about 14 m/s). The 0.10 m/s³ ramp is unchanged, so the full bound takes 3 s to reach. One-line clearance stays at 0.12 m/s² and a wide-lane side at 0.06 m/s². Toyota and Panda limits are untouched.
 
 - Doubt about the lane (weak paint, changing width, a bend beyond 0.0015 1/m, steering-return mismatch) freezes the trim for 1 s, then fades it at 0.03 m/s³.
 - A signal, lane change, braking, low speed or stale data fades it at 0.5 m/s³ (gone within a quarter second).
@@ -29,7 +29,8 @@ The synthetic model is a guess at how the real one responds. Treat these numbers
 **Check on the next drive.** Confirm `path_recovery_version` is 21 before comparing.
 
 1. On a straight road with clear paint, `centering_lat_accel` should rise smoothly over roughly 10 to 20 s and then sit nearly still. `centering_filtered_offset_m` should settle inside about 3 cm.
-2. If `centering_at_limit` stays true while the offset stays large, the model is pulling harder than 0.12 m/s² can cancel. That needs a decision on the bound, not more tuning.
+2. If `centering_at_limit` stays true while the offset stays large, the model is pulling harder than 0.30 m/s² can cancel. That is the case for a lane-midpoint controller that replaces the model's curvature on marked straights, not for a higher bound.
+   The higher bound also means a wrong lane reading can push up to 0.30 m/s². Watch faded paint, tar seams and exits for a sideways push before the hold and fade take over.
 3. A slow side-to-side weave with a period of several seconds means the gains are too high for the real model. Halve `KI` first, then `KD`.
 4. Watch exits and merges. A lane that widens gently (under 25 cm across the view) moves the midpoint, and the trim follows it at up to the bound.
 5. `centering_last_reset` now records each time a correction was withdrawn and why.

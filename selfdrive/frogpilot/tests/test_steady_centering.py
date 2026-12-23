@@ -25,8 +25,8 @@ def accel(values, speed=SPEED):
 
 
 def test_sustained_offset_builds_one_bounded_trim_in_both_directions():
-  left = accel(drive(SteadyCentering(), 20.))
-  right = accel(drive(SteadyCentering(), 20., error=-.20))
+  left = accel(drive(SteadyCentering(), 60.))
+  right = accel(drive(SteadyCentering(), 60., error=-.20))
   assert right == pytest.approx([-v for v in left])
   # It starts from zero, only ever grows towards the midpoint and stays at the bound.
   assert left[0] <= SteadyCentering.RATE * DT + 1e-12
@@ -36,10 +36,10 @@ def test_sustained_offset_builds_one_bounded_trim_in_both_directions():
 
 
 @pytest.mark.parametrize('speed', [5., 10., 20., 35.])
-def test_keeps_the_existing_authority_at_every_speed(speed):
-  out = drive(SteadyCentering(), 20., speed=speed, error=.45)
+def test_stays_inside_its_authority_at_every_speed(speed):
+  out = drive(SteadyCentering(), 60., speed=speed, error=.45)
   assert max(map(abs, out)) <= PathRecovery.MAX_CURVATURE + 1e-12
-  assert max(abs(v) * speed**2 for v in out) <= PathRecovery.MAX_LAT_ACCEL + 1e-12
+  assert max(abs(v) * speed**2 for v in out) <= SteadyCentering.MAX_LAT_ACCEL + 1e-12
 
 
 def test_small_offsets_and_jitter_inside_the_band_request_nothing():
@@ -258,6 +258,6 @@ def test_closed_loop_stays_calm_across_model_and_steering_assumptions(rate, damp
   sim = simulator()
   result = sim.score(sim.run(rate=rate, damping=damping, delay=delay, seconds=60.))
   assert result['starts_per_min'] == 0. and result['snaps_per_min'] == 0. and result['travel_per_min'] < 1.
-  # A stiff model needs more than the 0.12 m/s² bound. The car then improves without reaching the midpoint.
+  # A model stiffer than the bound can overrule only improves without reaching the midpoint.
   needed = rate**2 * .22
   assert result['rms_offset_cm'] < (6. if needed < SteadyCentering.MAX_LAT_ACCEL else 22.)
