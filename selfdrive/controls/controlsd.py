@@ -210,7 +210,7 @@ class Controls:
         self.LaC = LatControlTorque(self.CP, self.CI)
 
     self.starpilot_path_recovery = ModelPathRecovery()
-    self.camry_lane = CamryLaneReference()
+    self.camry_lane = CamryLaneReference(bend_entry=True)
     self.no_junction_until = 0.
     self.lane_confidence_pct = 90
     self.toadpilot_lane_centering = ToadPilotLaneCentering()

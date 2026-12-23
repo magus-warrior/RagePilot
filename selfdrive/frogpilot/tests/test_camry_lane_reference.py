@@ -33,7 +33,7 @@ def setup():
   c = controlsd.Controls.__new__(controlsd.Controls)
   c.CP, _, c.frogpilot_toggles = enabled_inputs()
   c.LaC = controller()
-  c.camry_lane = CamryLaneReference()
+  c.camry_lane = CamryLaneReference(bend_entry=True)
   c.starpilot_path_recovery = ModelPathRecovery()
   c.no_junction_until, c.steer_limited, c.lane_confidence_pct = 90., False, 60
   c.curvature = c.desired_curvature = 0.
@@ -668,3 +668,81 @@ def test_inside_bend_anticipates_departure_only_on_established_lines(sign):
   ref.offset = sign*.04
   ref.rate = -sign*.12
   assert ref._goal(ref.arc) == pytest.approx(ref.arc-sign*.18)
+
+
+def bend_tick(monkeypatch, c, cs, i, sign, *, pending=150, returned=150, stale=False, **kwargs):
+  c.desired_curvature = sign*.126/cs.vEgo**2
+  c.curvature = sign*.14/cs.vEgo**2
+  m = lane(i//5, offset=sign*.27, k=sign*.05/cs.vEgo**2, width=3.4, **kwargs)
+  result = tick(monkeypatch, c, cs, i, m, returned=sign*returned, stale=stale)
+  record(c, i, sign*pending/1500)
+  return result
+
+
+@pytest.mark.parametrize('sign', [-1., 1.])
+@pytest.mark.parametrize('predicted', [-.3, 0., .3])
+def test_shallow_bend_entry_preserves_arc_and_step(monkeypatch, sign, predicted):
+  c, cs = setup()
+  ref = c.camry_lane
+  for i in range(35):
+    bend_tick(monkeypatch, c, cs, i, sign, predicted=predicted)
+    assert ref.entry_ticks == 0
+  result = bend_tick(monkeypatch, c, cs, 35, sign, predicted=predicted)
+  assert ref.duration == ref.entry_runs == ref.entry_ticks == 1
+  assert ref.entry_weight == pytest.approx(sign)
+  assert ref.goal*sign == pytest.approx(.05+.30*.27, abs=.002)
+  assert ref.arc*sign <= ref.goal*sign < ref.last_entry['original_mps2']*sign
+  assert abs(result*cs.vEgo**2*sign-.126) <= .008001
+  status = c.starpilot_path_recovery.status
+  assert status['lane_reference_last_entry']['ticks'] == 1
+  assert status['lane_reference_entry_reduction_mps2']*sign > .15
+  assert status['centering_midpoint_check']['aim_mps2'] == ref.goal
+
+
+@pytest.mark.parametrize('reason', ['press','fault','stale','signal','side','brake','gas','mismatch'])
+def test_bend_entry_drops_on_exclusion(monkeypatch, reason):
+  c, cs = setup()
+  for i in range(40):
+    bend_tick(monkeypatch, c, cs, i, 1.)
+  assert c.camry_lane.entry_ticks == 5
+  if reason == 'press': cs.steeringPressed = True
+  if reason == 'fault': cs.steerFaultTemporary = True
+  if reason == 'signal': cs.rightBlinker = True
+  if reason == 'brake': cs.brakePressed = True
+  if reason == 'gas': cs.gasPressed = True
+  if reason == 'side': c.starpilot_path_recovery.wide.selected = 1
+  bend_tick(monkeypatch, c, cs, 40, 1., stale=reason == 'stale', returned=149 if reason == 'mismatch' else 150)
+  assert not c.camry_lane.active and not c.camry_lane.entry_weight
+  assert c.camry_lane.entry_ticks == 5
+  assert c.starpilot_path_recovery.status['lane_reference_entry_reduction_mps2'] == 0.
+
+
+@pytest.mark.parametrize('sign', [-1., 1.])
+def test_bend_entry_fades_once_and_preserves_countersteer(monkeypatch, sign):
+  c, cs = setup()
+  ref = c.camry_lane
+  for i in range(35):
+    bend_tick(monkeypatch, c, cs, i, sign)
+  effects = []
+  for i in range(35, 133):
+    bend_tick(monkeypatch, c, cs, i, sign)
+    effects.append(sign*c.starpilot_path_recovery.status['lane_reference_entry_reduction_mps2'])
+  assert effects[55] > effects[70] > effects[84] > 0.
+  assert not any(effects[85:]) and ref.entry_ticks == 85 and ref.entry_runs == 1
+  ref.duration, ref.entry_weight = 40, sign
+  ref.goal = ref.arc - sign*.15
+  assert ref._entry_reduction(sign*.1, sign*.14, None) == 0.
+  ref.hysteresis = 'confidence'
+  ref.goal = ref.arc + sign*.27
+  assert ref._entry_reduction(sign*.1, sign*.14, None) == 0. and not ref.entry_weight
+  ref.hysteresis = None
+  assert ref._entry_reduction(sign*.1, sign*.14, None) == 0.
+
+
+@pytest.mark.parametrize('pending, returned', [(0,150), (-1,150), (150,0), (150,-1)])
+def test_bend_entry_checks_pending_and_prior_effort_independently(monkeypatch, pending, returned):
+  c, cs = setup()
+  for i in range(36):
+    bend_tick(monkeypatch, c, cs, i, 1., pending=pending if i == 34 else returned, returned=returned)
+  assert c.camry_lane.active and not c.camry_lane.entry_ticks
+  assert not c.camry_lane.entry_weight

@@ -52,7 +52,11 @@ def _preview(model, speed, geometry):
 
 class CamryLaneReference:
   """Keep camera history separate from the per-tick permission to steer."""
-  def __init__(self):
+  def __init__(self, *, bend_entry=False):
+    self.bend_entry = bend_entry
+    self.entry_weight = self.heading_speed = 0.
+    self.entry_ticks = self.entry_runs = 0
+    self.last_entry = None
     self.line_return = LineReturn()
     self.frames = deque(maxlen=8)
     self.frame = self.stamp = self.floor = None
@@ -167,6 +171,7 @@ class CamryLaneReference:
     # Discount apparent movement from a single boundary changing the width.
     delta = self.offset - median(t[1].lane_offset for t in samples[:3])
     lateral = copysign(max(0., abs(delta)-.5*abs(width_change)), delta) / (h[-2][0]-h[1][0])
+    self.heading_speed = heading_speed
     self.rate = self._tracking_rate(heading_speed, lateral)
     if self.hysteresis is None:
       self.trusted_at = stamp
@@ -247,6 +252,49 @@ class CamryLaneReference:
     correction *= .30 + .70*fraction**2*(3.-2.*fraction)
     return _bound(self.arc+correction, .85)
 
+  def _entry_reduction(self, prior, wheel, feedback):
+    """Reduce only the extra inward turn on acquisition of a shallow bend.
+
+    The wheel and previous target can already be turning farther into the
+    bend than the road requires. Avoid adding the full position correction
+    while the returned and pending torque are still unwinding that turn.
+    This runs only after _target has verified both lines and the exact pair.
+    """
+    if self.hysteresis is not None or self.duration >= 85:
+      self.entry_weight = 0.
+      return 0.
+    if self.duration and not self.entry_weight:
+      return 0.
+    side = copysign(1., self.offset)
+    x = abs(self.offset)
+    closing = -side*self.rate
+    approaching = min(closing, -side*self.heading_speed)
+    inward = side*(wheel-self.arc)
+    if not (.12 < x < .35 and abs(self.arc) < .18 and approaching > -.07 and inward > -.08):
+      self.entry_weight = 0.
+      return 0.
+
+    if not self.duration:
+      # One 20 Hz camera frame spans five 0.008 m/s² curvature steps.
+      # Keep the normal response when wheel and target disagree that much.
+      pending = round(feedback.latest[1]*SCALE)
+      turn = min(side*prior, side*wheel) - side*self.arc
+      weight = min(1., side*self.arc/.04, (turn-.025)/.04, (.04-abs(prior-wheel))/.016,
+                   (side*(self.goal-prior)-.04)/.08, (x-.15)/.05, (.35-x)/.05,
+                   min(side*pending, side*feedback.returned_can)/80.)
+      self.entry_weight = side*max(0., weight)
+    if side*self.entry_weight <= 0.:
+      self.entry_weight = 0.
+      return 0.
+
+    # Retain only the signed acquisition weight. Recompute the allowance
+    # from current motion each tick and fade over the final quarter second.
+    fade = max(0., min(1., (85-self.duration)/25., (.18-abs(self.arc))/.10,
+                       (x-.12)/.06, (.35-x)/.05, (approaching+.07)/.04, (inward+.08)/.10))
+    allowance = max(0., .30*x - 1.5*max(0., closing))
+    extra = side*(self.goal-self.arc)
+    return self.entry_weight*fade*max(0., extra-allowance)
+
   def _step(self, prior, wheel):
     # Reacquiring a bend can put the prior turn above the lane ceiling.
     # If drifting out and the wheel and lane still support that turn,
@@ -288,6 +336,7 @@ class CamryLaneReference:
     old = self.active
     self.active = self.reason == 'lane'
     f, status = recovery.feedback, recovery.status
+    reduction = 0.
     if old and not self.active:
       self.last_end = dict(at=round(now, 3), reason=self.reason, ticks=self.duration, offset_m=round(self.offset, 4),
                            target_can=f.target_can, returned_can=f.returned_can, exact=f.previous_exact,
@@ -296,9 +345,21 @@ class CamryLaneReference:
       # The previous demand determines the reachable step only. Apply the
       # lane target every tick, without a midpoint dead band.
       prior = previous * speed**2
-      target = self._step(prior, measured * speed**2) / speed**2
-      f.midpoint_active = True
       self.runs += int(not old)
+      wheel = measured * speed**2
+      if self.bend_entry:
+        reduction = self._entry_reduction(prior, wheel, f)
+        if reduction:
+          if self.last_entry is None or self.last_entry['run'] != self.runs:
+            self.entry_runs += 1
+            self.last_entry = dict(run=self.runs, at=round(now, 3), offset_m=self.offset, arc_mps2=self.arc,
+                                   wheel_mps2=wheel, prior_mps2=prior, original_mps2=self.goal,
+                                   reduction_mps2=reduction, ticks=0)
+          self.entry_ticks += 1
+          self.last_entry['ticks'] += 1
+          self.goal -= reduction
+      target = self._step(prior, wheel) / speed**2
+      f.midpoint_active = True
       self.ticks += 1
       self.duration += 1
       difference = target - model.action.desiredCurvature
@@ -309,6 +370,7 @@ class CamryLaneReference:
                     path_recovery_curvature_delta=difference, path_recovery_lane_offset_m=self.offset)
     else:
       self.duration = 0
+      self.entry_weight = 0.
       target = fallback
     if not self.ready:
       self.handoff_until = 0.
@@ -320,6 +382,9 @@ class CamryLaneReference:
                                                 final_mps2=target*speed**2, lane_mps2=self.arc, rate_mps=self.rate,
                                                 left_m=self.offset, returned_can=f.returned_can,
                                                 projected_m=self.projected, recovery_gain=self.recovery_gain)
+    if self.bend_entry:
+      status.update(lane_reference_entry_runs=self.entry_runs, lane_reference_entry_ticks=self.entry_ticks,
+                    lane_reference_entry_reduction_mps2=reduction, lane_reference_last_entry=self.last_entry)
     status.update(lane_reference_active=self.active, lane_reference_last_end=self.last_end, lane_reference_reason=self.reason, lane_reference_ticks=self.ticks,
                   lane_reference_runs=self.runs, lane_reference_run_ticks=self.duration, lane_reference_frames=len(self.frames),
                   lane_reference_goal_mps2=self.goal if self.active else None, lane_reference_arc_mps2=self.arc if self.active else None,
