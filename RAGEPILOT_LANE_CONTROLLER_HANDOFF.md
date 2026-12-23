@@ -8,7 +8,7 @@ With two trustworthy lines the Camry should approach the painted midpoint once a
 
 Claude's v21 `SteadyCentering` keeps a slow integral to oppose a persistent model bias. Its ordinary cap is 0.30 m/s² and its curvature cap is 0.0015 m⁻¹. A bend can cause it to hold and fade. It needed about 25 seconds to reach the 5 cm band on the matched straight-road case. Its full-strength fade on weak paint takes up to 11 seconds. Keep this historical law isolated while testing alternatives.
 
-The current branch already selects absolute lane curvature through `CamryLaneReference` in eligible ordinary lanes at 10 to below 25 m/s. That reference has its own onset conditions, entry pacing, projected offset, heading, wheel feedback and road arc. At highway speeds start with the existing fallback and compare it with the continuous reference. Avoid adding a second full-strength correction to the current lane target.
+On the Camry torque path, v60 uses `SteadyLaneReference` to select absolute lane curvature from 10 to below 35 m/s. It estimates offset, drift and a sustained lateral acceleration from the lane boundaries and wheel response. Compare highway tracking with the v59 fallback above 25 m/s. Count a brief hold of the last curvature separately from direct tracking.
 
 ## Proposed experiment
 
@@ -41,9 +41,9 @@ Test the delay between withdrawal and actual wheel response. A blind extension o
 | Purpose | File |
 | --- | --- |
 | Active selection, signal freshness and final curvature clipping | `selfdrive/controls/controlsd.py` |
-| Two-line measurement history, target, bend entry and achievable step | `selfdrive/toad_modeld/camry_lane_reference.py` |
+| Two-line measurement history, bend entry and achievable step | `selfdrive/toad_modeld/camry_lane_reference.py` |
 | Lane geometry, matched steering feedback and background recovery | `selfdrive/toad_modeld/path_recovery.py` |
-| Camry slowdown adjustment and final publication | `selfdrive/controls/lib/ragepilot_camry.py` |
+| v60 lane estimate, target, feedback hold, slowdown adjustment and final publication | `selfdrive/controls/lib/ragepilot_camry.py` |
 | Underlying torque loop | `selfdrive/controls/lib/frogpilot_camry_torque.py` |
 | Continuous v21 law and wrapper | `tools/ragepilot_offline/steady_centering.py` |
 | Offline benchmark | `tools/ragepilot_centering_sim.py` |

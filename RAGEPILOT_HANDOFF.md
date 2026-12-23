@@ -16,15 +16,15 @@ The common base was `727c1775`. The device history through `12206167` added 71 c
 * **Available for replay** is Claude's v21 `SteadyCentering` and `SteadyPathRecovery` in `tools/ragepilot_offline/steady_centering.py`. They share the current geometry, wide-lane and single-line helpers. The live control loop never imports this module. Its version number identifies the other development line. It keeps a learned correction against model bias. The v21 maximum is 0.30 m/s² and its rate is 0.10 m/s³. At full output the signal, inactive and stale gates take 0.60 s to release. Weak paint can take 11 s. Driver steering clears it on the same update. The older quarter-second example started at a lower output.
 * **Still open** are the remaining wheel reversals, ordinary highway drift, and validation of bend entry against fresh measurements. The tests preserve the live confirmation and handoff checks alongside the continuous-law tests. The merge retains the current longitudinal, wide-lane, driver, fault, Toyota and Panda behavior.
 
-## v60: smoothed lane reference (December 23, undriven)
+## v60 smoothed lane reference (December 23, undriven)
 
-`SteadyLaneReference` in `selfdrive/controls/lib/ragepilot_camry.py` now supplies the two-line target. It subclasses the v59 `DriftLaneReference`, so eligibility, the feedback checks, the torque allowance and the slowdown adjustments are unchanged. Three things differ.
+`SteadyLaneReference` in `selfdrive/controls/lib/ragepilot_camry.py` now supplies the two-line target. It retains the two-line checks, bend entry, Toyota torque allowance and wheel-travel response. Its estimate replaces the v59 position and drift calculation.
 
 * **Smoothed estimate.** v59 fed the median of the last three camera frames into gains near 1.9 s⁻² on position and 2.3 s⁻¹ on drift, tripling the gain between 2 and 5.5 cm. Lane jitter came out as steering. v60 predicts position and drift between frames from the wheel's measured turn relative to the road arc and lets each frame correct that by a small share. One fixed pair of gains follows, critically damped at 0.8 rad/s.
 * **Learned push.** The same estimate carries a steady sideways acceleration, bounded at 0.15 m/s², and adds it to the target. v59 had no such term and settled about 6 cm off for a 0.05 m/s² push in the benchmark. The push is kept for 10 s across an interruption.
-* **Hold through an unmatched return.** When only the torque return check fails, v60 keeps the present curvature for up to 0.30 s. v59 handed to the model's line and back. Camera doubt, the driver, a signal, gas, brake and wide-lane selection still hand back on the same tick.
+* **Hold through an unmatched return.** A mismatch can hold the previous curvature for up to 0.30 s after direct tracking. Each held tick requires a new, coherent steering return within the existing observation limit. Missing steering authority, a repeated or invalid return, excessive error or loss of lane eligibility cancels the hold immediately. Read `lane_reference_holding` separately from `lane_reference_active`.
 
-The speed ceiling for the lane target moves from 25 to 35 m/s. This is the largest untested change. The slowdown adjustments keep their 25 m/s ceiling.
+The lane target is eligible from 10 to below 35 m/s. The slowdown adjustments keep their 25 m/s ceiling.
 
 Benchmark with lane direction error added, three seeds, after 20 s. No torque or rack model.
 
@@ -41,9 +41,9 @@ v60 takes about 5 s to come inside 5 cm from 32 cm out. v59 took about 4 s. The 
 
 Known limits. The estimate trusts the road arc from `_preview`; an arc error on a bend acts as a push and is learned within 10 to 15 s, which is slow for a short bend. The benchmark has no bends. The bend-entry reduction and `_step` pacing from v58 still run on top of the new goal and were not retuned.
 
-## Wobble while slowing
+## Earlier slowdown comparison of v58 and v59
 
-Read `selfdrive/controls/lib/ragepilot_camry.py` and its call from `selfdrive/controls/controlsd.py`. The new adjustment needs 200 ms of continuous feedback. In a nearly straight lane as the car slows, it reacts to rapid wheel travel over 50 ms. The onset ramps from 0.65° to 0.75°. It fades near a speed or geometry handoff. At small offsets, align nearby camera measurements to the same time and use recent achievable increases to revise one same-direction step. Pass releases through immediately. Recheck both the pending command and the return from the correct earlier publication. Keep the steering limit and driver gates intact.
+Read `selfdrive/controls/lib/ragepilot_camry.py` and its call from `selfdrive/controls/controlsd.py`. The wheel-travel adjustment needs 200 ms of continuous feedback. In a nearly straight lane as the car slows, it reacts to rapid wheel travel over 50 ms. The onset ramps from 0.65° to 0.75°. It fades near a speed or geometry handoff. At small offsets, align nearby camera measurements to the same time and use recent achievable increases to revise one same-direction step. Pass releases through immediately. Recheck both the pending command and the return from the correct earlier publication. Keep the steering limit and driver gates intact.
 
 The following are means over 18 response assumptions applied to each recorded slowdown. The response model adds changes to recorded disturbances. The same disturbances can produce wheel reversals even with a flat simulated command.
 
@@ -61,22 +61,22 @@ Fixed-input replay covered 206 overlapping windows, 164,692 control ticks includ
 
 ## Highway drift and the next comparison
 
-At 25 m/s and above, direct `CamryLaneReference` tracking hands back to `ModelPathRecovery`. Trace the fallback separately. In an older v41 highway recording, clear two-line samples averaged 11.8 cm absolute offset with a left bias. Many correction runs ended on limited feedback or waiting for path bias. Replaying three fixed highway sections with v21 held its trim longer and also produced more paired steering discrepancies. Keep eligibility distinct from successful delivery.
+At 25 to below 35 m/s, compare v60 direct tracking with the v59 fallback. Trace held curvature and fallback separately. In an older v41 highway recording, clear two-line samples averaged 11.8 cm absolute offset with a left bias. Many correction runs ended on limited feedback or waiting for path bias. Replaying three fixed highway sections with v21 held its trim longer and also produced more paired steering discrepancies. Keep eligibility distinct from successful delivery.
 
-From the checkout, run the matched synthetic comparison with
+Run the v21, v59 and v60 comparison with lane direction noise from the device checkout.
 
 ```sh
-PYTHONPATH=tools/ragepilot_offline:. python3 tools/ragepilot_centering_sim.py --compare
+PYTHONPATH=. python3 tools/ragepilot_centering_sim.py --compare
 ```
 
-The simulated model prefers a line 22 cm left of center. After 20 s of settling, three seeds averaged the following results. The comparison uses artificial paired publications and a delayed curvature response. It does not run the Camry torque controller.
+In the earlier comparison without lane direction noise, the simulated model preferred a line 22 cm left of center. After 20 s of settling, three seeds averaged the following results. The comparison uses artificial paired publications and a delayed curvature response. It does not run the Camry torque controller.
 
-| Speed | Current mean absolute error | v21 mean absolute error | Current time within 5 cm | v21 time within 5 cm |
+| Speed | v59 mean absolute error | v21 mean absolute error | v59 time within 5 cm | v21 time within 5 cm |
 | --- | ---: | ---: | ---: | ---: |
 | 20 m/s | 2.81 cm | 1.44 cm | 85.8% | 95.1% |
 | 27 m/s | 14.21 cm | 1.44 cm | 0.1% | 95.1% |
 
-At 20 m/s the current controller reached the 5 cm band in roughly 3 s. The continuous trim took about 25 s. The next experiment should combine quick acquisition with stable holding on highways. First test disagreement with an intentional model deviation, slowly diverging paint, changes of road arc, delayed returns and immediate driver takeover. Avoid carrying a stale trim through a fork or a maneuver. Do not increase the confidence grace period just to extend the indicator. That worsened a separate 46 mph bend replay.
+At 20 m/s v59 reached the 5 cm band in roughly 3 s. The continuous trim took about 25 s. The next experiment should combine quick acquisition with stable holding on highways. First test disagreement with an intentional model deviation, slowly diverging paint, changes of road arc, delayed returns and immediate driver takeover. Avoid carrying a stale trim through a fork or a maneuver. Do not increase the confidence grace period just to extend the indicator. That worsened a separate 46 mph bend replay.
 
 ## Verification and next capture
 

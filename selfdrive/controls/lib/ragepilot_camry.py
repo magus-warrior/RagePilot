@@ -298,8 +298,6 @@ class SteadyLaneReference(DriftLaneReference):
   HEADING = .03     # share of a frame's lane-direction error applied to drift
   LIMIT = .27       # correction on top of the road arc, m/s²
   HOLD = .30        # longest unmatched torque return bridged, seconds
-  CAMERA = frozenset(('repeated_frame', 'uncertain', 'geometry', 'preview', 'confirming', 'width', 'confidence',
-                      'precision', 'bend', 'excluded', 'initial'))
 
   def __init__(self):
     super().__init__()
@@ -314,10 +312,12 @@ class SteadyLaneReference(DriftLaneReference):
     choice = super().choose(model, speed, stamp, now, recovery, **kwargs)
     if self.active:
       self.kept = now
-    # A torque return that differs from the request is usually one rate
-    # limited packet. Keep the present turn through it. Camera doubt, the
-    # driver, a signal or a wide lane still hand back on the same tick.
-    self.holding = bool(self.kept is not None and not self.active and self.ready and self.reason not in self.CAMERA
+    # Only bridge a feedback mismatch on a fresh, coherent return. A missed
+    # pending step can mask an invalid packet in blocked_by, so check the
+    # packet itself and the existing observation limit on every held tick.
+    f = recovery.feedback
+    self.holding = bool(self.kept is not None and not self.active and self.ready and self.reason == (f.blocked_by or 'feedback')
+                        and f.checked_at == now and f.fresh_return and f.can_keep_observation
                         and 0. < now-self.kept <= self.HOLD and isfinite(previous))
     recovery.status.update(lane_reference_holding=self.holding,
                            lane_reference_estimate_m=self.estimate if self.active else None,

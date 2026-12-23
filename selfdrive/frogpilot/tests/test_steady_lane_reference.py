@@ -9,7 +9,8 @@ from types import SimpleNamespace as NS
 import pytest
 
 from openpilot.selfdrive.controls.lib.ragepilot_camry import DriftLaneReference, SteadyLaneReference
-from openpilot.tools.ragepilot_centering_sim import DT, run
+from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
+from openpilot.tools.ragepilot_centering_sim import DT, run, scene
 
 SETTLE = round(20. / DT)
 
@@ -87,7 +88,8 @@ def chosen(monkeypatch, reason, *, ready=True, active=False):
 
 
 def tick(lane, now, previous=.0004):
-  return lane.choose(None, 20., now, now, NS(status={}), previous=previous, measured=0.)
+  feedback = NS(checked_at=now, fresh_return=True, can_keep_observation=True, blocked_by='release_miss')
+  return lane.choose(None, 20., now, now, NS(status={}, feedback=feedback), previous=previous, measured=0.)
 
 
 def test_keeps_the_turn_through_a_brief_unmatched_return(monkeypatch):
@@ -102,7 +104,8 @@ def test_keeps_the_turn_through_a_brief_unmatched_return(monkeypatch):
   assert tick(lane, 10.33) == 'fallback'
 
 
-@pytest.mark.parametrize('reason', sorted(SteadyLaneReference.CAMERA))
+@pytest.mark.parametrize('reason', ['repeated_frame', 'uncertain', 'geometry', 'preview', 'confirming', 'width',
+                                    'confidence', 'precision', 'bend', 'excluded', 'initial'])
 def test_camera_doubt_hands_back_on_the_same_tick(monkeypatch, reason):
   lane = SteadyLaneReference()
   chosen(monkeypatch, 'lane', active=True)
@@ -127,3 +130,37 @@ def test_does_not_hold_a_nonfinite_turn(monkeypatch):
   tick(lane, 10.00)
   chosen(monkeypatch, 'release_miss')
   assert tick(lane, 10.01, previous=float('nan')) == 'fallback'
+
+
+@pytest.mark.parametrize('loss', ['no_request', 'inconsistent', 'repeated', 'miss_with_invalid_packet', 'large_error'])
+def test_hold_requires_current_coherent_feedback(loss):
+  lane, recovery = SteadyLaneReference(), ModelPathRecovery()
+  feedback = recovery.feedback
+
+  def step(i, problem=None):
+    now, stamp = 10. + i * DT, 10. + (i // 5) * .05
+    model = scene(i // 5, .12, 0., 0., 3.5, 45., 0.)
+    model.action = NS(desiredCurvature=0.)
+    packet = NS(steer=0., steerOutputCan=0, toadPilotHighTorqueTargetCan=25 if problem else 0,
+                toadPilotSteerRequest=problem not in ('no_request', 'miss_with_invalid_packet'))
+    if problem == 'inconsistent':
+      packet.steer = .1
+    if problem == 'large_error':
+      packet.toadPilotHighTorqueTargetCan = 100
+    if problem == 'miss_with_invalid_packet':
+      feedback.pending_lane = feedback.older
+    returned_at = feedback.output_time if problem == 'repeated' else now - .004
+    blocked, paired, _ = feedback.check(packet, returned_at, now, True, False)
+    value = lane.choose(model, 27., stamp, now, recovery, ready=True, paired=paired, blocked=blocked,
+                        previous=.0001, measured=0., fallback=0.)
+    feedback.record(now, 0., True)
+    return value
+
+  for i in range(50):
+    step(i)
+  assert lane.active
+  assert step(50, 'mismatch') == .0001 and lane.holding
+  assert step(51, loss) == 0. and not lane.holding
+  assert not recovery.status['lane_reference_holding']
+  # A new mismatch cannot revive a cancelled hold.
+  assert step(52, 'mismatch') == 0. and not lane.holding
