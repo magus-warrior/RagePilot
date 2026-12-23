@@ -574,3 +574,54 @@ def test_crossing_taper_on_bend_in_direction_of_motion(sign):
   for bend, correction in ((0., .27), (-.05, .225), (-.1, .18), (-.25, .18)):
     ref.arc = sign*bend
     assert ref._goal(ref.arc) == pytest.approx(ref.arc+sign*correction)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_established_heading_leads_a_crossing(sign):
+  ref = CamryLaneReference()
+  ref.offset = sign*.10
+  heading, lateral = -sign*.12, -sign*.02
+  ref.duration = 100
+  assert ref._tracking_rate(heading, lateral) == pytest.approx(-sign*.08)
+  ref.duration = 110
+  assert ref._tracking_rate(heading, lateral) == pytest.approx(-sign*.096)
+  ref.duration = 125
+  assert ref._tracking_rate(heading, lateral) == pytest.approx(heading)
+  # Preserve the original estimate for departure, slowing and disagreement.
+  assert ref._tracking_rate(-heading, -lateral) == pytest.approx(sign*.08)
+  assert ref._tracking_rate(lateral, heading) == pytest.approx(-sign*.06)
+  assert ref._tracking_rate(-sign*.06, sign*.16) == pytest.approx(sign*.005)
+  for ref.hysteresis in ('width', 'confidence', 'precision'):
+    assert ref._tracking_rate(heading, lateral) == pytest.approx(-sign*.08)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_settled_rate_rejects_short_position_noise(sign):
+  ref = CamryLaneReference()
+  ref.offset = sign*.02
+  for ref.duration, expected in [(150, .022), (175, .016), (200, .01)]:
+    assert ref._tracking_rate(sign*.01, sign*.04) == pytest.approx(sign*expected)
+  assert ref._tracking_rate(sign*.01, -sign*.04) == pytest.approx(sign*.01)
+  # Restore the unfiltered departure estimate as the projected offset grows.
+  assert ref._tracking_rate(sign*.11, sign*.16) == pytest.approx(sign*.13)
+  ref.hysteresis = 'width'
+  assert ref._tracking_rate(sign*.01, sign*.04) == pytest.approx(sign*.022)
+  ref.hysteresis = None
+  ref.duration = 0
+  assert ref._tracking_rate(sign*.01, sign*.04) == pytest.approx(sign*.022)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_pace_small_settled_changes_only(sign):
+  ref = CamryLaneReference()
+  ref.goal = sign*.08
+  for ref.duration, expected in [(200, .008), (225, .005), (250, .002)]:
+    assert ref._step(0., 0.) == pytest.approx(sign*expected)
+    assert ref._step(sign*.10, 0.) == pytest.approx(sign*(.10-expected))
+    assert ref._step(sign*.079, 0.) == pytest.approx(ref.goal)
+  for field, value in [('offset', sign*.08), ('rate', sign*.10), ('arc', sign*.20),
+                       ('goal', sign*.18), ('hysteresis', 'confidence'), ('duration', 0)]:
+    before = getattr(ref, field)
+    setattr(ref, field, value)
+    assert ref._step(0., 0.) == pytest.approx(sign*.008)
+    setattr(ref, field, before)

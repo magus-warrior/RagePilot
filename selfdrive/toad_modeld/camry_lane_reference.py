@@ -167,13 +167,31 @@ class CamryLaneReference:
     # Discount apparent movement from a single boundary changing the width.
     delta = self.offset - median(t[1].lane_offset for t in samples[:3])
     lateral = copysign(max(0., abs(delta)-.5*abs(width_change)), delta) / (h[-2][0]-h[1][0])
-    self.rate = heading_speed + _bound(.4 * (lateral-heading_speed), .065)
+    self.rate = self._tracking_rate(heading_speed, lateral)
     if self.hysteresis is None:
       self.trusted_at = stamp
     else:
       self.hysteresis_ticks += 1
     self.goal = self._goal(measured * speed**2)
     return 'lane'
+
+  def _tracking_rate(self, heading_speed, lateral):
+    """Use the lane tangent when the position difference is noisy or late."""
+    rate = heading_speed + _bound(.4 * (lateral-heading_speed), .065)
+    if self.hysteresis is not None or self.duration <= 100:
+      return rate
+    # The position difference spans a quarter second. Once tracking is
+    # established, give the current heading priority when both estimates
+    # show closing motion and the heading predicts a faster crossing.
+    if rate*self.offset < 0. and heading_speed*rate > rate**2:
+      weight = min(1., (self.duration-100)/25., max(0., (abs(heading_speed)-.06)/.06), abs(rate)/.06)
+      rate += weight*(heading_speed-rate)
+    # Near center, small fluctuations of either marking can reverse the
+    # position derivative. Fade it back in as projected travel grows.
+    reach = max(abs(self.offset), abs(self.offset+.85*rate), abs(.85*rate))
+    if self.duration > 150 and reach < .08:
+      rate += min(1., (self.duration-150)/50., (.08-reach)/.035)*(heading_speed-rate)
+    return rate
 
   def _goal(self, wheel):
     # Project displacement and heading through the measured Camry steering
@@ -235,6 +253,14 @@ class CamryLaneReference:
           and self.arc*self.rate > 0. and wheel*self.rate > 0. and self.goal*self.rate > 0.
           and self.goal*prior > self.goal**2):
       step *= 1. - .5 * min(1., (abs(self.rate)-.25)/.05)
+    # Pace only small corrections on settled, shallow lanes. Restore the
+    # normal step as soon as the projected travel or turn grows.
+    if self.duration > 200 and self.hysteresis is None:
+      reach = max(abs(self.offset), abs(self.offset + .85*self.rate), abs(.85*self.rate))
+      blend = min(1., (self.duration-200)/50., (.08-reach)/.035,
+                  (.20-abs(self.arc))/.10, (.18-abs(self.goal-prior))/.08)
+      if blend > 0.:
+        step *= 1. - .75*blend
     return prior + _bound(self.goal-prior, step)
 
   def choose(self, model, speed, stamp, now, recovery, *, ready, paired, blocked, previous, measured, fallback, clearance=False):
