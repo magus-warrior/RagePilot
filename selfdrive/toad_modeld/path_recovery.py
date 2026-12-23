@@ -62,7 +62,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 49
+  VERSION = 50
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -661,8 +661,8 @@ class LaneGeometry:
   slow_drift: bool = False
 
 
-def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
-  """Measure lane/path agreement; invalid or uncertain geometry fails closed."""
+def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90, lane_only=False):
+  """Fit the lane boundaries. A lane-only fit never samples the predicted path."""
   try:
     probabilities = [float(model.laneLineProbs[i]) for i in (1, 2)]
     confidence = min(probabilities)
@@ -688,7 +688,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
       fraction = (distance-xs[index])/(xs[index+1]-xs[index])
       return ys[index] + fraction*(ys[index+1]-ys[index])
 
-    left, right, path = xy(model.laneLines[1]), xy(model.laneLines[2]), xy(model.position)
+    left, right, path = xy(model.laneLines[1]), xy(model.laneLines[2]), None if lane_only else xy(model.position)
     near = (0., 2.5, 5., 7.5, 10.)
     lookahead = max(12., min(30., speed*.8))
     distances = (*near, lookahead)
@@ -715,7 +715,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90):
              for distance, lane in zip(distances, boundaries)):
         return LaneGeometry(condition='edge_conflict')
     centers = [(l + r) * .5 for l, r in boundaries]
-    biases = tuple(sample(path, distances[i])-centers[i] for i in (2, 4, 5))
+    biases = (0., 0., 0.) if lane_only else tuple(sample(path, distances[i])-centers[i] for i in (2, 4, 5))
     wide = None
     # A centred path can straddle the midpoint by millimetres. Apply
     # the existing neutral band to all three samples together. A real
@@ -838,6 +838,8 @@ class CamryCenteringFeedback:
     self.lag_start = None
     self.midpoint_active = False
     self.pending_release = None
+    self.expected_step = self.pending_lane = None
+    self.lane_checks = self.lane_misses = 0
     self.release_checks = self.release_misses = 0
     self.checked_at = self.target_can = self.returned_can = self.blocked_by = None
 
@@ -885,7 +887,22 @@ class CamryCenteringFeedback:
       self.release_misses += 1
     self.pending_release = None
     aligned = False
-    if limited and not missed and exact and self.previous_exact and self.lag_start is not None and 0. <= now - self.lag_start < .10:
+    # A prepared midpoint step is tied to both publications. A software
+    # rate limit alone does not authorize continuing. Each new step needs
+    # the exact preceding acknowledgement, including on extended ramps.
+    predicted, self.expected_step = self.expected_step, None
+    lane_miss = self.pending_lane is not None and (not exact or self.older != self.pending_lane)
+    self.pending_lane = None
+    if lane_miss:
+      self.lane_misses += 1
+      missed = True
+    if (limited and not missed and exact and self.previous_exact and self.midpoint_active
+        and predicted is not None and self.older == predicted[0]
+        and round(self.latest[1] * TOYOTA_STEER_COMMAND_SCALE) == predicted[1]):
+      self.pending_lane = self.latest
+      self.lane_checks += 1
+      aligned = True
+    elif limited and not missed and exact and self.previous_exact and self.lag_start is not None and 0. <= now - self.lag_start < .10:
       pending = round(self.latest[1] * TOYOTA_STEER_COMMAND_SCALE)
       if abs(self.latest[1] - output.steer) <= .01:
         aligned = True
@@ -901,7 +918,7 @@ class CamryCenteringFeedback:
     self.returned_can = round(output.steerOutputCan) if coherent else None
     self.blocked_by = None
     if missed:
-      self.blocked_by = 'release_miss'
+      self.blocked_by = 'lane_step_miss' if lane_miss else 'release_miss'
     elif not coherent:
       self.blocked_by = 'invalid_return'
     elif not advancing:

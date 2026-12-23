@@ -32,6 +32,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, should_stop_for_long_control
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
+from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
 from openpilot.selfdrive.toad_modeld.single_line_clearance import clear_junction_until, localizer_ready
 from openpilot.selfdrive.toad_modeld.path_recovery import (LANE_CONFIDENCE_KEY, ModelPathRecovery, confidence_percent,
                                                           recovery_enabled, recovery_inputs_valid)
@@ -209,6 +210,7 @@ class Controls:
         self.LaC = LatControlTorque(self.CP, self.CI)
 
     self.starpilot_path_recovery = ModelPathRecovery()
+    self.camry_lane = CamryLaneReference()
     self.no_junction_until = 0.
     self.lane_confidence_pct = 90
     self.toadpilot_lane_centering = ToadPilotLaneCentering()
@@ -909,6 +911,10 @@ class Controls:
                          getattr(CS, 'gearShifter', None) == 'drive' and not (CS.leftBlindspot or CS.rightBlindspot) and
                          not (CS.standstill or CS.gasPressed or CS.brakePressed) and
                          (location_ok := localizer_ready(self.sm, now)))
+    # A veto can clear the selected side in update(). Do not transfer
+    # its observations to ordinary centering on that same tick.
+    wide = self.starpilot_path_recovery.wide
+    was_choosing = bool(wide.side or wide.direction or wide.opened is not None or self.starpilot_path_recovery.wide_target)
     prior_loss = self.starpilot_path_recovery.last_midpoint_loss
     result = self.starpilot_path_recovery.update(
       model, speed=CS.vEgo, curvature=model.action.desiredCurvature, now=now,
@@ -922,7 +928,19 @@ class Controls:
       confidence_pct=getattr(self, "lane_confidence_pct", 90),
       driver_time=self.camry_driver_time, driver_torque=getattr(CS, 'steeringTorque', 0.),
     )
+    # Keep the existing path available for a handoff. A valid ordinary
+    # lane supplies the complete target, including at the exact midpoint.
     status = self.starpilot_path_recovery.status
+    lane = getattr(self, 'camry_lane', None)
+    if lane is not None:
+      ready = (midpoint_allowed and self.camry_inputs_fresh and status['path_recovery_enabled'] and not was_choosing
+               and not (CS.gasPressed or CS.brakePressed or CS.steeringPressed or CS.standstill
+                        or CS.leftBlinker or CS.rightBlinker or self.LaC.driver_hold_frames or self.LaC.return_limit is not None)
+               and str(model.meta.laneChangeState) == 'off' and str(model.meta.turnDirection) == 'none'
+               and math.isfinite(CS.steeringTorqueEps) and math.isfinite(model.action.desiredCurvature))
+      result = lane.choose(model, CS.vEgo, self.sm.logMonoTime['modelV2'] * 1e-9, now, self.starpilot_path_recovery,
+                           ready=ready, clear=clearance_allowed, paired=paired, blocked=limited,
+                           previous=self.desired_curvature, measured=self.curvature, fallback=result)
     # The status heartbeat can arrive after a blind spot or junction veto
     # has cleared. Attach the inputs once, on the tick that lost the lane.
     loss = status.get('centering_last_midpoint_loss')
@@ -1036,18 +1054,24 @@ class Controls:
         self.desired_curvature, self.curvature_limited = clip_curvature(
           CS.vEgo, self.desired_curvature, target, planner_curves=True, roll=lp.roll)
         actuators.curvature = self.desired_curvature
+        direct = self.camry_lane.active and self.desired_curvature == target and not self.curvature_limited
+        before_i = self.LaC.pid.i
         actuators.steer, actuators.steeringAngleDeg, lac_log = self.LaC.update(
           CC.latActive, CS, self.VM, lp, self.steer_limited, self.desired_curvature, self.curvature_limited,
           self.LaC.delay(self.sm), self.sm['liveLocationKalman'], model_v2, self.frogpilot_toggles,
           fresh_inputs=self.camry_inputs_fresh,
-          lane_reference=self.starpilot_path_recovery.recovery.lane_demand is not None and self.desired_curvature == target,
-          centering=self.starpilot_path_recovery.tracking_midpoint and self.desired_curvature == target)
-        if (CC.latActive and self.desired_curvature == target and not self.curvature_limited
+          lane_reference=direct or (self.starpilot_path_recovery.recovery.lane_demand is not None and self.desired_curvature == target),
+          centering=direct or (self.starpilot_path_recovery.tracking_midpoint and self.desired_curvature == target))
+        if (CC.latActive and not self.curvature_limited
             and not self.LaC.driver_hold_frames and self.LaC.return_limit is None and CS.canValid
             and not (CS.steeringPressed or CS.gasPressed or CS.brakePressed or CS.leftBlinker or CS.rightBlinker)):
-          actuators.steer = self.starpilot_path_recovery.pace_city_request(
-            actuators.steer, CS.steeringTorqueEps, self.camry_torque_limits, roll=lp.roll if self.camry_inputs_fresh else 0.)
+          if not direct and self.desired_curvature == target:
+            actuators.steer = self.starpilot_path_recovery.pace_city_request(
+              actuators.steer, CS.steeringTorqueEps, self.camry_torque_limits, roll=lp.roll if self.camry_inputs_fresh else 0.)
+          actuators.steer = self.camry_lane.finish(
+            actuators.steer, CS.steeringTorqueEps, self.camry_torque_limits, self.starpilot_path_recovery, self.LaC.pid, before_i)
           lac_log.output = actuators.steer
+          lac_log.i = float(self.LaC.pid.i)
       else:
         # Steering PID loop and lateral MPC
         toadpilot_config = config_from_toggles(self.frogpilot_toggles)

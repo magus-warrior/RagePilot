@@ -285,9 +285,9 @@ class FrogPilotCamryTorque(LatControl):
     # At city speeds the low-speed gain amplifies small wheel and model
     # increments. On a nearly straight road they can trip the steering
     # feedback check on each new model frame and reset a centering ramp.
-    # Keep the two-tick model smoothing through a steady, two-line
-    # bend only when the request follows or unwinds the model curvature.
-    base = getattr(getattr(model_data, 'action', None), 'desiredCurvature', 0.)
+    # A lane reference owns the bend as well as the return to center.
+    # The model must not switch torque filtering on or off underneath it.
+    base = desired_curvature if lane_reference and centering else getattr(getattr(model_data, 'action', None), 'desiredCurvature', 0.)
     probs = getattr(model_data, 'laneLineProbs', ())
     gentle = (22. <= CS.vEgo <= 35. and len(probs) >= 3 and .90 <= probs[1] <= 1. and .90 <= probs[2] <= 1.
               and not (getattr(CS, 'leftBlindspot', True) or getattr(CS, 'rightBlindspot', True))

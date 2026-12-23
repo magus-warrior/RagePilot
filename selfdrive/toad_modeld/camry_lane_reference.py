@@ -1,0 +1,240 @@
+"""Absolute Camry steering reference from the two current lane boundaries.
+
+Positive offset is left of the midpoint. Positive curvature is a right turn.
+The measured road arc remains the reference through zero offset. Neither the
+predicted path nor the model's turn is used to calculate this target.
+"""
+from bisect import bisect_right
+from collections import deque
+from math import copysign, isfinite
+from statistics import median
+
+from openpilot.selfdrive.car import apply_meas_steer_torque_limits
+from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as SCALE
+from openpilot.selfdrive.toad_modeld.path_recovery import lane_geometry
+
+
+def _bound(value, magnitude):
+  return min(max(value, -magnitude), magnitude)
+
+
+def _sample(line, distance):
+  # lane_geometry has already checked both axes for length, order and finiteness.
+  xs, ys = line.x, line.y
+  if not xs[0] <= distance <= xs[-1]:
+    return float('nan')
+  j = min(len(xs)-1, bisect_right(xs, distance))
+  return ys[j-1] + (distance-xs[j-1]) * (ys[j]-ys[j-1]) / (xs[j]-xs[j-1])
+
+
+def _preview(model, speed, geometry):
+  """Estimate each boundary's bend at the middle of the preview."""
+  distance = min(32., max(15., 1.25 * speed))
+  left, right = model.laneLines[1], model.laneLines[2]
+  middle = _sample(left, distance/2), _sample(right, distance/2)
+  far = _sample(left, distance), _sample(right, distance)
+  if any(not abs(pair[1]-pair[0]-geometry.lane_width) <= .18 for pair in (middle, far)):
+    return None
+  # Check for a conflict beyond the near geometry's shorter lookahead, too.
+  edges, stds = getattr(model, 'roadEdges', ()), getattr(model, 'roadEdgeStds', ())
+  for index, (edge, std) in enumerate(zip(edges, stds)):
+    if index >= 2 or not 0. <= std <= .35:
+      continue
+    sign = -1 if index == 0 else 1
+    if not sign * (_sample(edge, distance)-far[index]) >= -.25:
+      return None
+  arcs = [4.*(a-2.*b+c)/distance**2 for a, b, c in zip(geometry.near_lines, middle, far)]
+  if not (max(map(abs, arcs)) <= .004 and abs(arcs[0]-arcs[1]) <= .0015):
+    return None
+  return .5 * sum(arcs)
+
+
+class CamryLaneReference:
+  """Keep camera history separate from the per-tick permission to steer."""
+  def __init__(self):
+    self.frames = deque(maxlen=8)
+    self.frame = self.stamp = self.floor = None
+    self.good = self.ticks = self.runs = self.duration = 0
+    self.reason = 'initial'
+    self.goal = self.arc = self.offset = self.rate = 0.
+    self.active = self.ready = False
+    self.handoff_until = 0.
+    self.last_end = None
+
+  def _reset(self):
+    self.frames.clear()
+    self.stamp = self.frame = None
+    self.good = 0
+
+  def _observe(self, model, speed, stamp, floor):
+    if self.floor != floor:
+      self._reset()
+      self.floor = floor
+    if self.frame == model.frameId:
+      if stamp != self.stamp:
+        self._reset()
+        return 'repeated_frame'
+      return None if self.good else 'uncertain'
+    if self.frame is not None and (model.frameId != self.frame+1 or not .01 <= stamp-self.stamp <= .10):
+      self._reset()
+
+    g = lane_geometry(model, speed, confidence_floor=floor, lane_only=True)
+    if not (g.valid and not (g.wide and g.wide.opening) and 2.7 <= g.min_width_m <= g.max_width_m <= 3.85
+            and g.max_width_m-g.min_width_m <= .15 and abs(g.lane_slope) <= .025 and abs(g.lane_offset) < .50
+            and min(map(abs, g.near_lines)) >= 1. and abs(g.lane_curvature)*speed**2 <= .85
+            and max(map(abs, g.boundary_curvatures)) <= .003):
+      self._reset()
+      return 'geometry'
+    h = self.frames
+    if h and (abs(g.lane_offset-h[-1][1].lane_offset) > .08 or abs(g.lane_width-h[-1][1].lane_width) > .15):
+      self._reset()
+    self.frame, self.stamp = model.frameId, stamp
+    if not g.clear_midpoint:
+      # Retain only prior good observations through a brief loss of precision.
+      # No steering or new samples until three clear frames arrive.
+      self.good = 0
+      if not (h and stamp-h[-1][0] <= .25 and g.confidence >= .85 and
+              min(model.laneLineStds[1], model.laneLineStds[2]) <= .16 and g.max_width_m-g.min_width_m <= .05):
+        self._reset()
+      return 'uncertain'
+    curvature = _preview(model, speed, g)
+    if curvature is None:
+      self._reset()
+      return 'preview'
+    h.append((stamp, g, curvature))
+    self.good += 1
+    return None
+
+  def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
+    issue = self._observe(model, speed, stamp, recovery.recovery.confidence_floor)
+    if issue:
+      return issue
+    h = self.frames
+    if self.good < 3 or len(h) < 8 or not .30 <= stamp-h[0][0] <= .65:
+      return 'confirming'
+    widths = [g.lane_width for _, g, _ in h]
+    width_change = median(widths[-3:]) - median(widths[:3])
+    if max(widths)-min(widths) > .18 or abs(width_change) > .12:
+      return 'width'
+    g = h[-1][1]
+    if g.confidence < .85 or median(t[1].confidence for t in h) < .85:
+      if not (any(model.laneLineProbs[i] >= .90 and model.laneLineStds[i] <= .18 for i in (1, 2))
+              and max(model.laneLineStds[1], model.laneLineStds[2]) <= .25
+              and g.max_width_m-g.min_width_m <= .10 and max(widths)-min(widths) <= .15):
+        return 'confidence'
+
+    f = recovery.feedback
+    if not (paired and not blocked and f.fresh_return and f.can_keep_observation and f.previous_exact
+            and f.latest and f.returned_can is not None and f.checked_at == now):
+      return f.blocked_by or 'feedback'
+
+    samples = list(h)
+    tail = samples[-3:]
+    self.offset = median(t[1].lane_offset for t in tail)
+    heading_speed = median(t[1].lane_slope for t in tail) * speed
+    self.arc = median(t[2] for t in tail) * speed**2
+    if abs(self.arc) > .85:
+      self._reset()
+      return 'bend'
+    # Discount apparent movement from a single boundary changing the width.
+    delta = self.offset - median(t[1].lane_offset for t in samples[:3])
+    lateral = copysign(max(0., abs(delta)-.5*abs(width_change)), delta) / (h[-2][0]-h[1][0])
+    self.rate = heading_speed + _bound(.4 * (lateral-heading_speed), .065)
+    self.goal = self._goal(measured * speed**2)
+    return 'lane'
+
+  def _goal(self, wheel):
+    # Project displacement and heading through the measured Camry steering
+    # delay. A fast approach requires unwinding before crossing the middle.
+    lag = .42
+    relative = _bound(wheel-self.arc, .20)
+    forward = self.offset + lag*self.rate - .5*relative*lag**2
+    arriving = self.rate - lag*relative
+    target_rate = -_bound(forward*.85, .15)
+    rate = .5*(self.rate+arriving)
+    if self.rate*self.offset >= 0. and self.rate*rate < 0.:
+      rate = 0.
+    correction = _bound((rate-target_rate)/.44, .27)
+    return _bound(self.arc+correction, .85)
+
+  def choose(self, model, speed, stamp, now, recovery, *, ready, clear, paired, blocked, previous, measured, fallback):
+    wide = recovery.wide
+    self.ready = (ready and 10. <= speed < 25. and 0. <= now-stamp <= .10 and isfinite(previous) and isfinite(measured)
+                  and not (wide.side or wide.direction or recovery.wide_target or wide.opened is not None or wide.selected))
+    if self.ready and clear:
+      self.reason = self._target(model, speed, stamp, now, recovery, paired, blocked, measured)
+    else:
+      self._reset()
+      self.reason = 'excluded'
+    old = self.active
+    self.active = self.reason == 'lane'
+    f, status = recovery.feedback, recovery.status
+    if old and not self.active:
+      self.last_end = dict(at=round(now, 3), reason=self.reason, ticks=self.duration, offset_m=round(self.offset, 4),
+                           returned_can=f.returned_can, pending_can=round(f.latest[1]*SCALE) if f.latest else None)
+    if self.active:
+      # The previous demand determines the reachable step only. Apply the
+      # same slew bound in either direction, without a midpoint dead band.
+      prior = previous * speed**2
+      target = (prior + _bound(self.goal-prior, .008)) / speed**2
+      f.midpoint_active = True
+      self.runs += int(not old)
+      self.ticks += 1
+      self.duration += 1
+      difference = target - model.action.desiredCurvature
+      status.update(centering_condition='consistent', centering_reference='midpoint', centering_run_ticks=self.duration,
+                    centering_evidence_frames=len(self.frames), path_recovery_gate=None,
+                    path_recovery_active=True, path_recovery_confirmed=True,
+                    path_recovery_state='recovering' if difference else 'centered_or_recovering',
+                    path_recovery_curvature_delta=difference, path_recovery_lane_offset_m=self.offset)
+    else:
+      self.duration = 0
+      target = fallback
+    if not self.ready:
+      self.handoff_until = 0.
+    # Record the actual selected path separately from the background
+    # recovery state. The lightweight recorder copies this snapshot.
+    if self.active:
+      status['centering_midpoint_check'] = dict(check='lane_reference', frames=len(self.frames),
+                                                aim_mps2=self.goal, model_mps2=model.action.desiredCurvature*speed**2,
+                                                final_mps2=target*speed**2, lane_mps2=self.arc, rate_mps=self.rate,
+                                                left_m=self.offset, returned_can=f.returned_can)
+    status.update(lane_reference_active=self.active, lane_reference_last_end=self.last_end, lane_reference_reason=self.reason, lane_reference_ticks=self.ticks,
+                  lane_reference_runs=self.runs, lane_reference_run_ticks=self.duration, lane_reference_frames=len(self.frames),
+                  lane_reference_goal_mps2=self.goal if self.active else None, lane_reference_arc_mps2=self.arc if self.active else None,
+                  lane_reference_rate_mps=self.rate if self.active else None, lane_reference_checks=f.lane_checks,
+                  lane_reference_misses=f.lane_misses)
+    return target
+
+  def finish(self, steer, eps, limits, recovery, pid, before_i):
+    """Recompute one achievable packet. Never store a remainder or hold a release."""
+    f = recovery.feedback
+    now = f.checked_at
+    if not (self.ready and isfinite(steer) and isfinite(eps) and f.latest and f.fresh_return
+            and f.returned_can is not None and now is not None and limits.STEER_DELTA_UP == 15 and limits.STEER_DELTA_DOWN == 25):
+      self.handoff_until = 0.
+      return steer
+    if self.active:
+      self.handoff_until = now + .25
+    if self.handoff_until <= 0. or now > self.handoff_until:
+      return steer
+    pending = round(f.latest[1]*SCALE)
+    if apply_meas_steer_torque_limits(pending, f.returned_can, eps, limits) != pending:
+      return steer
+    raw = request = round(steer*SCALE)
+    if self.active:
+      # Keep unsupported torque small. Taper it on a fast approach.
+      support = max(0., copysign(1., request)*eps)
+      returning = request*self.rate > 0. and request*self.offset <= 0. and abs(self.rate) > abs(self.offset)*.85
+      reserve = limits.STEER_DELTA_DOWN if returning else 2*limits.STEER_DELTA_DOWN
+      request = _bound(request, max(2*reserve, round(support)+reserve))
+
+    step = apply_meas_steer_torque_limits(request, pending, eps, limits)
+    if self.active and f.previous_exact:
+      f.expected_step = (f.latest, step)
+      # Positive Toyota effort turns left, opposite the PID sign.
+      if (step-raw)*(pid.i-before_i) > 0.:
+        pid.i = before_i
+    if self.active:
+      recovery.status['centering_midpoint_check'].update(raw_can=raw, pending_can=pending, step_can=step)
+    return step/SCALE if step != raw else steer

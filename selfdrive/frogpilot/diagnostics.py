@@ -140,6 +140,7 @@ def recovery_snapshot(params_memory, now):
     if 0 <= age <= 1.2:
       return dict(age_s=round(age, 3), state=status['path_recovery_state'],
                   reference=status.get('centering_reference'), midpoint_ticks=status.get('midpoint_ticks'),
+                  lane_reference={k[15:]: v for k, v in status.items() if k.startswith('lane_reference_')},
                   responses=status.get('centering_responses', []),
                   last_reset=status.get('centering_last_reset'), last_run=status.get('centering_last_run'),
                   midpoint_check=status.get('centering_midpoint_check'), last_midpoint_loss=status.get('centering_last_midpoint_loss'),
