@@ -488,3 +488,30 @@ def test_reacquire_bend_and_cancel_on_next_tick(monkeypatch, sign):
   cs.steeringPressed = True
   tick(monkeypatch, c, cs, 36, m)
   assert not c.camry_lane.active and not c.camry_lane.frames
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+@pytest.mark.parametrize('arc', [-.35, 0., .35])
+def test_settled_midpoint_eases_the_correction_only(sign, arc):
+  ref = CamryLaneReference()
+  ref.arc = arc
+  assert ref._goal(arc) == pytest.approx(arc)
+  for cm, gain in [(1., .30), (2., .30), (3.75, .65), (5.5, 1.), (9., 1.)]:
+    ref.offset = sign*cm/100.
+    assert ref._goal(arc) == pytest.approx(arc + gain*ref.offset*.85/.44)
+  # Recompute on each tick. There is no latched or stored correction.
+  ref.offset = -.01*sign
+  assert ref._goal(arc) == pytest.approx(arc + .30*ref.offset*.85/.44)
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_settled_midpoint_restores_full_tracking_before_departure(sign):
+  ref = CamryLaneReference()
+  ref.arc = sign*.1
+  for offset, rate in ((.018, .05), (.01, -.08), (0., .09), (.08, -.04)):
+    ref.offset, ref.rate = sign*offset, sign*rate
+    forward = ref.offset + .42*ref.rate
+    expected = (ref.rate + forward*.85)/.44
+    if abs(offset) <= .04:
+      expected = max(-.18, min(.18, expected))
+    assert ref._goal(ref.arc) == pytest.approx(ref.arc+expected)

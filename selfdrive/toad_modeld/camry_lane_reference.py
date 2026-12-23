@@ -196,6 +196,15 @@ class CamryLaneReference:
     distance = min(1., max(0., (abs(self.offset)-.04)/.09))
     limit = .18 + .09 * distance**2 * (3.-2.*distance)
     correction = _bound((rate-target_rate)/.44, limit)
+
+    # Ease small corrections only while settled. Check the present offset,
+    # the steering-delay projection and the next 0.85 s of lateral travel.
+    # Keep full response to a fast crossing even if it ends near center.
+    travel = .85*self.rate
+    reach = max(abs(self.offset), abs(forward), abs(travel), abs(self.offset + travel))
+    # Keep a gentle pull inside 2 cm and restore full tracking by 5.5 cm.
+    fraction = min(1., max(0., (reach-.02)/.035))
+    correction *= .30 + .70*fraction**2*(3.-2.*fraction)
     return _bound(self.arc+correction, .85)
 
   def _step(self, prior, wheel):
