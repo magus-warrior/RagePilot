@@ -307,6 +307,9 @@ class SteadyLaneReference(DriftLaneReference):
   FOLLOW = .06      # share per frame by which the push follows neutral minus arc
   LIMIT = .27       # correction on top of the road arc, m/s²
   HOLD = .30        # longest unmatched torque return bridged, seconds
+  # Largest total lateral request, m/s². The road arc alone is accepted up to
+  # 0.85, so a ceiling at that value left no room to correct in a firm bend.
+  CEILING = 1.0
 
   def __init__(self):
     super().__init__()
@@ -390,7 +393,7 @@ class SteadyLaneReference(DriftLaneReference):
     x = min(1., max(0., (abs(forward)-.05)/.15)) if self.offset*forward > 0. else 0.
     self.recovery_gain = x*x*(3.-2.*x)
     correction = self.RESPONSE**2*forward + 2.*self.RESPONSE*arriving
-    return _bound(self.arc+_bound(self.push+correction, self.LIMIT), .85)
+    return _bound(self.arc+_bound(self.push+correction, self.LIMIT), self.CEILING)
 
 
 class RagePilotController(FrogPilotCamryTorque):

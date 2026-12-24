@@ -36,11 +36,28 @@ XS = [192. * (i / 32.)**2 for i in range(33)]
 OFF = NS(laneChangeState='off', turnDirection='none')
 
 
+def ahead(curvature, step=2.):
+  """Lateral position of a line whose curvature varies with distance ahead."""
+  ys, slope, y, x = [], 0., 0., 0.
+  for target in XS:
+    while x < target:
+      d = min(step, target - x)
+      k = curvature(x + .5 * d)
+      y += slope * d + .5 * k * d * d
+      slope += k * d
+      x += d
+    ys.append(y)
+  return ys
+
+
 def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt=0., curve=0.):
   """Lane lines and planned path in the car frame, positive right."""
   # curve is the road's curvature as the camera reads it, 1/m, positive right.
-  center = [offset - .04 + noise + x * (heading + tilt) + .5 * curve * x * x for x in XS]
-  line = [offset - preferred + x * heading + .5 * curve * x * x for x in XS]
+  # It may be a function of distance ahead in metres, so the lines show a
+  # bend before the car is in it.
+  bend = ahead(curve) if callable(curve) else [.5 * curve * x * x for x in XS]
+  center = [offset - .04 + noise + x * (heading + tilt) + y for x, y in zip(XS, bend)]
+  line = [offset - preferred + x * heading + y for x, y in zip(XS, bend)]
   # A critically damped approach to the model's preferred line.
   path = [y * (1. - (1. + x / reach) * 2.718281828**(-x / reach)) for x, y in zip(XS, line)]
   series = lambda ys: NS(x=XS, y=ys)
@@ -50,7 +67,7 @@ def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt
 
 
 def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., seed=1,
-        jitter=.015, wander=.03, mismatch=.03, enabled=True, events=(), controller="v21", tilt=0., push=0., bend=None):
+        jitter=.015, wander=.03, mismatch=.03, enabled=True, events=(), controller="v21", tilt=0., push=0., bend=None, preview=False):
   """Return per-tick samples of (offset m, supplement m/s², total command m/s²).
 
   bend is a pair of functions of seconds since the start. They give the road's
@@ -79,7 +96,8 @@ def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., 
       noise = slow + jitter * random.gauss(0., 1.)
       # tilt is frame-to-frame error in the measured lane direction, in radians.
       model = scene(n // 5, offset, heading, preferred, 3.5, speed / rate, noise, .4 if faded else .97,
-                    tilt * random.gauss(0., 1.) if tilt else 0., seen(t - 10.) / speed**2)
+                    tilt * random.gauss(0., 1.) if tilt else 0.,
+                    (lambda x: seen(t - 10. + x / speed) / speed**2) if preview else seen(t - 10.) / speed**2)
       # Positive curvature is a right turn, which reduces a left offset.
       raw = rate**2 * (offset - preferred) / speed**2 + 2. * damping * rate * heading / speed + seen(t - 10.) / speed**2
       action += (1. - 2.718281828**(-.05 / .1)) * (raw - action)

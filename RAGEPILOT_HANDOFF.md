@@ -44,6 +44,10 @@ Benchmark, three seeds, lane direction error 0.002 rad per frame. The simulator 
 
 Known limits. v59's stiffer gains still do slightly better on a misread bend in three of the five cases, at six times the reversals. The bends are eight second ramps with assumed reading errors, not recorded roads. There is no torque or rack model. A steady bias in the measured lane direction, such as camera yaw, is absorbed only through the slow position term. Bend entry and `_step` pacing from v58 still run on top and were not retuned. Expect `path_recovery_version=61`.
 
+### Room to correct in a firm bend (December 24, undriven)
+
+The total request was capped at 0.85 m/s², the value up to which the road arc is accepted. At 0.8 m/s² that left 0.05 m/s² of correction and the car slid outward in the simulator. `SteadyLaneReference.CEILING` is now 1.0. With lines that show the bend ahead (`run(..., preview=True)`), at 27 m/s the peak fell from 46 to 32 cm when the bend is read correctly and from 64 to 37 cm when read at 85%. Straight road and gentler bends are unchanged. The same change is on `feature/camry-lane-midpoint`, with the Pulse and Apex comparison in its controller handoff.
+
 ## v60 smoothed lane reference (December 23, superseded by v61)
 
 `SteadyLaneReference` in `selfdrive/controls/lib/ragepilot_camry.py` now supplies the two-line target. It retains the two-line checks, bend entry, Toyota torque allowance and wheel-travel response. Its estimate replaces the v59 position and drift calculation.
