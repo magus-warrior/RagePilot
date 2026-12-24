@@ -4,7 +4,7 @@ On `feature/camry-lane-midpoint`, Apex and Pulse compare observed lane motion wi
 
 ## Steering mode
 
-Go to **Settings → RAGE PILOT → STEERING → Steering mode**, above Lane Confidence. The selection saves immediately. [Controls](selfdrive/controls/controlsd.py) reads it when the next drive starts. Changing it during a drive leaves the active mode unchanged. Changing modes between drives requires no device reboot.
+Go to **Settings → RAGE PILOT → STEERING → Steering mode**, above Lane Confidence. The selection saves immediately. Switch Toyota cruise MAIN fully off and back on. [Controls](selfdrive/controls/controlsd.py) switches modes with MAIN off once cruise, steering and acceleration control are inactive and a fresh steering return is zero. Cancel alone leaves MAIN on. The next drive also reads the saved selection.
 
 - **Apex** is the default when the setting is unset. It follows the two-line midpoint and checks for disagreement with the model.
 - **Pulse** shares the motion estimate with Apex and uses its own response and fallback corrections.

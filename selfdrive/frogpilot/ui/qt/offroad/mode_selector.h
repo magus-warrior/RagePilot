@@ -148,7 +148,7 @@ private:
 class SteeringModeControl : public ModeSelector {
 public:
   explicit SteeringModeControl(QWidget *parent = nullptr)
-      : ModeSelector("RagePilotSteeringMode", tr("Steering mode"), tr("Applies next drive"), {{
+      : ModeSelector("RagePilotSteeringMode", tr("Steering mode"), tr("Applies with cruise MAIN off"), {{
           {"solo", tr("Solo"), tr("Model only"), tr("Follow the driving model without extra lane adjustments.")},
           {"pulse", tr("Pulse"), tr("Corrections"), tr("Use the existing lane tracking and path corrections.")},
           {"apex", tr("Apex"), tr("Experimental"), tr("Steer from the midpoint, heading and bend of two clear lane lines.")}

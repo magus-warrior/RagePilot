@@ -130,6 +130,8 @@ def curvature_cap_alert_required(curvature_limited, controller_saturated, reques
 
 
 class Controls:
+  requested_steering_mode: str | None = None
+
   def __init__(self, CI=None):
     self.params = Params()
 
@@ -981,6 +983,28 @@ class Controls:
       status['centering_condition'] = 'brake' if CS.brakePressed else 'slow'
     return result
 
+  def _apply_camry_steering_mode(self, CS, CC):
+    # Toyota MAIN_ON is cruiseState.available. Cancel only clears enabled
+    # and can leave Always-On Lateral in control.
+    mode = self.requested_steering_mode
+    if (not mode or not isinstance(self.LaC, RagePilotController) or mode == self.LaC.mode or
+        CS.cruiseState.available or CS.cruiseState.enabled or CC.enabled or self.active or CC.latActive or CC.longActive or
+        self.sm['frogpilotCarState'].alwaysOnLateralEnabled or not CS.canValid or CS.steerFaultTemporary or CS.steerFaultPermanent):
+      return
+
+    # Let the last steering command clear before discarding its paired
+    # feedback. A stale sample or an outstanding request defers the change.
+    now = time.monotonic()
+    output = self.sm['carOutput'].actuatorsOutput
+    if (self.camry_driver_time is None or not 0. <= now-self.camry_driver_time <= .03 or
+        not self.sm.all_checks(['carOutput', 'frogpilotCarState']) or
+        not 0. <= now-self.sm.logMonoTime['carOutput']*1e-9 <= .03 or
+        output.toadPilotSteerRequest or output.steerOutputCan != 0 or output.toadPilotHighTorqueTargetCan != 0):
+      return
+    self.LaC.set_mode(mode)
+    self.starpilot_path_recovery = self.LaC.recovery
+    self.camry_lane = self.LaC.lane
+
   def state_control(self, CS):
     """Given the state, this function returns a CarControl packet"""
 
@@ -1035,6 +1059,7 @@ class Controls:
 
     if not CC.latActive:
       self.LaC.reset()
+      self._apply_camry_steering_mode(CS, CC)
     if not CC.longActive:
       if self.use_old_long:
         self.LoC.reset_old_long(v_pid=CS.vEgo)
@@ -1473,6 +1498,8 @@ class Controls:
       if isinstance(self.LaC, FrogPilotCamryTorque):
         # Read preferences outside the 100 Hz steering loop.
         self.lane_confidence_pct = confidence_percent(self.params.get(LANE_CONFIDENCE_KEY))
+        if isinstance(self.LaC, RagePilotController):
+          self.requested_steering_mode = steering_mode(self.params, startup=False)
       if self.CP.notCar:
         self.joystick_mode = self.params.get_bool("JoystickDebugMode")
       time.sleep(0.1)

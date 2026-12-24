@@ -21,12 +21,11 @@ from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
 STEERING_MODE_KEY = 'RagePilotSteeringMode'
 
 
-def steering_mode(params):
-  """Read once when controlsd starts. Unknown saved modes use the model alone."""
+def steering_mode(params, *, startup=True):
+  """Only explicit valid preferences can request a change during a drive."""
   value = params.get(STEERING_MODE_KEY)
-  if not value:
-    return 'apex'
-  return {b'apex': 'apex', b'pulse': 'pulse', b'solo': 'solo'}.get(value, 'solo')
+  default = ('apex' if not value else 'solo') if startup else None
+  return {b'apex': 'apex', b'pulse': 'pulse', b'solo': 'solo'}.get(value, default)
 
 
 class WheelResponse:
@@ -605,12 +604,16 @@ class RagePilotController(FrogPilotCamryTorque):
   def __init__(self, CP, CI, *, mode='apex'):
     if CP.carFingerprint != TOADPILOT_FINGERPRINT or CP.carName != 'toyota' or CP.lateralTuning.which() != 'torque':
       raise ValueError('Camry TSS2 torque controller required')
-    self.mode = mode
     self.response = WheelResponse()
-    self.recovery = ModelPathRecovery(ordinary_corrections=mode == 'pulse')
-    self.lane = LaneMidpointController() if mode == 'apex' else SteadyLaneReference()
+    self.set_mode(mode)
     self.nearby = NearbyCorrections()
     super().__init__(CP, CI)
+
+  def set_mode(self, mode):
+    """Start fresh lane and feedback histories, retaining the Camry torque tune."""
+    self.recovery = ModelPathRecovery(ordinary_corrections=mode == 'pulse')
+    self.lane = LaneMidpointController() if mode == 'apex' else SteadyLaneReference()
+    self.mode = mode
 
   def _reset_history(self):
     super()._reset_history()

@@ -166,3 +166,72 @@ def test_large_learned_push_releases_on_bend_exit(reference, side):
   ref.estimate = .02*side
   ref._goal(.50*side)
   assert ref.applied_push == ref.push
+
+
+@pytest.mark.parametrize('value', [None, b'', b'broken'])
+def test_unreadable_preference_does_not_request_a_live_change(value):
+  assert steering_mode(NS(get=lambda _: value), startup=False) is None
+
+
+def main_off(monkeypatch):
+  from openpilot.selfdrive.controls import controlsd
+
+  c, cs = setup_mode('apex')
+  c.active = False
+  c.camry_driver_time = 9.997
+  c.sm.logMonoTime = {'carOutput': 9_996_000_000}
+  c.sm['frogpilotCarState'] = NS(alwaysOnLateralEnabled=False)
+  c.sm['carOutput'].actuatorsOutput.toadPilotSteerRequest = False
+  cs.cruiseState = NS(available=False, enabled=False)
+  cc = NS(enabled=False, latActive=False, longActive=False)
+  c.requested_steering_mode = 'pulse'
+  monkeypatch.setattr(controlsd, 'time', NS(monotonic=lambda: 10.))
+  return c, cs, cc
+
+
+def test_main_off_changes_once_and_keeps_torque_tune(monkeypatch):
+  c, cs, cc = main_off(monkeypatch)
+  lac, old_lane, old_recovery = c.LaC, c.camry_lane, c.starpilot_path_recovery
+  lac.update_live_torque_params(1.8, .07, .12)
+  old_lane.push = .13
+  old_recovery.feedback.record(9.94, .08, True)
+  for mode in ('pulse', 'solo', 'apex'):
+    c.requested_steering_mode = mode
+    cs.cruiseState.available = True  # Cancel with MAIN on
+    c._apply_camry_steering_mode(cs, cc)
+    assert lac.mode != mode and c.camry_lane is old_lane
+    cs.cruiseState.available = False
+    c._apply_camry_steering_mode(cs, cc)
+    assert c.LaC is lac and lac.mode == mode
+    assert lac.torque_params.latAccelFactor == pytest.approx(1.8)
+    assert c.camry_lane is lac.lane and c.camry_lane is not old_lane
+    assert c.starpilot_path_recovery is lac.recovery and lac.recovery is not old_recovery
+    assert isinstance(lac.lane, LaneMidpointController if mode == 'apex' else SteadyLaneReference)
+    assert lac.lane.push == 0. and lac.recovery.feedback.latest is None
+    old_lane, old_recovery = lac.lane, lac.recovery
+    c._apply_camry_steering_mode(cs, cc)
+    assert lac.lane is old_lane and lac.recovery is old_recovery
+
+
+@pytest.mark.parametrize('block', ['cruise', 'engaged', 'active', 'lateral', 'longitudinal', 'always_on',
+                                   'fault', 'invalid', 'stale', 'missing', 'stale_output', 'request', 'return', 'target'])
+def test_main_off_defers_until_released(monkeypatch, block):
+  c, cs, cc = main_off(monkeypatch)
+  output = c.sm['carOutput'].actuatorsOutput
+  cs.cruiseState.enabled = block == 'cruise'
+  cc.enabled, cc.latActive, cc.longActive = block == 'engaged', block == 'lateral', block == 'longitudinal'
+  c.active = block == 'active'
+  c.sm['frogpilotCarState'].alwaysOnLateralEnabled = block == 'always_on'
+  cs.steerFaultTemporary = block == 'fault'
+  cs.canValid = block != 'invalid'
+  if block == 'stale':
+    c.camry_driver_time = 9.9
+  if block == 'missing':
+    c.sm.all_checks = lambda _: False
+  if block == 'stale_output':
+    c.sm.logMonoTime['carOutput'] = 9_900_000_000
+  output.toadPilotSteerRequest = block == 'request'
+  output.steerOutputCan = 15 if block == 'return' else 0
+  output.toadPilotHighTorqueTargetCan = -15 if block == 'target' else 0
+  c._apply_camry_steering_mode(cs, cc)
+  assert c.LaC.mode == 'apex' and c.requested_steering_mode == 'pulse'
