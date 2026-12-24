@@ -2,6 +2,20 @@
 
 **by Abrasax Technologies**
 
+> [!CAUTION]
+> # ⚠️ EXPERIMENTAL AGGRESSIVE DRIVING
+>
+> **THIS IS NOT FULL SELF-DRIVING. THE CAR DOES NOT DRIVE ITSELF.**
+>
+> RAGE PILOT is **assistive technology**. The goal is to make *you* a better driver: aggressive, sharp and safe, with you in charge the whole time.
+>
+> - **Hands on the wheel, eyes on the road, foot ready to brake.** Always.
+> - **It can steer, accelerate or brake hard, and it can get it wrong.** Be ready to take over at any moment.
+> - **It may not be watching you.** The development setup has no driver-facing camera, so nothing there checks that you are paying attention.
+> - **You are responsible** for every mile, for obeying the law and for everyone around you.
+>
+> If you want a car that drives for you, this is not it.
+
 RAGE PILOT is a highly aggressive, experimental driver-assistance fork for the **2022 Toyota Camry Hybrid**. It builds on the work of [FrogPilot](https://github.com/FrogAi/FrogPilot) and [StarPilot](https://github.com/StarPilotHQ/StarPilot), with [openpilot](https://github.com/commaai/openpilot) at its foundation. Both lateral control (steering) and longitudinal control (acceleration and braking) are experimental.
 
 ![RAGE PILOT dashboard showing the active model, Camry, Rainbow Road artwork and driving controls](docs/assets/ragepilot/dashboard.png)
