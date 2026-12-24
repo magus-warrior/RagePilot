@@ -17,7 +17,6 @@
 >
 > - **Hands on the wheel, eyes on the road, foot ready to brake.** Always.
 > - **It can steer, accelerate or brake hard, and it can get it wrong.** Be ready to take over at any moment.
-> - **It may not be watching you.** The development setup has no driver-facing camera, so nothing there checks that you are paying attention.
 > - **You are responsible** for every mile, for obeying the law and for everyone around you.
 >
 > Yes, it steers, accelerates and brakes. You are still the driver. If you want to stop paying attention, this is not for you.
@@ -99,7 +98,7 @@ The [authenticated service](selfdrive/frogpilot/window_control/server.py) must b
 
 ## Hardware and vehicle support
 
-The development setup is a **C3 Lite clone running AGNOS 10.1** with road and wide-road cameras and **no driver-facing camera**. This build runs on that setup without a cabin stream. Camera-based driver monitoring is inactive in this configuration. Other C3 Lite units and clones need compatible camera streams, firmware and model runtimes. Hardware sold under the same name can differ.
+RAGE PILOT is **compatible with clones**. It is developed on a **C3 Lite clone running AGNOS 10.1** with road and wide-road cameras. A driver-facing camera is not required, and camera-based driver monitoring is inactive without one. Other C3 Lite units and clones need compatible camera streams, firmware and model runtimes. Hardware sold under the same name can differ.
 
 | Vehicle | Status |
 | --- | --- |
