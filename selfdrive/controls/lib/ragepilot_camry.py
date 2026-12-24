@@ -285,24 +285,18 @@ class DriftLaneReference(CamryLaneReference):
     return rate+self.rate_change
 
 
-class SteadyLaneReference(DriftLaneReference):
-  """Steer from a smoothed estimate of position and drift across the lane.
+class LaneMotion:
+  """Position and drift across the lane from measured displacement and direction.
 
   Each camera frame's midpoint and lane direction carry a centimetre or two
-  of jitter. Feeding them straight into the position and drift gains turns
-  that jitter into steering. Here position and drift come from the measured
-  lane displacement and lane direction, smoothed over several frames. The
-  wheel's measured turn fills in between frames, relative to a neutral turn
-  that is itself learned from the measured lane direction. The previewed
-  road arc is the feed-forward target. It moves the neutral turn when it
-  changes and never enters the motion estimate as an absolute value, so a
-  misread arc is corrected by the camera within a second or two.
-  Eligibility, the torque allowance and the feedback checks keep the
-  observed offset from the parent classes.
+  of jitter. Here they are smoothed over several frames. The wheel's
+  measured turn fills in between frames, relative to a neutral turn that is
+  itself learned from the measured lane direction. The previewed road arc
+  moves the neutral turn when it changes and never enters the motion
+  estimate as an absolute value, so a misread arc is corrected by the camera
+  within a second or two. Pulse and Apex share this estimate.
   """
-  MAX_SPEED = 35.   # the gains work in lateral acceleration, so they hold at highway speed
-  LAG = .42         # steering delay used by the parent projection, seconds
-  RESPONSE = .8     # closed-loop rate, rad/s, critically damped
+  LAG = .42         # steering delay used by the projection, seconds
   FRAME = .05       # camera frame period, seconds
   POSITION = .09    # share of a frame's position error applied to position
   DRIFT = .054      # the same error applied to drift, per second
@@ -317,44 +311,21 @@ class SteadyLaneReference(DriftLaneReference):
   LEAN_SHARE = .1   # share of a frame's disagreement entering that average
   FOLLOW = .06      # share per frame by which the push follows neutral minus arc
   LIMIT = .27       # correction on top of the road arc, m/s²
-  HOLD = .30        # longest unmatched torque return bridged, seconds
+  HOLD = .30        # longest gap the estimate runs through, seconds
 
-  def __init__(self):
-    super().__init__()
+  def _start_motion(self):
     self.estimate = self.drift = self.push = self.wheel = self.neutral = self.lean = self.arc_seen = 0.
-    self.tick = self.seen = self.kept = None
-    self.holding = False
+    self.tick = self.seen = self.tick_now = None
 
-  def choose(self, model, speed, stamp, now, recovery, **kwargs):
-    measured, previous = kwargs.get('measured', 0.), kwargs.get('previous', 0.)
+  def _read_wheel(self, measured, speed, now):
     self.wheel = measured * speed**2 if isfinite(measured) and isfinite(speed) else float('nan')
     self.tick_now = now
-    choice = super().choose(model, speed, stamp, now, recovery, **kwargs)
-    if self.active:
-      self.kept = now
-    # Only bridge a feedback mismatch on a fresh, coherent return. A missed
-    # pending step can mask an invalid packet in blocked_by, so check the
-    # packet itself and the existing observation limit on every held tick.
-    f = recovery.feedback
-    self.holding = bool(self.kept is not None and not self.active and self.ready and self.reason == (f.blocked_by or 'feedback')
-                        and f.checked_at == now and f.fresh_return and f.can_keep_observation
-                        and 0. < now-self.kept <= self.HOLD and isfinite(previous))
-    recovery.status.update(lane_reference_holding=self.holding,
-                           lane_reference_estimate_m=self.estimate if self.active else None,
-                           lane_reference_drift_mps=self.drift if self.active else None,
-                           lane_reference_push_mps2=self.push if self.active else None,
-                           lane_reference_neutral_mps2=self.neutral if self.active else None)
-    if self.holding:
-      return previous
-    if not self.active:
-      self.kept = None
-    return choice
 
   def _tracking_rate(self, heading_speed, lateral):
     now, wheel = self.tick_now, self.wheel
     elapsed = now-self.tick if self.tick is not None else None
     state = self.estimate+self.drift+self.push+self.neutral+self.lean
-    if elapsed is None or not (.005 <= elapsed <= self.HOLD and isfinite(wheel) and isfinite(state)):
+    if elapsed is None or self.seen is None or not (.005 <= elapsed <= self.HOLD and isfinite(wheel) and isfinite(state)):
       # Start from the observed medians. Road crown outlasts a short
       # interruption, so keep the learned push for a few seconds only.
       if elapsed is None or not (0. < elapsed <= self.REMEMBER and isfinite(self.push)):
@@ -400,22 +371,63 @@ class SteadyLaneReference(DriftLaneReference):
     # The parent torque allowance reads this. Full by 20 cm of projected error.
     x = min(1., max(0., (abs(forward)-.05)/.15)) if self.offset*forward > 0. else 0.
     self.recovery_gain = x*x*(3.-2.*x)
-    correction = self.RESPONSE**2*forward + 2.*self.RESPONSE*arriving
-    return _bound(self.arc+_bound(self.push+correction, self.LIMIT), .85)
+    self.feedback = self.push + self.RESPONSE**2*forward + 2.*self.RESPONSE*arriving
+    return _bound(self.arc+_bound(self.feedback, self.LIMIT), .85)
 
 
-class LaneMidpointController(DriftLaneReference):
+class SteadyLaneReference(LaneMotion, DriftLaneReference):
+  """Pulse. Steer from the smoothed estimate of position and drift across the lane.
+
+  The previewed road arc is the feed-forward target. Eligibility, the
+  torque allowance and the feedback checks keep the observed offset from
+  the parent classes.
+  """
+  MAX_SPEED = 35.   # the gains work in lateral acceleration, so they hold at highway speed
+  RESPONSE = .8     # closed-loop rate, rad/s, critically damped
+
+  def __init__(self):
+    super().__init__()
+    self._start_motion()
+    self.kept = None
+    self.holding = False
+
+  def choose(self, model, speed, stamp, now, recovery, **kwargs):
+    measured, previous = kwargs.get('measured', 0.), kwargs.get('previous', 0.)
+    self._read_wheel(measured, speed, now)
+    choice = super().choose(model, speed, stamp, now, recovery, **kwargs)
+    if self.active:
+      self.kept = now
+    # Only bridge a feedback mismatch on a fresh, coherent return. A missed
+    # pending step can mask an invalid packet in blocked_by, so check the
+    # packet itself and the existing observation limit on every held tick.
+    f = recovery.feedback
+    self.holding = bool(self.kept is not None and not self.active and self.ready and self.reason == (f.blocked_by or 'feedback')
+                        and f.checked_at == now and f.fresh_return and f.can_keep_observation
+                        and 0. < now-self.kept <= self.HOLD and isfinite(previous))
+    recovery.status.update(lane_reference_holding=self.holding,
+                           lane_reference_estimate_m=self.estimate if self.active else None,
+                           lane_reference_drift_mps=self.drift if self.active else None,
+                           lane_reference_push_mps2=self.push if self.active else None,
+                           lane_reference_neutral_mps2=self.neutral if self.active else None)
+    if self.holding:
+      return previous
+    if not self.active:
+      self.kept = None
+    return choice
+
+
+class LaneMidpointController(LaneMotion, DriftLaneReference):
   """Apex. Track an absolute road arc with damped midpoint and heading feedback.
+
+  Position, drift and the steady push come from the shared lane motion
+  estimate. The learned push takes the place of a separate integral.
 
   The shared Camry reference checks both boundaries, camera continuity and
   the paired return before computing a goal. Only acquisition mixes in the
   model. Disagreement can veto tracking, even after full acquisition.
   """
   MAX_SPEED = 35.
-  RESPONSE = .60  # rad/s
-  FILTER = .30    # seconds
-  KI = .05
-  LIMIT = .27     # feedback above the road arc, m/s²
+  RESPONSE = .70  # rad/s, critically damped
   RELEASE = .15   # maximum withdrawal on fresh but unmatched feedback
 
   def __init__(self):
@@ -425,43 +437,21 @@ class LaneMidpointController(DriftLaneReference):
     self.disagreement = self.lane_goal = None
     self.opening = False
     self.holding = False
+    self.feedback = 0.
+    self._start_motion()
     self._clear_tracking()
 
   def _clear_tracking(self):
-    self.seen = self.last_direct = self.disputed_at = None
-    self.weight = self.integral = self.estimate = self.drift = 0.
+    # Clearing seen restarts the estimate from the observed medians. The
+    # learned push outlasts a short interruption.
+    self.seen = self.ramped = self.last_direct = self.disputed_at = None
+    self.weight = 0.
 
   def _reset(self):
     super()._reset()
     self.widths.clear()
     self.opening = False
     self._clear_tracking()
-
-  def _tracking_rate(self, heading_speed, lateral):
-    # Advance the measurements once per camera frame. The wheel's turn
-    # relative to an upcoming bend is not the car's current lateral speed.
-    if self.seen != self.stamp:
-      frame = self.frames[-1][1]
-      if self.seen is None:
-        self.estimate, self.drift = self.offset, heading_speed
-      else:
-        dt = self.stamp - self.seen
-        alpha = dt / (self.FILTER + dt)
-        self.estimate += self.drift * dt
-        residual = frame.lane_offset - self.estimate
-        self.estimate += alpha * residual
-        self.drift += alpha * (frame.lane_slope * self.speed - self.drift + 1.2*residual)
-    return self.drift
-
-  def _goal(self, wheel):
-    # Positive displacement and velocity are leftward, positive acceleration
-    # turns right. Soften the last two centimetres without losing the tangent.
-    self.projected = self.estimate + .42 * self.rate
-    x = min(1., max(0., (abs(self.projected)-.05)/.15)) if self.offset*self.projected > 0. else 0.
-    self.recovery_gain = x*x*(3.-2.*x)
-    error = self.estimate * min(1., abs(self.estimate)/.02)
-    self.feedback = self.RESPONSE**2 * error + 2.*self.RESPONSE * self.rate + self.integral
-    return _bound(self.arc + _bound(self.feedback, self.LIMIT), .85)
 
   def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
     reason = super()._target(model, speed, stamp, now, recovery, paired, blocked, measured)
@@ -505,14 +495,9 @@ class LaneMidpointController(DriftLaneReference):
     else:
       self.disputed_at = None
 
-    if self.seen != stamp:
-      dt = min(.10, stamp-self.seen) if self.seen is not None else .05
-      self.seen = stamp
-      # Learn only a persistent disturbance on a settled, unrestricted
-      # approach. Do not integrate while handing over or rapidly closing.
-      if (self.weight == 1. and self.hysteresis is None and abs(self.rate) < .04
-          and abs(self.feedback) < self.LIMIT and abs(self.goal) < .85 and self.disputed_at is None):
-        self.integral = _bound(self.integral + self.KI * self.estimate * dt, .10)
+    if self.ramped != stamp:
+      dt = min(.10, stamp-self.ramped) if self.ramped is not None else .05
+      self.ramped = stamp
       self.weight = min(1., self.weight + dt)
     if self.weight < 1.:
       self.goal = _bound(model_accel + self.weight * (self.lane_goal-model_accel), .85)
@@ -521,6 +506,7 @@ class LaneMidpointController(DriftLaneReference):
   def choose(self, model, speed, stamp, now, recovery, **kwargs):
     self.disagreement = self.lane_goal = None
     self.prior = kwargs['previous']
+    self._read_wheel(kwargs.get('measured', 0.), speed, now)
     selected = super().choose(model, speed, stamp, now, recovery, **kwargs)
     f = recovery.feedback
     previous = kwargs['previous']
@@ -548,7 +534,9 @@ class LaneMidpointController(DriftLaneReference):
       lane_reference_weight=self.weight if self.active else 0., lane_reference_holding=self.holding,
       lane_reference_disagreement_mps2=self.disagreement,
       lane_reference_target_mps2=self.lane_goal, lane_reference_estimate_m=self.estimate if self.active else None,
-      lane_reference_drift_mps=self.drift if self.active else None, lane_reference_integral_mps2=self.integral,
+      lane_reference_drift_mps=self.drift if self.active else None,
+      lane_reference_push_mps2=self.push if self.active else None,
+      lane_reference_neutral_mps2=self.neutral if self.active else None,
       lane_reference_feedforward_mps2=self.arc if self.active else None)
     return selected
 

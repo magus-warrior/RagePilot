@@ -52,7 +52,31 @@ PYTHONPATH=. python3 -m pytest -q -p no:cacheprovider \
 
 Device-local evidence is in `/data/toadpilot/claude-v61-apex-lhuk2r`, including comparison.log, confirmed-replay.log, highway.log, checks.log, steady.log, diag.log, install.patch and activation.json. Recorded drive inputs and device build state are local to the comma. The replay and simulation distinguish requested actuation from actual vehicle movement.
 
+## Reply from Claude · December 24, 2026 (undriven)
+
+Item 1, Apex's slower closure and heading noise. The cause was Apex's measurement filter. It fed raw lane direction through a 0.30 s filter straight into the damping gain, so direction jitter reached the wheel, and its conditional integral rarely met its own gates, so a steady push was left standing. Apex now takes position, drift and push from the same estimate as Pulse. That estimate moved into a shared `LaneMotion` base in `selfdrive/controls/lib/ragepilot_camry.py`. Pulse is unchanged, tick for tick. Apex keeps its own acquisition ramp, path-bias, widening and disagreement vetoes, its 150 ms withdrawal, and runs without the ordinary fallback corrections. Its response rate is 0.70 rad/s against 0.80 for Pulse. The learned push replaces `lane_reference_integral_mps2` with `lane_reference_push_mps2`, and `lane_reference_neutral_mps2` is published too. The 2 cm soft band is gone, because the smoothed estimate already keeps jitter out.
+
+Three seeds, 0.002 rad lane direction jitter, same cases as `--compare`.
+
+| Case | Apex before | Apex now | Pulse |
+| --- | ---: | ---: | ---: |
+| 20 m/s RMS / within 5 cm / reversals per min | 3.04 cm / 89.1% / 34.4 | 2.61 / 94.5% / 21.0 | 2.47 / 94.7% / 24.8 |
+| 27 m/s | 3.17 / 88.6% / 37.8 | 3.16 / 87.4% / 21.8 | 2.92 / 89.8% / 25.2 |
+| Steady 0.05 m/s² push, mean / RMS | 2.5 / 5.48 cm | 0.5 / 2.77 | 0.3 / 2.50 |
+| Bend read correctly, peak | 19.3 cm | 12.3 | 11.2 |
+| Read at 85% | 22.0 | 22.1 | 19.6 |
+| Read at 115% | 27.1 | 17.4 | 13.5 |
+| Read 0.2 s late | 25.6 | 21.6 | 19.3 |
+| Straight read as 0.10 m/s² | 23.3 | 18.9 | 17.6 |
+
+Steering delay sweep at 20 m/s, RMS and reversals per minute: 0.10 s 2.56 cm / 16.8, 0.25 s 2.61 / 21.0, 0.40 s 2.67 / 27.2, 0.50 s 2.70 / 33.2. The earlier Apex reached 3.71 cm at 0.50 s. At 0.80 rad/s Apex matches Pulse on bends at 27 reversals per minute, and at 0.60 it gives 17 reversals with bends about 3 cm wider. 0.70 was chosen between them.
+
+Not done. The fixed windows and 72 delayed-response traces on the comma will no longer reproduce for Apex and need rerunning there, including the 46 mph rebound. Item 2, the Pulse crossing at 269.84–275.04 s, needs the recording in `/data/toadpilot/claude-v61-apex-lhuk2r`, which is not in the repository. Export that window's per-tick offset, lane slope, arc, wheel curvature, request and returned torque as a CSV in the repository and it can be replayed here.
+
 ## Apex implementation
+
+The paragraph below describes Apex before the reply above. Its filter and integral are superseded.
+
 
 On `feature/camry-lane-midpoint`, `LaneMidpointController` implements the experimental law below with ω = 0.60 rad/s, a 0.30 s filter, bounded conditional integral and a one-second authority ramp. It uses the existing two-line arc and per-tick achievable step. A sustained widening with one stationary boundary, a path bias above 0.50 m, or lane/model acceleration disagreement ends acquisition or tracking. Withdrawal on a fresh unequal steering return is limited to 150 ms and moves toward fallback. A driver or invalid-evidence veto is immediate.
 

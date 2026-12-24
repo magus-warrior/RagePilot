@@ -95,3 +95,21 @@ def test_apex_immediate_veto(monkeypatch, veto):
   selected = tick(monkeypatch, c, cs, 180, m, stale=veto == 'stale')
   assert not c.camry_lane.active and not c.camry_lane.holding
   assert selected == pytest.approx(m.action.desiredCurvature)
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_apex_holds_the_midpoint_against_a_steady_push(side):
+  # The shared lane motion estimate learns the push. The earlier separate
+  # integral left about 2.5 cm of mean offset in this case.
+  from statistics import mean
+  from openpilot.tools.ragepilot_centering_sim import DT, run
+  samples = run(controller='apex', speed=20., seconds=90., preferred=side*.22, push=side*.05, tilt=.002)
+  tail = [row[0] for row in samples[round(40./DT):]]
+  assert abs(mean(tail)) < .025
+  assert mean(value*value for value in tail)**.5 < .04
+
+
+def test_apex_and_pulse_share_one_motion_estimate():
+  from openpilot.selfdrive.controls.lib.ragepilot_camry import LaneMotion, SteadyLaneReference
+  assert LaneMidpointController._tracking_rate is SteadyLaneReference._tracking_rate is LaneMotion._tracking_rate
+  assert LaneMidpointController.RESPONSE < SteadyLaneReference.RESPONSE
