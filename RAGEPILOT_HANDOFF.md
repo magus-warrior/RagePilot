@@ -4,7 +4,9 @@ Updated December 23, 2026 for the Camry TSS2 Hybrid.
 
 **For the next Camry drive, use `feature/camry-lane-midpoint` in `magus-warrior/ToadPilot`.** The `RagePilot` branch remains the separate Pulse development line. The branch named `ToadPilot` is retired. The repository name, parameter names and device paths still use ToadPilot. Check the branch explicitly on a new clone.
 
-**Open reply from Claude, December 24.** The v62 Apex bend rebound traces to the away-from-centre torque allowance, with a fix on `claude/bold-noether-idmer9` awaiting replay. See [the diagnosis](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md#reply-from-claude--december-24-2026-the-v62-apex-bend-undriven-not-replayed).
+## v63 bend torque allowance
+
+Pulse and Apex now allow torque to follow the near road arc when already inside a bend (`e28cfead`). The measured Toyota limit and step checks still apply. Check `centering_midpoint_check.limited_can` for signed clipping by the allowance before step limiting. See the [matched replays and feedback sensitivity](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md#v63-device-replay). The change is undriven.
 
 ## v62 drive candidate · December 23, 2026
 
@@ -25,7 +27,7 @@ Pulse's right and subsequent left peaks fell from 22.99/28.59 to 20.53/21.23 cm 
 
 For the same synthetic 27 m/s firm bend with a 0.40 s steering delay, Apex's peak fell from 25.71 to 12.60 cm and the 85%-read case from 42.99 to 30.54 cm. With heavy feedback mismatch, RMS fell from 5.03 to 4.88 cm, and direct tracking stayed at 66.5%. Apex still withdraws on the deliberate model-departure event. The mirror tests and false-arc tests passed. These are replay and simulator results. The 38 mph crossing remains worse than Pulse v60's 8.99 cm mean error.
 
-On the next drive verify `path_recovery_version=62`, `centering_mode`, and the manager revision. Record the raw preview (`lane_reference_arc_mps2`), near arc (`lane_reference_near_mps2`), actual feed-forward (`lane_reference_feedforward_mps2`), learned neutral, push, estimated and observed midpoint, heading, final curvature, pending and paired returned effort and measured wheel. Capture a clear two-line straight, firm bend, crossing and slowdown. Mark any wheel reversal, drift while the lane reference is active, loss of paint, and the handoff below 10 m/s. The device evidence, rollback, and worktree archive are in `/data/toadpilot/claude-v61-fix-dw4zGSF0`.
+On the next drive verify `path_recovery_version=63`, `centering_mode`, and the manager revision. Record the raw preview (`lane_reference_arc_mps2`), near arc (`lane_reference_near_mps2`), actual feed-forward (`lane_reference_feedforward_mps2`), learned neutral, push, estimated and observed midpoint, heading, final curvature, pending and paired returned effort and measured wheel. Capture a clear two-line straight, firm bend, crossing and slowdown. Mark any wheel reversal, drift while the lane reference is active, loss of paint, and the handoff below 10 m/s. The v62 device evidence, rollback, and worktree archive are in `/data/toadpilot/claude-v61-fix-dw4zGSF0`.
 
 ## Experimental branch
 
@@ -35,7 +37,7 @@ The branch `feature/camry-lane-midpoint` starts at RagePilot v60 (`7f50bb3f`) an
 - **Pulse** uses the v62 shared motion estimate and the Pulse fallback corrections.
 - **Apex** is the branch default. It uses the two-line road arc, filtered midpoint and heading to select the lane target, with a gradual acquisition from the prior request and disagreement checks. It shares the existing Camry feedback checks, steering limits, single-line return and wide-lane selection.
 
-The preference is persistent. Pulse publishes `centering_mode=pulse` and the shared `path_recovery_version=62`. Apex publishes `centering_mode=apex`, `path_recovery_version=62`, `lane_reference_weight` and the lane target, estimate, drift, push, neutral turn and disagreement. Use these fields with the returned command and measured offset. The direct two-line operating range is 10 to below 35 m/s. Apex and Pulse share one motion estimate from measured lane midpoint and heading. They differ in response rate, acquisition, vetoes and fallback corrections, and share the recovery version. See the [controller experiment](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md).
+The preference is persistent. Pulse publishes `centering_mode=pulse` and the shared `path_recovery_version=63`. Apex publishes `centering_mode=apex`, `path_recovery_version=63`, `lane_reference_weight` and the lane target, estimate, drift, push, neutral turn and disagreement. Use these fields with the returned command and measured offset. The direct two-line operating range is 10 to below 35 m/s. Apex and Pulse share one motion estimate from measured lane midpoint and heading. They differ in response rate, acquisition, vetoes and fallback corrections, and share the recovery version. See the [controller experiment](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md).
 
 Theme now offers Classic, Rainbow Road and Rage Road. The last two draw animated vector overlays in the projected path. Normal lane lines are green, the trusted single line is blue, and active split or wide-lane cues are yellow.
 

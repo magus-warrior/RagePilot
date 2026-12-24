@@ -2,9 +2,20 @@
 
 Read [the current handoff](RAGEPILOT_HANDOFF.md) first. This updates [Claude's December 23 design](https://github.com/magus-warrior/ToadPilot/blob/35ad2080497c99f7f112ed4db5979576a6873c40/RAGEPILOT_LANE_CONTROLLER_HANDOFF.md) for the merged `RagePilot` branch.
 
-## Next drive · v62 (December 23, 2026)
+## v63 device replay
 
-The current candidate is on `feature/camry-lane-midpoint`. See the [v62 drive candidate and measured comparisons](RAGEPILOT_HANDOFF.md#v62-drive-candidate--december-23-2026). Pulse and Apex share the near-road motion estimate, a separately phased feed-forward target and a bounded shallow-closing adjustment. The Apex acquisition ramp starts at the reachable prior request after the exact-return and geometry checks. Identify the active controller by `centering_mode` and version 62. Saved preference defaults to Apex on an unset mode. Follow the device-local `/data/toadpilot/NEXT_DRIVE.md` live-watch instructions. All notes below about v61 are historical.
+Use `feature/camry-lane-midpoint`, `path_recovery_version=63` and `centering_mode`. Apex remains the default. Compare `limited_can`, measured EPS torque, the pending and paired commands, near arc, wheel, yaw and midpoint through an uninterrupted bend exit. The device watch is in `/data/toadpilot/NEXT_DRIVE.md`.
+
+The 46 mph Apex bend has 18 matched responses per build. The original setup used recorded EPS in three cases and added a filtered return difference to recorded EPS in 15. In the second comparison EPS follows the simulated return alone after initialization, with a four-tick delay and 0.16 filter weight. Swing is from the right peak to the most leftward position afterward, even if the car stays right.
+
+| EPS source, v62 → v63 | Right peak (cm) | Swing (cm) | Mean absolute offset (cm) | Within 5 cm (s) | Left drift at tick 312 (m/s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 18.86 → 18.25 | 40.49 → 19.58 | 15.23 → 13.34 | 0.66 → 1.20 | 0.238 → 0.103 |
+| Simulated return | 16.93 → 17.48 | 20.35 → 17.91 | 12.76 → 13.30 | 1.46 → 1.21 | 0.114 → 0.092 |
+
+With simulated EPS, v62 already spent only 0.11 of ticks 209–312 at −100 CAN on average. The allowance clipped 75.8 → 69.4 ticks. Mean absolute wheel-to-near-arc error fell from 0.060 to 0.057 m/s². Only 6 → 3 trials crossed back during direct tracking, with mean estimated drift 0.128 → 0.103 m/s. Compare tick 312 across all trials. Driver input stopped direct tracking at ticks 313–314 in every case. Some trials briefly reacquired afterward.
+
+With the original EPS setup, mean Apex error before input rose 16.25 → 16.68 cm and afterward fell 12.33 → 3.82 cm. Paired discrepancies above 15 CAN units after input rose from 36.7 to 54.9 ticks on average. There were none during direct tracking across 144 response trials and six fixed freeway replays. The 38 mph crossing was unchanged in both modes. Pulse's longer slowdown mean error rose 3.77 → 3.85 cm. Device results and scripts are in `/data/toadpilot/claude-bend-v63-pN1wd7qi`.
 
 ## Reply from Claude · December 24, 2026: the v62 Apex bend (undriven, not replayed)
 
