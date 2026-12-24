@@ -98,6 +98,56 @@ def test_apex_immediate_veto(monkeypatch, veto):
 
 
 @pytest.mark.parametrize('side', [-1., 1.])
+def test_apex_tracks_current_lines_through_a_brief_paired_dip(monkeypatch, side):
+  c, cs = setup_mode('apex')
+  ref = c.camry_lane
+  for i in range(165):
+    m = lane(i//5, offset=side*(.17 if i < 150 else .15), width=3.5)
+    m.action.desiredCurvature = -side*.054/cs.vEgo**2
+    if i >= 150:
+      m.laneLineProbs[1:] = [.83, .89]
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+    if i == 149:
+      trusted = ref.trusted_at
+    if i >= 150:
+      assert ref.active and ref.hysteresis == 'confidence' and ref.trusted_at == trusted
+      assert ref.weight == 1. and ref.runs == 1 and c.desired_curvature*side > 0.
+  assert ref.offset == pytest.approx(.15*side)
+  m = lane(33, offset=side*.15, width=3.5)
+  m.laneLineProbs[1:] = [.83, .89]
+  assert tick(monkeypatch, c, cs, 165, m) == m.action.desiredCurvature
+  assert not ref.active and not ref.holding
+
+
+@pytest.mark.parametrize('veto', ['acquiring', 'pulse', 'floor', 'weak', 'uncertain', 'spread', 'width', 'stale', 'disagreement'])
+def test_apex_paired_dip_requires_recent_trusted_tracking(monkeypatch, veto):
+  c, cs = setup_mode('pulse' if veto == 'pulse' else 'apex')
+  if veto == 'floor':
+    c.lane_confidence_pct = 90
+  for i in range(60):
+    m = lane(i//5, offset=.17, width=3.5)
+    if veto == 'acquiring':
+      m.laneLineProbs[1:] = [.83, .89]
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+  assert c.camry_lane.active == (veto != 'acquiring')
+  m = lane(12, offset=.17, width=3.66 if veto == 'width' else 3.5)
+  m.laneLineProbs[1:] = [.83, .89]
+  if veto == 'weak':
+    m.laneLineProbs[1] = .79
+  elif veto == 'uncertain':
+    m.laneLineStds[2] = .13
+  elif veto == 'spread':
+    edge = m.laneLines[2]
+    edge.y = [y + .005*x for x, y in zip(edge.x, edge.y)]
+  elif veto == 'disagreement':
+    m.action.desiredCurvature = -.8/cs.vEgo**2
+  tick(monkeypatch, c, cs, 60, m, stale=veto == 'stale')
+  assert not c.camry_lane.active and not c.camry_lane.holding
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
 def test_apex_holds_the_midpoint_against_a_steady_push(side):
   # The shared lane motion estimate learns the push. The earlier separate
   # integral left about 2.5 cm of mean offset in this case.

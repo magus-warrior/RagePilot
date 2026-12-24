@@ -52,6 +52,7 @@ def _preview(model, speed, geometry):
 
 class CamryLaneReference:
   """Keep camera history separate from the per-tick permission to steer."""
+  BALANCED_DIP = False
   MAX_SPEED = 25.
   CEILING = .85  # maximum selected lateral acceleration, m/s²
 
@@ -149,8 +150,13 @@ class CamryLaneReference:
       precise = (any(probs[i] >= .90 and stds[i] <= .18 for i in (1, 2))
                  and uncertainty <= .25 and spread <= .10 and width_span <= .15)
       if not precise:
-        if not (g.confidence >= .70 and spread <= .05 and uncertainty <= .27 and
-                any(probs[i] >= .90 and stds[i] <= .20 for i in (1, 2))):
+        # Two precise, parallel boundaries can briefly dip together.
+        # Require a stable width across all eight frames. As with one
+        # strong line, this cannot start tracking or renew trusted_at.
+        balanced = (self.BALANCED_DIP and g.confidence >= .80 and uncertainty <= .12 and width_span <= .15)
+        supported = (g.confidence >= .70 and uncertainty <= .27 and
+                     any(probs[i] >= .90 and stds[i] <= .20 for i in (1, 2)))
+        if spread > .05 or not (balanced or supported):
           return 'confidence'
         self.hysteresis = 'confidence'
     if g.max_width_m > 3.6 and uncertainty > .20:

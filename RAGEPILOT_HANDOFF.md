@@ -1,6 +1,6 @@
-# Camry steering handoff · v64
+# Camry steering handoff · v65
 
-On `feature/camry-lane-midpoint`, Apex and Pulse compare observed lane motion with estimated drift and reduce the steering bias carried out of a bend. The position update stays at 9%. Solo, the speed floor, driver override, model disagreement checks, Toyota limits and following distance are unchanged.
+Apex can keep tracking through a brief confidence dip on both lines. It requires an existing lock, both probabilities at least 80% and at or above the selected floor, both standard deviations at most 12 cm, width spread at most 5 cm ahead and at most 15 cm across eight frames. It continues to measure both lines. The 200 ms window runs from the last trusted frame and cannot renew on a dip. Width, disagreement, driver and steering return vetoes remain. Pulse and Solo are unchanged.
 
 ## Steering mode
 
@@ -10,10 +10,8 @@ Go to **Settings → RAGE PILOT → STEERING → Steering mode**, above Lane Con
 - **Pulse** shares the motion estimate with Apex and uses its own response and fallback corrections.
 - **Solo** follows the model through the Camry torque loop.
 
-Verify a fresh `path_recovery_version=64` and `centering_mode` before scoring. The faster position estimate was an offline experiment. It has no UI switch.
+Verify a fresh `path_recovery_version=65` and `centering_mode=apex` before scoring. The first load needs a software restart. Cruise MAIN applies mode choices within the running version.
 
 ## Next drive
 
-The December 23 marks were on Apex v63. At 38 mph the offset grew from 12 to 50 cm left during 6.9 s of continuous tracking. At 76 mph Apex twice reported disagreement before driver input. Compare `drift_mps` with `projected_rate_mps` and `push_mps2` with `applied_push_mps2`. Check both boundaries, the actual center crossing, both peaks, recovery time and the return paired two publications back.
-
-The v64 simulation reduced the slower peak to 21–24 cm across three responses. The faster replay had one reversal and no disagreement exits, with a slightly larger initial left peak. Six freeway replays had four more discrepancies over 15 CAN units at handoff or fallback than v63, zero during direct tracking and more command variation. Recheck those transitions. The first v64 drive is pending.
+On December 23, Apex v64 twice switched to the model while 16–17 cm left. In a four-second simulation, v65 reduced mean offset from 11.7 to 7.8–8.0 cm and briefly crossed by up to 3 cm. Check both peaks and time within 5 cm. The earlier marked crossing persisted. Three freeway replays were unchanged. A longer city replay added two discrepancies over 15 CAN units after fallback. Check the two-publication delay, EPS torque and pending command at the next handoff. Pulse stays on hold.

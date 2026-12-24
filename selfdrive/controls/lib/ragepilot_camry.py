@@ -475,6 +475,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
   the paired return before computing a goal. Only acquisition mixes in the
   model. Disagreement can veto tracking, even after full acquisition.
   """
+  BALANCED_DIP = True
   MAX_SPEED = 35.
   RESPONSE = .70  # rad/s, critically damped
   RELEASE = .15   # maximum withdrawal on fresh but unmatched feedback
