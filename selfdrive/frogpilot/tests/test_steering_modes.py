@@ -113,3 +113,56 @@ def test_apex_and_pulse_share_one_motion_estimate():
   from openpilot.selfdrive.controls.lib.ragepilot_camry import LaneMotion, SteadyLaneReference
   assert LaneMidpointController._tracking_rate is SteadyLaneReference._tracking_rate is LaneMotion._tracking_rate
   assert LaneMidpointController.RESPONSE < SteadyLaneReference.RESPONSE
+
+
+@pytest.mark.parametrize('mode', ['apex', 'pulse'])
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_both_lines_move_outward_despite_inward_heading(monkeypatch, mode, side):
+  c, cs = setup_mode(mode)
+  cs.vEgo = 17.
+  for i in range(240):
+    frame = i // 5
+    # Both edges move outward at 7 cm/s. The instantaneous tangent
+    # incorrectly suggests the car is already returning at 5 cm/s.
+    m = lane(frame, offset=side*(.10 + .0035*frame), slope=-side*.05/cs.vEgo, width=3.1)
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+    if i >= 100:
+      assert c.camry_lane.active
+    if i % 5 == 0:
+      error = c.camry_lane.rate_error
+    else:
+      assert c.camry_lane.rate_error == error
+  ref = c.camry_lane
+  assert side*ref.drift < 0. < side*ref.projected_rate
+  assert side*c.desired_curvature*cs.vEgo**2 > .10
+  assert abs(ref.applied_push) < abs(ref.push)
+  cs.steeringPressed = True
+  tick(monkeypatch, c, cs, 240, lane(48, width=3.1))
+  assert not ref.active
+  cs.steeringPressed = False
+  for i in range(241, 350):
+    m = lane(i//5, offset=0., width=3.1)
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+    if ref.active:
+      break
+  assert ref.active and ref.rate_error == 0.
+
+
+@pytest.mark.parametrize('reference', [LaneMidpointController, SteadyLaneReference])
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_large_learned_push_releases_on_bend_exit(reference, side):
+  ref = reference()
+  ref.offset = ref.estimate = .24*side
+  ref.drift = -.10*side
+  ref.push = .15*side
+  ref.neutral = .50*side
+  ref.feedforward = .40*side
+  goal = ref._goal(.50*side)
+  assert 0. < side*goal < .40
+  assert 0. < side*ref.applied_push < .025
+  assert ref.push == .15*side
+  ref.estimate = .02*side
+  ref._goal(.50*side)
+  assert ref.applied_push == ref.push

@@ -321,6 +321,7 @@ class LaneMotion:
     self.estimate = self.drift = self.push = self.wheel = self.neutral = self.lean = self.arc_seen = 0.
     self.near_arc = self.feedforward = 0.
     self.tick = self.seen = self.tick_now = None
+    self.rate_error = self.projected_rate = self.applied_push = 0.
 
   def _read_wheel(self, measured, speed, now):
     self.wheel = measured * speed**2 if isfinite(measured) and isfinite(speed) else float('nan')
@@ -341,13 +342,14 @@ class LaneMotion:
                              (abs(wheel)-.08)/.055, (.035-abs(self.push))/.02))
     heading_share = 1.-support
     elapsed = now-self.tick if self.tick is not None else None
-    state = self.estimate+self.drift+self.push+self.neutral+self.lean
+    state = self.estimate+self.drift+self.push+self.neutral+self.lean+self.rate_error
     if elapsed is None or self.seen is None or not (.005 <= elapsed <= self.HOLD and isfinite(wheel) and isfinite(state)):
       # Start from the observed medians. Road crown outlasts a short
       # interruption, so keep the learned push for a few seconds only.
       if elapsed is None or not (0. < elapsed <= self.REMEMBER and isfinite(self.push)):
         self.push = 0.
       self.estimate, self.drift, self.seen = self.offset, heading_speed, self.stamp
+      self.rate_error = 0.
       self.neutral, self.lean = self.near_arc+self.push, 0.
     else:
       # The wheel follows the road under the car. An upcoming bend should
@@ -365,6 +367,13 @@ class LaneMotion:
         frame = self.frames[-1][1]
         error = _bound(frame.lane_offset-self.estimate, .10)
         turning = _bound(frame.lane_slope*self.speed-self.drift, .30)
+        # A biased tangent can indicate a return even as both lines move
+        # away. Compare the width-discounted lane motion with the wheel
+        # prediction. The position update also measures the missing motion
+        # in m/s. Average the two once per frame, never per steering tick.
+        common = _bound(lateral-self.drift, .20)
+        observed = .5*(common + self.POSITION*error/self.FRAME) if self.hysteresis is None else 0.
+        self.rate_error += self.LEAN_SHARE*(observed-self.rate_error)
         self.lean += self.LEAN_SHARE*(turning-self.lean)
         # Lane direction is an angle, so its jitter in m/s grows with speed.
         scale = max(1., self.speed/20.)
@@ -386,13 +395,24 @@ class LaneMotion:
   def _goal(self, wheel):
     lag = self.LAG
     relative = _bound(wheel-self.neutral, .20)
-    forward = self.estimate + lag*self.drift - .5*relative*lag**2
-    arriving = self.drift - lag*relative
+    # Preserve the settled response within 5 cm. Use the measured
+    # discrepancy fully by 13 cm without feeding it back into the observer.
+    share = min(1., max(0., (abs(self.estimate)-.05)/.08))
+    self.projected_rate = self.drift + share*self.rate_error
+    forward = self.estimate + lag*self.projected_rate - .5*relative*lag**2
+    arriving = self.projected_rate - lag*relative
     self.projected = forward
     # The parent torque allowance reads this. Full by 20 cm of projected error.
     x = min(1., max(0., (abs(forward)-.05)/.15)) if self.offset*forward > 0. else 0.
     self.recovery_gain = x*x*(3.-2.*x)
-    self.feedback = self.push + self.RESPONSE**2*forward + 2.*self.RESPONSE*arriving
+    # A large push learned on the previous arc can reverse the correction
+    # or hold the turn through an exit. Keep the estimate for the wheel
+    # prediction, but attenuate its direct contribution away from center.
+    self.applied_push = self.push / (1. + share*(self.push/.05)**2)
+    # Increase position feedback only when the predicted recovery is too
+    # optimistic. Full weight at 20 cm with a 5 cm/s outward error.
+    outward = share*min(1., max(0., self.estimate*self.rate_error/.01)) if self.estimate*forward > 0. else 0.
+    self.feedback = self.applied_push + (self.RESPONSE**2 + .45*outward)*forward + 2.*self.RESPONSE*arriving
     return _bound(self.feedforward+_bound(self.feedback, self.LIMIT), self.CEILING)
 
   def _hold_arc(self):
@@ -433,6 +453,8 @@ class SteadyLaneReference(LaneMotion, DriftLaneReference):
     recovery.status.update(lane_reference_holding=self.holding,
                            lane_reference_estimate_m=self.estimate if self.active else None,
                            lane_reference_drift_mps=self.drift if self.active else None,
+                           lane_reference_projected_rate_mps=self.projected_rate if self.active else None,
+                           lane_reference_applied_push_mps2=self.applied_push if self.active else None,
                            lane_reference_push_mps2=self.push if self.active else None,
                            lane_reference_neutral_mps2=self.neutral if self.active else None,
                            lane_reference_near_mps2=self.near_arc if self.active else None,
@@ -568,6 +590,8 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       lane_reference_disagreement_mps2=self.disagreement,
       lane_reference_target_mps2=self.lane_goal, lane_reference_estimate_m=self.estimate if self.active else None,
       lane_reference_drift_mps=self.drift if self.active else None,
+      lane_reference_projected_rate_mps=self.projected_rate if self.active else None,
+      lane_reference_applied_push_mps2=self.applied_push if self.active else None,
       lane_reference_push_mps2=self.push if self.active else None,
       lane_reference_neutral_mps2=self.neutral if self.active else None,
       lane_reference_near_mps2=self.near_arc if self.active else None,
