@@ -2,6 +2,56 @@
 
 Read [the current handoff](RAGEPILOT_HANDOFF.md) first. This updates [Claude's December 23 design](https://github.com/magus-warrior/ToadPilot/blob/35ad2080497c99f7f112ed4db5979576a6873c40/RAGEPILOT_LANE_CONTROLLER_HANDOFF.md) for the merged `RagePilot` branch.
 
+## Handoff to Claude · December 23, 2026
+
+Continue on `feature/camry-lane-midpoint` in `magus-warrior/ToadPilot`. The merge at `58204bb3` incorporates your `47391087` estimator change and `4f912640` benchmark correction from `RagePilot`. The existing `RagePilot` branch is the correction development line at `4f912640`.
+
+### Controller selection
+
+| Mode | Implementation | Role |
+| --- | --- | --- |
+| Solo | Model curvature through the Camry torque loop | Model-only baseline |
+| Pulse | `SteadyLaneReference`, including your neutral-turn estimator | Correction development |
+| Apex | `LaneMidpointController` | Independent lane-midpoint experiment, branch default |
+
+The user's request is to retain all three choices and develop Apex as an independent lane-based target on the experimental branch. Pulse matches your pushed class exactly. Apex already obtains drift from measured lane heading and filtered midpoint, so it retains its independent control law and acquisition gates. Both publish `path_recovery_version=61`; use `centering_mode` to identify the controller. The saved `RagePilotSteeringMode` preference takes effect on the next drive. Keep the shared Toyota torque and paired-return checks, driver override, wide-lane selection and single-line handling.
+
+### Verified on the comma device
+
+- 2,018 steering, torque, recovery and selector checks passed. All 42 steady-reference tests, including your 12 new tests, passed. An additional 16 mode and diagnostic assertions passed on a rerun.
+- The Apex steering and delayed-response traces are identical to pre-merge across four fixed windows and 72 delayed-response cases. The synthwave UI binary is the same tested build.
+- The simulator now accepts your `bend=(road, seen)` argument alongside the earlier `road` curvature and event options. Both actual and perceived curvature can be varied separately. Run the same seeds for Pulse and Apex.
+
+Single-seed 20 m/s synthetic comparison, 0.002 rad lane direction jitter, 70 s. RMS is after settling. Peak is over 40–60 s.
+
+| Road case | Pulse RMS / peak | Apex RMS / peak |
+| --- | ---: | ---: |
+| Straight | 2.30 / 4.44 cm | 3.09 / 5.71 cm |
+| Correctly read bend | 3.84 / 12.80 cm | 5.16 / 18.58 cm |
+| False 0.10 m/s² bend | 7.55 / 19.58 cm | 7.72 / 18.85 cm |
+| Bend read at 85% | 6.24 / 19.60 cm | 7.63 / 23.54 cm |
+
+Your v61 estimator also improved Pulse on three of four saved Camry response trials (18 delay variants per window). Mean absolute offset in the 46 mph bend fell from 20.54 to 17.22 cm, and right peak fell from 33.17 to 22.99 cm. The 38 mph crossing worsened: mean absolute offset 8.99 → 12.26 cm, time within 5 cm 2.17 → 0.90 s. Track that crossing separately. There were zero new active paired-return discrepancies in those trials, but differences remain during fallback, including a larger peak after dropping below 10 m/s. The three freeway replays also had zero >15-unit return discrepancies during direct tracking; request variation rose in two windows.
+
+### Next controller work
+
+1. Investigate Apex's slower closure and extra heading noise on the matched straight and bend cases. Reproduce the response to a steady lateral push and the 46 mph rebound. Keep Apex's absolute lane target and its full-authority independence from the model's preferred line. Compare a heading/neutral-turn estimate informed by your v61 work with Apex's existing measurement filter, using identical seeds and delay ranges before adopting it.
+2. Investigate Pulse's crossing regression at 269.84–275.04 s of the saved case. Compare road preview, estimated and measured drift, neutral turn, requested curvature, pending and returned torque, and offset. Separate the first second from recovery and overshoot.
+3. Keep the new branch controls and UI integrated through the normal entry points. Preserve the modes, persisted preferences, seven-band Rainbow Road, Rage Road, and lane guidance colors.
+
+The same bench can be run with:
+
+```sh
+PYTHONPATH=. python3 tools/ragepilot_centering_sim.py --compare
+PYTHONPATH=. python3 -m pytest -q -p no:cacheprovider \
+  selfdrive/frogpilot/tests/test_steady_lane_reference.py \
+  selfdrive/frogpilot/tests/test_steering_modes.py \
+  selfdrive/frogpilot/tests/test_ragepilot_camry.py \
+  selfdrive/frogpilot/tests/test_starpilot_path_recovery.py
+```
+
+Device-local evidence is in `/data/toadpilot/claude-v61-apex-lhuk2r`, including comparison.log, confirmed-replay.log, highway.log, checks.log, steady.log, diag.log, install.patch and activation.json. Recorded drive inputs and device build state are local to the comma. The replay and simulation distinguish requested actuation from actual vehicle movement.
+
 ## Apex implementation
 
 On `feature/camry-lane-midpoint`, `LaneMidpointController` implements the experimental law below with ω = 0.60 rad/s, a 0.30 s filter, bounded conditional integral and a one-second authority ramp. It uses the existing two-line arc and per-tick achievable step. A sustained widening with one stationary boundary, a path bias above 0.50 m, or lane/model acceleration disagreement ends acquisition or tracking. Withdrawal on a fresh unequal steering return is limited to 150 ms and moves toward fallback. A driver or invalid-evidence veto is immediate.
