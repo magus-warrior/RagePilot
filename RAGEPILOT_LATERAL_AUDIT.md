@@ -2,7 +2,7 @@
 
 **Engineering handoff for independent review · 19 December 2026, Pacific time**
 
-**Behavior under review** · [RagePilot `ba6f6a52c7c3f6c516766dce0a73fc1f8c086074`](https://github.com/magus-warrior/ToadPilot/tree/ba6f6a52c7c3f6c516766dce0a73fc1f8c086074) · `PathRecovery.VERSION = 37`
+**Behavior under review** · [RagePilot `ba6f6a52c7c3f6c516766dce0a73fc1f8c086074`](https://github.com/magus-warrior/RagePilot/tree/ba6f6a52c7c3f6c516766dce0a73fc1f8c086074) · `PathRecovery.VERSION = 37`
 
 ## Decision summary
 

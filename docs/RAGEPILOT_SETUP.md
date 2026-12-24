@@ -10,7 +10,7 @@ This guide is for owners comfortable using SSH on a comma device. The reference 
 - Use the `RagePilot` branch of this repository.
 
   ```text
-  Repository: https://github.com/magus-warrior/ToadPilot.git
+  Repository: https://github.com/magus-warrior/RagePilot.git
   Branch:     RagePilot
   ```
 

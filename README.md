@@ -22,6 +22,18 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork for the *
 
 *Offroad dashboard with example trip data.*
 
+## The idea
+
+**RAGE PILOT is openpilot reimagined.** It has a reimagined interface, new driving logic and a lot of on-road testing behind it. It is also interactive: you pick a side of a wide lane with a tug on the wheel, and the display shows what the car is doing about it.
+
+**Driving models already see lanes well.** They can still ride left or right of center, and that can spoil a good model within minutes. RAGE PILOT uses what the model already sees, the lane lines, to improve that one piece and bring the car back to the center.
+
+**The model is still there underneath.** When the lines are unclear or the lane check does not hold up, RAGE PILOT drops its correction and falls back to the model.
+
+**So you can judge a model on what matters.** With centering handled separately, you can rate how a model handles curves, traffic, stops and overall feel. You don't have to give up on a good one, or put up with a worse drive, even a short one, because it can't stay centered.
+
+**The speed controller gets the same treatment.** It has its own Camry logic for closing gaps, following, slowing for traffic and pulling away from a stop, with an Aggressive setting for people who want it to keep up.
+
 ## What makes RAGE PILOT different
 
 RAGE PILOT was inspired by FrogPilot and StarPilot. These three features are its own.
@@ -79,7 +91,7 @@ This is supervised research software. The driver remains responsible for steerin
 
 ## Getting started
 
-1. Use [magus-warrior/ToadPilot, branch RagePilot](https://github.com/magus-warrior/ToadPilot/tree/RagePilot). Some stored settings, device folders and compiled parts still use an older internal name so existing installs keep working.
+1. Use [magus-warrior/RagePilot, branch RagePilot](https://github.com/magus-warrior/RagePilot/tree/RagePilot). Some stored settings, device folders and compiled parts still use an older internal name so existing installs keep working.
 2. Start with a working, compatible device and a backup. Follow the [manual setup guide](docs/RAGEPILOT_SETUP.md). Model files, matching runtimes and the parked diagnostic service require separate setup.
 3. Confirm the detected vehicle and installed model. Open **Driving controls → Steering → Lane confidence** to review the 60–90% threshold. Saved settings carry over on update.
 
@@ -168,7 +180,7 @@ The blue dial means automatic speed control is active. A blue car with two bars 
 
 ## Help, credits, and license
 
-Report problems in [this repository's issues](https://github.com/magus-warrior/ToadPilot/issues), including your vehicle year/trim, device, selected model, settings, and relevant logs. Do not post account tokens or private routes.
+Report problems in [this repository's issues](https://github.com/magus-warrior/RagePilot/issues), including your vehicle year/trim, device, selected model, settings, and relevant logs. Do not post account tokens or private routes.
 
 RAGE PILOT exists because of the projects that inspired it:
 

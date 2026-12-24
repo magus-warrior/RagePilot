@@ -4,7 +4,7 @@
 
 This is a review snapshot of pre-existing uncommitted changes, not a deployment or a road-validated tune. No running controls, vehicle settings, model weights, or safety limits were changed for this review. The user reports the car is parked; the persistent `IsOnroad` flag still reads `1`. Investigate that mismatch before relying on it to permit settings writes.
 
-The existing repository is `magus-warrior/ToadPilot`. Its default branch is `FrogPilot`, while the installed checkout is on `RagePilot` at `b1e039fa0ef3c5b08042c15919b0ddfab3aba53c`. Use the RagePilot branch as the development baseline. Review snapshots should use separate branches without changing the installed branch.
+The existing repository is `magus-warrior/RagePilot`. Its default branch is `FrogPilot`, while the installed checkout is on `RagePilot` at `b1e039fa0ef3c5b08042c15919b0ddfab3aba53c`. Use the RagePilot branch as the development baseline. Review snapshots should use separate branches without changing the installed branch.
 
 ## Evidence and current settings
 
