@@ -1,6 +1,6 @@
-# Camry steering handoff · v65
+# Camry steering handoff · v66
 
-Apex can keep tracking through a brief confidence dip on both lines. It requires an existing lock, both probabilities at least 80% and at or above the selected floor, both standard deviations at most 12 cm, width spread at most 5 cm ahead and at most 15 cm across eight frames. It continues to measure both lines. The 200 ms window runs from the last trusted frame and cannot renew on a dip. Width, disagreement, driver and steering return vetoes remain. Pulse and Solo are unchanged.
+After acquisition, Apex gives measured lane motion more weight when both the midpoint and the filtered motion disagree with the estimated position and the fitted bend opposes the correction. Inside the bend it can also reduce the bend contribution by up to 0.12 m/s² within the existing feedback limit. Brief confidence and width dips keep the v65 response. Pulse, Solo, driver override, lane checks and Toyota limits are unchanged.
 
 ## Steering mode
 
@@ -10,8 +10,8 @@ Go to **Settings → RAGE PILOT → STEERING → Steering mode**, above Lane Con
 - **Pulse** shares the motion estimate with Apex and uses its own response and fallback corrections.
 - **Solo** follows the model through the Camry torque loop.
 
-Verify a fresh `path_recovery_version=65` and `centering_mode=apex` before scoring. The first load needs a software restart. Cruise MAIN applies mode choices within the running version.
+Verify a fresh `path_recovery_version=66` and `centering_mode=apex`. Loading the new code requires a software restart. Cruise MAIN applies mode choices within the running version.
 
 ## Next drive
 
-On December 23, Apex v64 twice switched to the model while 16–17 cm left. In a four-second simulation, v65 reduced mean offset from 11.7 to 7.8–8.0 cm and briefly crossed by up to 3 cm. Check both peaks and time within 5 cm. The earlier marked crossing persisted. Three freeway replays were unchanged. A longer city replay added two discrepancies over 15 CAN units after fallback. Check the two-publication delay, EPS torque and pending command at the next handoff. Pulse stays on hold.
+On December 23 at 44 mph, v65 tracked both lines for 11.8 seconds but drifted 29 cm right. When the measured midpoint put the car 13 cm right, Apex estimated 8.5 cm right and requested a right turn. The v66 target at that snapshot points left. Check `rate_error_mps`, `arc_trim_mps2`, both boundaries, the final request and the paired return. Measure the peak, time beyond 20 cm and how far the car crosses on return. Some stress simulations increased the opposite peak by up to 2.3 cm. The marked crossing and width handoffs remain open.

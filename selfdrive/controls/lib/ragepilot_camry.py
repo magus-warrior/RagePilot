@@ -391,13 +391,17 @@ class LaneMotion:
     self.rate_change = 0.
     return self.drift
 
+  def _motion_correction(self, share):
+    return share*self.rate_error, 0.
+
   def _goal(self, wheel):
     lag = self.LAG
     relative = _bound(wheel-self.neutral, .20)
-    # Preserve the settled response within 5 cm. Use the measured
-    # discrepancy fully by 13 cm without feeding it back into the observer.
+    # Apply the rate correction to the projection only. The observer
+    # still follows the measured wheel and the current two-line fit.
     share = min(1., max(0., (abs(self.estimate)-.05)/.08))
-    self.projected_rate = self.drift + share*self.rate_error
+    rate, arc_correction = self._motion_correction(share)
+    self.projected_rate = self.drift + rate
     forward = self.estimate + lag*self.projected_rate - .5*relative*lag**2
     arriving = self.projected_rate - lag*relative
     self.projected = forward
@@ -411,7 +415,7 @@ class LaneMotion:
     # Increase position feedback only when the predicted recovery is too
     # optimistic. Full weight at 20 cm with a 5 cm/s outward error.
     outward = share*min(1., max(0., self.estimate*self.rate_error/.01)) if self.estimate*forward > 0. else 0.
-    self.feedback = self.applied_push + (self.RESPONSE**2 + .45*outward)*forward + 2.*self.RESPONSE*arriving
+    self.feedback = self.applied_push + (self.RESPONSE**2 + .45*outward)*forward + 2.*self.RESPONSE*arriving + arc_correction
     return _bound(self.feedforward+_bound(self.feedback, self.LIMIT), self.CEILING)
 
   def _hold_arc(self):
@@ -487,9 +491,34 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     self.disagreement = self.lane_goal = None
     self.opening = False
     self.holding = False
-    self.feedback = 0.
+    self.feedback = self.arc_trim = 0.
     self._start_motion()
     self._clear_tracking()
+
+  def _motion_correction(self, share):
+    self.arc_trim = 0.
+    # A biased tangent can keep the estimate near zero as the car crosses
+    # the midpoint. Use the filtered, width-discounted rate error earlier
+    # when the measured position also disagrees in the same direction.
+    side = copysign(1., self.rate_error)
+    gap = side*(self.offset-self.estimate)
+    # A given angle error appears as a larger drift at higher speeds.
+    mismatch = abs(self.rate_error)/max(1., self.speed/20.)
+    if self.hysteresis is not None or gap <= .02 or mismatch <= .05 or self.weight < 1.:
+      return super()._motion_correction(share)
+    # Require the fitted bend to oppose the observed motion. Do not
+    # countersteer a bend just because the position estimate lags.
+    opposing = max(0., -side*self.feedforward)
+    support = min(1., (gap-.02)/.03, (mismatch-.05)/.03, opposing/.05)
+    rate = max(share, support)*self.rate_error
+
+    # On the inside of a bend the fitted arc can overpower the return.
+    # Withdraw only opposing feedforward, within the existing
+    # feedback and acceleration limits.
+    away = min(1., max(0., (side*self.offset-.05)/.08))
+    trim = min(opposing, .12, 2.*self.RESPONSE*abs(self.rate_error))
+    self.arc_trim = side*support*away*trim
+    return rate, self.arc_trim
 
   def _clear_tracking(self):
     # Clearing seen restarts the estimate from the observed medians. The
@@ -588,6 +617,8 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     recovery.status.update(
       lane_reference_weight=self.weight if self.active else 0., lane_reference_holding=self.holding,
       lane_reference_disagreement_mps2=self.disagreement,
+      lane_reference_rate_error_mps=self.rate_error if self.active else None,
+      lane_reference_arc_trim_mps2=self.arc_trim if self.active else None,
       lane_reference_target_mps2=self.lane_goal, lane_reference_estimate_m=self.estimate if self.active else None,
       lane_reference_drift_mps=self.drift if self.active else None,
       lane_reference_projected_rate_mps=self.projected_rate if self.active else None,

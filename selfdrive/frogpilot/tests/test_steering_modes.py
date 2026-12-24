@@ -200,6 +200,87 @@ def test_both_lines_move_outward_despite_inward_heading(monkeypatch, mode, side)
   assert ref.active and ref.rate_error == 0.
 
 
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_apex_opposing_arc_during_midpoint_crossing(side):
+  # A 44 mph crossing and its mirror. The arc and the learned neutral
+  # both predict an imminent return. The measured offset is still growing.
+  ref = LaneMidpointController()
+  ref.speed, ref.weight = 19.8, 1.
+  ref.offset, ref.estimate = side*.1284, side*.0849
+  ref.drift, ref.rate_error = -side*.017, side*.0788
+  ref.feedforward, ref.neutral, ref.push = -side*.115, -side*.125, side*.026
+  goal = ref._goal(-side*.0574)
+  assert 0. < side*goal <= ref.LIMIT
+  assert 0. < side*ref.arc_trim <= abs(ref.feedforward)
+  assert ref.projected_rate*side > 0.
+
+  # Drop the additional correction on the first uncertain frame.
+  ref.hysteresis = 'confidence'
+  ref._goal(-side*.0574)
+  assert ref.arc_trim == 0.
+
+
+@pytest.mark.parametrize('case', ['acquiring', 'small_error', 'consistent', 'opposite', 'weak', 'straight', 'aligned'])
+def test_apex_requires_position_and_motion_to_dispute_the_bend(case):
+  ref = LaneMidpointController()
+  ref.weight, ref.speed = 1., 20.
+  ref.estimate, ref.offset, ref.rate_error, ref.feedforward = .08, .14, .10, -.10
+  if case == 'acquiring':
+    ref.weight = .95
+  elif case == 'small_error':
+    ref.rate_error = .04
+  elif case == 'consistent':
+    ref.offset = .09
+  elif case == 'opposite':
+    ref.offset = .01
+  elif case == 'weak':
+    ref.hysteresis = 'width'
+  elif case == 'straight':
+    ref.feedforward = 0.
+  elif case == 'aligned':
+    ref.feedforward = .10
+  assert ref._motion_correction(.4) == (.4*ref.rate_error, 0.)
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_apex_crossing_does_not_hide_lane_motion(side):
+  ref = LaneMidpointController()
+  ref.speed, ref.weight = 19.8, 1.
+  ref.offset, ref.estimate = side*.0124, side*.0726
+  ref.drift, ref.rate_error = -side*.002, -side*.0953
+  ref.feedforward, ref.neutral, ref.push = side*.057, side*.033, -side*.085
+  goal = ref._goal(side*.016)
+  assert side*ref.projected_rate < -.08
+  assert side*goal < 0.
+  assert ref.arc_trim == 0.
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_apex_recovers_from_biased_tangent(monkeypatch, side):
+  from openpilot.tools import ragepilot_centering_sim as sim
+  scene = sim.scene
+
+  def strength(t):
+    return max(0., min(1., t-2., 11.-t))
+
+  def biased_lines(frame, *args, **kwargs):
+    model = scene(frame, *args, **kwargs)
+    tilt = side*.006*strength(frame*.05)
+    for line in model.laneLines[1:3]:
+      line.y = [y + tilt*x for x, y in zip(line.x, line.y)]
+    return model
+
+  # Both lines agree on a shallow bend and a biased lane tangent. Test
+  # measured displacement through onset, recovery and exit in both directions.
+  monkeypatch.setattr(sim, 'scene', biased_lines)
+  trace = []
+  samples = sim.run(controller='apex', speed=20., seconds=16., preferred=-.10, jitter=0., wander=0., mismatch=0.,
+                    bend=(lambda t: 0., lambda t: side*.10*strength(t)), trace=trace)
+  assert all(row[1] for row in trace if row[0] >= 2.)
+  assert max(abs(row[0]) for row in samples) < .33
+  assert max(abs(row[0]) for row in samples[round(11./sim.DT):]) < .15
+
+
 @pytest.mark.parametrize('reference', [LaneMidpointController, SteadyLaneReference])
 @pytest.mark.parametrize('side', [-1., 1.])
 def test_large_learned_push_releases_on_bend_exit(reference, side):
