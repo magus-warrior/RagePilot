@@ -36,10 +36,27 @@ XS = [192. * (i / 32.)**2 for i in range(33)]
 OFF = NS(laneChangeState='off', turnDirection='none')
 
 
+def ahead(curvature, step=2.):
+  """Lateral position of a line whose curvature varies with distance ahead."""
+  ys, slope, y, x = [], 0., 0., 0.
+  for target in XS:
+    while x < target:
+      d = min(step, target - x)
+      k = curvature(x + .5 * d)
+      y += slope * d + .5 * k * d * d
+      slope += k * d
+      x += d
+    ys.append(y)
+  return ys
+
+
 def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt=0., curvature=0., widening=0.):
   """Lane lines and planned path in the car frame, positive right."""
-  center = [offset - .04 + noise + x * (heading + tilt) + .5 * curvature * x**2 for x in XS]
-  line = [offset - preferred + x * heading + .5 * curvature * x**2 for x in XS]
+  # curvature is one value for the whole view, or a function of distance
+  # ahead in metres when the lines should show a bend before the car is in it.
+  bend = ahead(curvature) if callable(curvature) else [.5 * curvature * x**2 for x in XS]
+  center = [offset - .04 + noise + x * (heading + tilt) + y for x, y in zip(XS, bend)]
+  line = [offset - preferred + x * heading + y for x, y in zip(XS, bend)]
   # A critically damped approach to the model's preferred line.
   path = [y * (1. - (1. + x / reach) * 2.718281828**(-x / reach)) for x, y in zip(XS, line)]
   series = lambda ys: NS(x=XS, y=ys)
@@ -50,12 +67,14 @@ def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt
 
 def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., seed=1,
         jitter=.015, wander=.03, mismatch=.03, enabled=True, events=(), controller="v21", tilt=0., push=0.,
-        road=0., trace=None, bend=None):
+        road=0., trace=None, bend=None, preview=False):
   """Return per-tick samples of (offset m, supplement m/s², total command m/s²).
 
   road is a curvature in 1/m, constant or a function of elapsed seconds.
   bend optionally supplies separate actual and observed lateral-acceleration
   functions in m/s², positive right, to test a misread or delayed preview.
+  With preview the painted lines show the bend ahead of the car, as a camera
+  sees it. Without it the whole view takes the curvature at the car.
   """
   if bend is not None:
     if callable(road) or road != 0.:
@@ -91,7 +110,8 @@ def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., 
       noise = slow + jitter * random.gauss(0., 1.)
       # tilt is frame-to-frame error in the measured lane direction, in radians.
       model = scene(n // 5, offset, heading, preferred, 3.5, speed / rate, noise, .4 if faded else .97,
-                    tilt * random.gauss(0., 1.) if tilt else 0., observed_curve, .10*active.get('widen', 0.))
+                    tilt * random.gauss(0., 1.) if tilt else 0.,
+                    (lambda x: seen(elapsed + x / speed)) if preview else observed_curve, .10*active.get('widen', 0.))
       if 'depart' in active:
         model.position.y = [y + .9*min(1., x/12.) for x, y in zip(XS, model.position.y)]
       # Positive curvature is a right turn, which reduces a left offset.

@@ -312,6 +312,9 @@ class LaneMotion:
   FOLLOW = .06      # share per frame by which the push follows neutral minus arc
   LIMIT = .27       # correction on top of the road arc, m/s²
   HOLD = .30        # longest gap the estimate runs through, seconds
+  # Largest total lateral request, m/s². The road arc alone is accepted up to
+  # 0.85, so a ceiling at that value left no room to correct in a firm bend.
+  CEILING = 1.0
 
   def _start_motion(self):
     self.estimate = self.drift = self.push = self.wheel = self.neutral = self.lean = self.arc_seen = 0.
@@ -372,7 +375,7 @@ class LaneMotion:
     x = min(1., max(0., (abs(forward)-.05)/.15)) if self.offset*forward > 0. else 0.
     self.recovery_gain = x*x*(3.-2.*x)
     self.feedback = self.push + self.RESPONSE**2*forward + 2.*self.RESPONSE*arriving
-    return _bound(self.arc+_bound(self.feedback, self.LIMIT), .85)
+    return _bound(self.arc+_bound(self.feedback, self.LIMIT), self.CEILING)
 
 
 class SteadyLaneReference(LaneMotion, DriftLaneReference):
@@ -500,7 +503,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       self.ramped = stamp
       self.weight = min(1., self.weight + dt)
     if self.weight < 1.:
-      self.goal = _bound(model_accel + self.weight * (self.lane_goal-model_accel), .85)
+      self.goal = _bound(model_accel + self.weight * (self.lane_goal-model_accel), self.CEILING)
     return 'lane'
 
   def choose(self, model, speed, stamp, now, recovery, **kwargs):

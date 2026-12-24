@@ -96,6 +96,17 @@ def test_follows_a_bend_read_well_or_poorly(side, read, late):
   assert rms(samples[round(35. / DT):]) < .12
 
 
+@pytest.mark.parametrize('controller', ['pulse', 'apex'])
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_keeps_room_to_correct_in_a_firm_bend(controller, side):
+  # At 0.8 m/s² a ceiling equal to the accepted road arc left 0.05 m/s² of
+  # correction and the car slid 45 to 55 cm to the outside.
+  road = bend(side*.8)
+  samples = run(controller=controller, speed=27., seconds=70., tilt=.002, bend=(road, road), preview=True)
+  assert worst(samples) < .40
+  assert max(abs(row[2]) for row in samples) <= 1.2
+
+
 def test_previewed_arc_moves_the_neutral_turn_only_by_its_change():
   lane = SteadyLaneReference()
   lane.frames, lane.speed = [(0., NS(lane_offset=0., lane_slope=0.))], 20.
