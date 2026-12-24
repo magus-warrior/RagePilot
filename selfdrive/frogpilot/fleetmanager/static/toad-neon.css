@@ -17,14 +17,14 @@ html.dark-mode {
 #htmlElement.dark-mode .nav-link { color:#ded1f7; }
 #htmlElement.dark-mode .nav-link:hover { color:#21dcff; }
 #htmlElement.dark-mode h1, #htmlElement.dark-mode h2, #htmlElement.dark-mode h3 { color:#f7f4ff; background:transparent; }
-#htmlElement.dark-mode .toadpilot-panel { background:#151027; border:1px solid #57427b; box-shadow:0 12px 35px #0005,0 0 28px #ad46ff14; border-radius:16px; }
-#htmlElement.dark-mode .toadpilot-heading h1 { background:var(--toad-rainbow); background-clip:text; -webkit-background-clip:text; color:transparent; }
-#htmlElement.dark-mode .toadpilot-field, #htmlElement.dark-mode .toadpilot-check, #htmlElement.dark-mode .toadpilot-status-grid > * { background:#1d1533; border-color:#57427b; }
+#htmlElement.dark-mode .ragepilot-panel { background:#151027; border:1px solid #57427b; box-shadow:0 12px 35px #0005,0 0 28px #ad46ff14; border-radius:16px; }
+#htmlElement.dark-mode .ragepilot-heading h1 { background:var(--toad-rainbow); background-clip:text; -webkit-background-clip:text; color:transparent; }
+#htmlElement.dark-mode .ragepilot-field, #htmlElement.dark-mode .ragepilot-check, #htmlElement.dark-mode .ragepilot-status-grid > * { background:#1d1533; border-color:#57427b; }
 #htmlElement.dark-mode small, #htmlElement.dark-mode .uk-text-muted { color:#c6b8df !important; }
 #htmlElement.dark-mode a { color:#75e8ff; }
 #htmlElement.dark-mode button, #htmlElement.dark-mode .uk-button, #htmlElement.dark-mode input, #htmlElement.dark-mode select { background:#1d1533; color:#f7f4ff; border:1px solid #75608f; border-radius:8px; }
 #htmlElement.dark-mode input[type=checkbox] { accent-color:#43e85b; width:22px; height:22px; flex-shrink:0; }
-#htmlElement.dark-mode .toadpilot-tab[aria-selected=true], #htmlElement.dark-mode .uk-button-primary {
+#htmlElement.dark-mode .ragepilot-tab[aria-selected=true], #htmlElement.dark-mode .uk-button-primary {
   background:linear-gradient(#23153c,#23153c) padding-box,var(--toad-rainbow) border-box;
   border:2px solid transparent;
   color:#f7f4ff;

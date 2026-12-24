@@ -11,8 +11,8 @@ from openpilot.selfdrive.frogpilot.tests.test_starpilot_planner import Publisher
 def traffic_stop(tmp_path, monkeypatch):
   fixture, sm, toggles = planner_setup(tmp_path)
   planner = source.LongitudinalPlanner(fixture.core.CP.original)
-  toggles.toadpilot_improved_stop_and_go = True
-  toggles.toadpilot_responsive_takeoff = True
+  toggles.ragepilot_improved_stop_and_go = True
+  toggles.ragepilot_responsive_takeoff = True
   toggles.vEgoStopping = .25
   start = 1_000_000_000
   now = [start]

@@ -13,7 +13,7 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.frogpilot.controls.lib.start_accel_ramp import (START_ACCEL_RAMP_END_SPEED,
                                                                         START_ACCEL_RAMP_MAX_DURATION,
                                                                         StartAccelRamp)
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 from openpilot.selfdrive.frogpilot.controls.lib.longitudinal_features import smooth_stop_request, smooth_brake_release
 
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
@@ -33,9 +33,9 @@ def should_stop_for_long_control(planner_should_stop, forcing_stop):
 
 
 def planner_takeoff_enabled(CP, toggles):
-  return (getattr(toggles, 'toadpilot_enabled', False) is True and
-          getattr(CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and
-          getattr(toggles, 'toadpilot_takeoff_style', 'existing') == 'planner')
+  return (getattr(toggles, 'ragepilot_enabled', False) is True and
+          getattr(CP, 'carFingerprint', None) == RAGEPILOT_FINGERPRINT and
+          getattr(toggles, 'ragepilot_takeoff_style', 'existing') == 'planner')
 
 
 def cruise_standstill_for_long_control(CP, cruise_standstill, improved_stop_and_go, *, active,
@@ -46,14 +46,14 @@ def cruise_standstill_for_long_control(CP, cruise_standstill, improved_stop_and_
   frames after the planner has released a stop. On the supported Camry Hybrid,
   the Toyota controller already releases standstill directly; treating that
   stale status as a new hold keeps LongControl in stopping or cancels the
-  optional acceleration ramp. The explicit TOADPILOT setting filters only that
+  optional acceleration ramp. The explicit RAGEPILOT setting filters only that
   status during a bounded handoff. Planner stops and brake input remain
   separate hard gates.
   """
   pcm_standstill = bool(cruise_standstill and not CP.enableGasInterceptor)
   auto_resume = bool(getattr(CP, "autoResumeSng", False))
   supported_camry = (getattr(CP, "carName", "") == "toyota" and
-                     getattr(CP, "carFingerprint", "") == TOADPILOT_FINGERPRINT)
+                     getattr(CP, "carFingerprint", "") == RAGEPILOT_FINGERPRINT)
   planner_launch = (active and not should_stop and not brake_pressed and
                     _finite_number(planner_accel) and planner_accel > 0.0)
   bypass_stale_status = improved_stop_and_go and auto_resume and supported_camry and planner_launch
@@ -177,7 +177,7 @@ class LongControl:
     counter_key = event if detail is None else f"{event}:{detail}"
     self.stop_go_event_counts[counter_key] = self.stop_go_event_counts.get(counter_key, 0) + 1
     cloudlog.event(
-      "toadpilot_stop_and_go",
+      "ragepilot_stop_and_go",
       handoff_event=event,
       detail=detail,
       elapsed=round(float(self.stop_go_handoff_elapsed), 3),
@@ -200,10 +200,10 @@ class LongControl:
                               should_stop, frogpilot_toggles, *, forcing_stop=False,
                               inactive_reason="controls_inactive"):
     self.stop_go_planner_stop_recovered = False
-    setting_enabled = getattr(frogpilot_toggles, "toadpilot_improved_stop_and_go", False) is True
+    setting_enabled = getattr(frogpilot_toggles, "ragepilot_improved_stop_and_go", False) is True
     supported = (setting_enabled and getattr(self.CP, "autoResumeSng", False) is True and
                  getattr(self.CP, "carName", "") == "toyota" and
-                 getattr(self.CP, "carFingerprint", "") == TOADPILOT_FINGERPRINT)
+                 getattr(self.CP, "carFingerprint", "") == RAGEPILOT_FINGERPRINT)
     valid_accel = _finite_number(planner_accel)
     valid_speed = _finite_number(CS.vEgo)
 
@@ -336,8 +336,8 @@ class LongControl:
 
     elif self.long_control_state == LongCtrlState.stopping:
       smooth_finish_enabled = (
-        getattr(frogpilot_toggles, "toadpilot_smooth_stop_finish", False) is True and
-        getattr(self.CP, "carFingerprint", None) == TOADPILOT_FINGERPRINT and
+        getattr(frogpilot_toggles, "ragepilot_smooth_stop_finish", False) is True and
+        getattr(self.CP, "carFingerprint", None) == RAGEPILOT_FINGERPRINT and
         getattr(self.CP, "openpilotLongitudinalControl", False)
       )
       settled_after_relief = (self.stop_finish_relief > 0.0 and
@@ -389,8 +389,8 @@ class LongControl:
     )
     output_accel = smooth_brake_release(
       output_accel, self.last_output_accel, a_target, CS.vEgo,
-      allowed=(getattr(frogpilot_toggles, "toadpilot_smooth_braking", False) is True and
-               getattr(self.CP, "carFingerprint", None) == TOADPILOT_FINGERPRINT and
+      allowed=(getattr(frogpilot_toggles, "ragepilot_smooth_braking", False) is True and
+               getattr(self.CP, "carFingerprint", None) == RAGEPILOT_FINGERPRINT and
                self.CP.openpilotLongitudinalControl and active and not CS.brakePressed and
                not getattr(CS, "gasPressed", False) and not should_stop and not forcing_stop and
                self.long_control_state == LongCtrlState.pid and previous_long_control_state == LongCtrlState.pid),
@@ -462,8 +462,8 @@ class LongControl:
 
     output_accel = smooth_brake_release(
       output_accel, self.last_output_accel, a_target, CS.vEgo,
-      allowed=(getattr(frogpilot_toggles, "toadpilot_smooth_braking", False) is True and
-               getattr(self.CP, "carFingerprint", None) == TOADPILOT_FINGERPRINT and
+      allowed=(getattr(frogpilot_toggles, "ragepilot_smooth_braking", False) is True and
+               getattr(self.CP, "carFingerprint", None) == RAGEPILOT_FINGERPRINT and
                self.CP.openpilotLongitudinalControl and active and not CS.brakePressed and
                not getattr(CS, "gasPressed", False) and v_target_1sec > self.CP.vEgoStopping and
                self.long_control_state == LongCtrlState.pid and previous_long_control_state == LongCtrlState.pid),

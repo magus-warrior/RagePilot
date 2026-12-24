@@ -14,7 +14,7 @@ from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.locationd.calibrationd import MIN_SPEED_FILTER
 
 from openpilot.selfdrive.frogpilot.frogpilot_variables import params
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 
 AlertSize = log.ControlsState.AlertSize
 AlertStatus = log.ControlsState.AlertStatus
@@ -222,14 +222,14 @@ def soft_disable_alert(alert_text_2: str) -> AlertCallbackType:
   return func
 
 
-def _toadpilot_steer_temp_detail(CP, CS, sm):
+def _ragepilot_steer_temp_detail(CP, CS, sm):
   try:
     authorized = bool(sm['carOutput'].actuatorsOutput.toadPilotHighTorqueAuthorized)
     initial_state = int(CS.steerFaultStatusInitial)
     current_state = int(CS.steerFaultStatus)
   except (AttributeError, TypeError, ValueError):
     return ""
-  if CP.carFingerprint != TOADPILOT_FINGERPRINT or not authorized:
+  if CP.carFingerprint != RAGEPILOT_FINGERPRINT or not authorized:
     return ""
   fault_state = initial_state if initial_state != 255 else current_state
   if fault_state in (21, 25):
@@ -244,19 +244,19 @@ def _toadpilot_steer_temp_detail(CP, CS, sm):
 
 
 def steer_temp_unavailable_alert(CP, CS, sm, metric, soft_disable_time, frogpilot_toggles):
-  detail = _toadpilot_steer_temp_detail(CP, CS, sm)
+  detail = _ragepilot_steer_temp_detail(CP, CS, sm)
   return soft_disable_alert(detail or "Steering Temporarily Unavailable")(
     CP, CS, sm, metric, soft_disable_time, frogpilot_toggles,
   )
 
 
 def steer_temp_unavailable_no_entry_alert(CP, CS, sm, metric, soft_disable_time, frogpilot_toggles):
-  detail = _toadpilot_steer_temp_detail(CP, CS, sm)
+  detail = _ragepilot_steer_temp_detail(CP, CS, sm)
   return NoEntryAlert(detail or "Steering Temporarily Unavailable")
 
 
 def steer_temp_unavailable_silent_alert(CP, CS, sm, metric, soft_disable_time, frogpilot_toggles):
-  detail = _toadpilot_steer_temp_detail(CP, CS, sm)
+  detail = _ragepilot_steer_temp_detail(CP, CS, sm)
   return Alert(
     "Steering Temporarily Unavailable", detail,
     AlertStatus.userPrompt, AlertSize.mid if detail else AlertSize.small,

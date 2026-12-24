@@ -18,8 +18,8 @@ class LatControl(ABC):
 
   @abstractmethod
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, llk, model_data=None,
-             frogpilot_toggles=None, experimental_mode=False, toadpilot_centering_status=None,
-             toadpilot_longitudinal_stopping=False):
+             frogpilot_toggles=None, experimental_mode=False, ragepilot_centering_status=None,
+             ragepilot_longitudinal_stopping=False):
     pass
 
   def reset(self):

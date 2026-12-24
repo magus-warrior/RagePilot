@@ -67,7 +67,7 @@ from openpilot.selfdrive.toad_modeld.starpilot_long.vehicle_tunes import (
 )
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.selfdrive.controls.lib.drive_helpers import V_CRUISE_UNSET
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 from openpilot.common.swaglog import cloudlog
 from cereal import log
 
@@ -2105,8 +2105,8 @@ class LongitudinalPlanner:
     self.generation = getattr(starpilot_toggles, "model_version", None)
     experimental_mode = bool(sm['selfdriveState'].experimentalMode)
     learning_enabled = (experimental_mode and sm['selfdriveState'].enabled and
-                        getattr(starpilot_toggles, 'toadpilot_modern_longitudinal', False) and
-                        getattr(starpilot_toggles, 'toadpilot_accel_boost', False))
+                        getattr(starpilot_toggles, 'ragepilot_modern_longitudinal', False) and
+                        getattr(starpilot_toggles, 'ragepilot_accel_boost', False))
     if not learning_enabled:
       self.pickup_learner = None
     elif self.pickup_learner is None:
@@ -2226,9 +2226,9 @@ class LongitudinalPlanner:
     creep_handoff_speed = (self.traffic_creep_elapsed >= STANDSTILL_LEAD_CREEP_RELEASE_CONFIRM_TIME and
                            0.0 <= scene_v_ego < TRAFFIC_CREEP_HANDOFF_SPEED)
     traffic_creep_lead = None
-    if (self.CP.carFingerprint == TOADPILOT_FINGERPRINT and traffic_mode_blend >= .95 and
+    if (self.CP.carFingerprint == RAGEPILOT_FINGERPRINT and traffic_mode_blend >= .95 and
         sm['starpilotCarState'].trafficModeEnabled and
-        getattr(starpilot_toggles, 'toadpilot_improved_stop_and_go', False) is True and
+        getattr(starpilot_toggles, 'ragepilot_improved_stop_and_go', False) is True and
         not reset_state and sm['carControl'].longActive and car_state.canValid and car_state.gearShifter == 'drive' and
         (creep_launch_speed or creep_handoff_speed) and
         not (car_state.brakePressed or car_state.gasPressed or car_state.brakeHoldActive or car_state.parkingBrake) and
@@ -2460,7 +2460,7 @@ class LongitudinalPlanner:
       getattr(sm['starpilotPlan'], 'redLight', False)
     )
     traffic_gap_blend = 0.0
-    if (self.CP.carFingerprint == TOADPILOT_FINGERPRINT and traffic_mode_blend > 0.0 and
+    if (self.CP.carFingerprint == RAGEPILOT_FINGERPRINT and traffic_mode_blend > 0.0 and
         sm['carControl'].longActive and lead_control_active and 0.0 < scene_v_ego < TRAFFIC_GAP_SPEED_RANGE[1] and
         not profile_stop_active and not panic_bypass and
         not (getattr(sm['starpilotPlan'], 'stopSignConfirmed', False) or
@@ -2525,7 +2525,7 @@ class LongitudinalPlanner:
                     stop_x=force_stop_x,
                     silverado_early_follow=early_truck_follow,
                     model_leads=self.matched_leads(sm, experimental_mode and
-                                                  getattr(starpilot_toggles, 'toadpilot_matched_lead_prediction', True)),
+                                                  getattr(starpilot_toggles, 'ragepilot_matched_lead_prediction', True)),
                     lead_obstacle_bias=stopped_lead_obstacle_bias,
                     tracked_lead_catchup_headway_margins=self.tracked_lead_catchup_headway_margins,
                     tracked_lead_catchup_bias_gain=self.tracked_lead_catchup_bias_gain,
@@ -2609,7 +2609,7 @@ class LongitudinalPlanner:
           braking = profile_stop_active or output_should_stop or panic_bypass or self.fcw
           output_a_target_e2e = self.get_learned_pickup(
             sm, output_a_target_e2e, output_a_target_mpc, braking, v_cruise, comfort_accel_limits[1], action_t,
-            getattr(starpilot_toggles, 'toadpilot_pickup_strength', 'brisk'))
+            getattr(starpilot_toggles, 'ragepilot_pickup_strength', 'brisk'))
         output_a_target = min(output_a_target_mpc, output_a_target_e2e)
         cem_following_lead = self.is_cem_following_lead(
           tracking_lead,

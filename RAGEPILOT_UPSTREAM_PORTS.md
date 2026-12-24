@@ -1,10 +1,10 @@
-# TOADPILOT upstream port inventory
+# RAGEPILOT upstream port inventory
 
 Audit date: 2026-07-18. This is the Camry Hybrid and device-relevant inventory, not a claim that every upstream commit should be copied.
 
 The latest published openpilot release is [v0.11.1](https://github.com/commaai/openpilot/releases/tag/v0.11.1). The current-master snapshot audited here, [`c21b082`](https://github.com/commaai/openpilot/commit/c21b0821daffaa529f2a210ffce67e5166a07b60), identifies itself as 0.11.2, but its release-notes heading is still empty, so this document calls those changes **post-v0.11.1/current master**, not released 0.11.2 features.
 
-This fork has roughly openpilot 0.9.7/0.9.8-era process and schema architecture plus substantial FrogPilot/TOADPILOT divergence. It also lacks the source/build pipeline for Panda safety, cereal/msgq C++, native Params, Qt UI, and the embedded DBC runtime. Those boundaries make a semantic adaptation safer than a commit-by-commit rebase.
+This fork has roughly openpilot 0.9.7/0.9.8-era process and schema architecture plus substantial FrogPilot/RAGEPILOT divergence. It also lacks the source/build pipeline for Panda safety, cereal/msgq C++, native Params, Qt UI, and the embedded DBC runtime. Those boundaries make a semantic adaptation safer than a commit-by-commit rebase.
 
 ## Implemented or adapted
 

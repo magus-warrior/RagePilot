@@ -36,7 +36,7 @@ _PROVENANCE_FIELDS = {
   }),
   "config": (("config",), {
     "config_version": ("config_version", "version"),
-    "toadpilot_enabled": ("toadpilot_enabled", "enabled"),
+    "ragepilot_enabled": ("ragepilot_enabled", "enabled"),
     "profile": ("profile",),
     "map_stop_assist_enabled": ("map_stop_assist_enabled", "map_stop_assist"),
     "automatic_traffic_mode_enabled": ("automatic_traffic_mode_enabled", "automatic_traffic_mode"),

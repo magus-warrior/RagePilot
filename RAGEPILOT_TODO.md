@@ -1,4 +1,4 @@
-# ToadPilot Driving Improvement TODO
+# RagePilot Driving Improvement TODO
 
 Updated 2026-07-18 from passenger-marked live monitoring. Keep these items evidence-driven and preserve Toyota/Panda torque safety limits.
 
@@ -16,8 +16,8 @@ Updated 2026-07-18 from passenger-marked live monitoring. Keep these items evide
 
 ## P0 — Lane-change transitions
 
-- [ ] Review the passenger-marked lane-change/turn event around 60–66 mph. ToadPilot correctly gated on lane change, but command/output gap reached about 0.60 while lane confidence collapsed; ensure entry and completion transitions are smooth.
-- [ ] Preserve zero ToadPilot centering during an active lane change and driver steering, then require fresh stable geometry before reactivation.
+- [ ] Review the passenger-marked lane-change/turn event around 60–66 mph. RagePilot correctly gated on lane change, but command/output gap reached about 0.60 while lane confidence collapsed; ensure entry and completion transitions are smooth.
+- [ ] Preserve zero RagePilot centering during an active lane change and driver steering, then require fresh stable geometry before reactivation.
 - [ ] Prevent stale pre-lane-change centering state or direction from returning after lane-change completion.
 
 ## P1 — Overall driving quality

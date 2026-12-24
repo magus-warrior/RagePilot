@@ -31,7 +31,7 @@ class TestMappedStopVCruiseIntegration(unittest.TestCase):
       map_turn_speed_controller=False,
       show_speed_limits=False,
       speed_limit_controller=False,
-      toadpilot_map_stop_assist=True,
+      ragepilot_map_stop_assist=True,
       vision_turn_speed_controller=False,
     )
 

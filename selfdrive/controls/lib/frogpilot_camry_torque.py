@@ -252,7 +252,7 @@ class FrogPilotCamryTorque(LatControl):
       self.using_adjusted_tune = toggles.use_custom_steer_friction or toggles.use_custom_lat_accel_factor
 
   def yield_to_driver(self, steer, active, CS, delay):
-    # Retain ToadPilot's Toyota driver-override direction and release hold.
+    # Retain RagePilot's Toyota driver-override direction and release hold.
     if not active:
       self.driver_hold_frames = 0
       self.return_limit = None

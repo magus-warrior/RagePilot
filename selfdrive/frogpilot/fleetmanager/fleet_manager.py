@@ -308,7 +308,7 @@ def find_previewgif(file_path):
 
 def render_tools(**context):
   response = Response(render_template("tools.html", keys=fleet.mapbox_key_status(), driving_settings=fleet.tools_driving_settings(),
-                                      writable=fleet._get_toadpilot_road_state()["settings_writable"], **context))
+                                      writable=fleet._get_ragepilot_road_state()["settings_writable"], **context))
   response.headers["Cache-Control"] = "no-store"
   return response
 
@@ -360,31 +360,31 @@ def get_toggle_values_route():
 
 @app.route("/toadpilot/driving-preferences", methods=["POST"])
 @app.route("/toadpilot", methods=['GET', 'POST'])
-def toadpilot_route():
+def ragepilot_route():
   try:
     if request.method == 'GET':
-      response = jsonify(fleet.get_toadpilot_state())
+      response = jsonify(fleet.get_ragepilot_state())
       response.headers["Cache-Control"] = "no-store"
       return response
 
     request_data = request.get_json(silent=True)
     if not isinstance(request_data, dict):
-      return jsonify({"error": "TOADPILOT configuration must be a JSON object."}), 400
+      return jsonify({"error": "RAGEPILOT configuration must be a JSON object."}), 400
 
-    save = fleet.set_driving_preferences if request.path.endswith("/driving-preferences") else fleet.set_toadpilot_config
+    save = fleet.set_driving_preferences if request.path.endswith("/driving-preferences") else fleet.set_ragepilot_config
     response = jsonify(save(request_data))
     response.headers["Cache-Control"] = "no-store"
     return response, 200
   except ValueError as error:
     return jsonify({"error": str(error)}), 400
   except Exception as error:
-    return jsonify({"error": "Failed to access TOADPILOT configuration.", "details": str(error)}), 500
+    return jsonify({"error": "Failed to access RAGEPILOT configuration.", "details": str(error)}), 500
 
 
 @app.route('/toadpilot/models', methods=['GET', 'POST'])
-def toadpilot_models_route():
+def ragepilot_models_route():
   try:
-    state = fleet.set_toadpilot_model(request.get_json(silent=True)) if request.method == 'POST' else fleet.get_toadpilot_models()
+    state = fleet.set_ragepilot_model(request.get_json(silent=True)) if request.method == 'POST' else fleet.get_ragepilot_models()
     response = jsonify(state)
     response.headers['Cache-Control'] = 'no-store'
     return response
@@ -393,10 +393,10 @@ def toadpilot_models_route():
 
 
 @app.route('/toadpilot/health')
-def toadpilot_health_route():
+def ragepilot_health_route():
   import time
   from openpilot.selfdrive.frogpilot.diagnostics import HEALTH_KEY
-  from openpilot.selfdrive.frogpilot.toadpilot import read_json_status
+  from openpilot.selfdrive.frogpilot.ragepilot import read_json_status
   state = read_json_status(HEALTH_KEY, fleet.params_memory)
   age = time.time() - state.get('published_at_unix', 0)
   state['fresh'] = 0 <= age <= 5
@@ -435,7 +435,7 @@ def model_reboot_route():
 
 
 @app.route('/toadpilot/trips')
-def toadpilot_trips_route():
+def ragepilot_trips_route():
   from openpilot.selfdrive.frogpilot.diagnostics import list_trips
   response = jsonify(trips=list_trips())
   response.headers['Cache-Control'] = 'no-store'
@@ -443,7 +443,7 @@ def toadpilot_trips_route():
 
 
 @app.route('/toadpilot/trips/<trace_id>/download')
-def toadpilot_trip_download(trace_id):
+def ragepilot_trip_download(trace_id):
   import re
   from openpilot.selfdrive.frogpilot.diagnostics import ROOT
   if not re.fullmatch(r'\d{8}T\d{6}Z-[a-f0-9]{8}-\d{3,6}', trace_id):
@@ -452,7 +452,7 @@ def toadpilot_trip_download(trace_id):
 
 
 @app.route('/toadpilot/trips/<trace_id>')
-def toadpilot_trip_route(trace_id):
+def ragepilot_trip_route(trace_id):
   from openpilot.selfdrive.frogpilot.diagnostics import read_trip
   try:
     return jsonify(read_trip(trace_id))
@@ -482,17 +482,17 @@ def start_accel_ramp_route():
 
 
 @app.route("/toadpilot/reset_tune", methods=['POST'])
-def reset_toadpilot_tune_route():
+def reset_ragepilot_tune_route():
   try:
     request_data = request.get_json(silent=True)
     if not isinstance(request_data, dict) or set(request_data) != {"confirm"} or request_data["confirm"] is not True:
       return jsonify({"error": "Reset requires a JSON confirmation object."}), 400
 
-    return jsonify(fleet.reset_toadpilot_tune()), 200
+    return jsonify(fleet.reset_ragepilot_tune()), 200
   except ValueError as error:
     return jsonify({"error": str(error)}), 400
   except Exception as error:
-    return jsonify({"error": "Failed to reset TOADPILOT learning data.", "details": str(error)}), 500
+    return jsonify({"error": "Failed to reset RAGEPILOT learning data.", "details": str(error)}), 500
 
 @app.route("/reset_toggle_values", methods=['POST'])
 def reset_toggle_values_route():

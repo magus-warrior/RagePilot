@@ -1,4 +1,4 @@
-# TOADPILOT Lane Centering Implementation Notes
+# RAGEPILOT Lane Centering Implementation Notes
 
 Implementation checkpoint: 2026-07-18. Initial Adaptive/Full road testing improved curve tracking but exposed lane-crossing risk while slowing or stopping before a curve and inconsistent centering activation. The follow-up revisions fail back to stock lateral behavior during hard transitions and monotonically fade existing trim during a short list of soft-evidence gaps; more controlled-road validation is required before strength is increased.
 
@@ -6,7 +6,7 @@ Implementation checkpoint: 2026-07-18. Initial Adaptive/Full road testing improv
 
 The reported failure is an unexplained lean within a well-read lane: the inner lane boundaries appear reliable and the model path supports returning to center, but normal lateral tracking permits a persistent offset. This is lane-center tracking, not simply a request for more steering torque and not the same problem as curve-exit steering unwind.
 
-TOADPILOT therefore corrects the curvature setpoint seen by the feedback controller. It does not inject a blind opposite feed-forward torque, raise PID gains globally, increase Toyota's command ceiling, or change Panda safety.
+RAGEPILOT therefore corrects the curvature setpoint seen by the feedback controller. It does not inject a blind opposite feed-forward torque, raise PID gains globally, increase Toyota's command ceiling, or change Panda safety.
 
 ## Implemented signal path
 
@@ -23,7 +23,7 @@ TOADPILOT therefore corrects the curvature setpoint seen by the feedback control
 Lane centering requires all of the following:
 
 - exact supported Camry TSS2 torque-control capability;
-- TOADPILOT enabled with Adaptive or Full selected;
+- RAGEPILOT enabled with Adaptive or Full selected;
 - separate `lane_centering_assist=true` opt-in;
 - active lateral control and speed of at least 5 m/s, with authority blending from zero at 5 m/s to full at 12 m/s;
 - no brake press, planned/forced stop, or deceleration below -0.75 m/s²;
@@ -53,7 +53,7 @@ The acceleration cap is converted to curvature using vehicle speed, so high-spee
 
 Fleet settings remain writable with no connected car or positive road-state signal, so the device can be preconfigured offline. A positive onroad signal blocks and rechecks configuration writes. Controller output still requires the supported Camry fingerprint, and learned-tune reset still requires confirmed offroad state.
 
-The FrogPilot runtime snapshot publishes `toadpilot_lane_centering_assist` and `toadpilot_smooth_lane_transitions`. Fleet Manager exposes both checkboxes, accurate Experimental interaction wording, and live lane-centering state without changing or activating the stored device configuration during development.
+The FrogPilot runtime snapshot publishes `ragepilot_lane_centering_assist` and `ragepilot_smooth_lane_transitions`. Fleet Manager exposes both checkboxes, accurate Experimental interaction wording, and live lane-centering state without changing or activating the stored device configuration during development.
 
 ## Telemetry contract
 
@@ -89,7 +89,7 @@ Inactive and invalid states must publish current/reset values rather than leavin
 - Replay: straight and gentle curves, lane-width changes, broken/merging markings, road crown, construction, S-curves, lane changes, blinkers, and planner offsets.
 - Controlled-road A/B: begin with Observe, establish Adaptive with centering off, then enable centering separately. Compare lane-offset distribution, oscillation/overshoot, interventions, saturation, and left/right balance.
 
-Rollback is the separate checkbox first, then the TOADPILOT master switch. Neither rollback requires deleting learned torque data.
+Rollback is the separate checkbox first, then the RAGEPILOT master switch. Neither rollback requires deleting learned torque data.
 
 ## Initial road finding and correction
 
@@ -101,7 +101,7 @@ The follow-up revision gates curve assistance below 12 m/s and blends centering 
 
 As of 2026-07-18:
 
-- all 81 focused TOADPILOT configuration, Fleet, learner, torque-controller, lane-centering, migration, transition-fade, and save-persistence tests pass;
+- all 81 focused RAGEPILOT configuration, Fleet, learner, torque-controller, lane-centering, migration, transition-fade, and save-persistence tests pass;
 - modified Python files pass bytecode compilation;
 - the Git diff passes whitespace/error checking;
 - lane-centering coverage includes schema migration, strict toggle defaults, signal confidence/geometry, camera-frame handling, offset sanity, left/right symmetry, immediate direction-reversal clearing, new-frame persistence, planner agreement, all dynamic gates, Experimental opt-in, and profile caps; and

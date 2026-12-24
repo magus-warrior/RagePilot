@@ -30,7 +30,7 @@ import numpy as np
 from openpilot.selfdrive.car import apply_meas_steer_torque_limits
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as SCALE
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque, SteeringErrorFilter
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
 
@@ -472,7 +472,7 @@ class RagePilotController(FrogPilotCamryTorque):
     if predictive and weights is not None:
       raise ValueError('predictive damping requires measured angle history')
     self.predictive = predictive
-    if CP.carFingerprint != TOADPILOT_FINGERPRINT or CP.carName != 'toyota' or CP.lateralTuning.which() != 'torque':
+    if CP.carFingerprint != RAGEPILOT_FINGERPRINT or CP.carName != 'toyota' or CP.lateralTuning.which() != 'torque':
       raise ValueError('Camry TSS2 torque controller required')
     self.response = WheelResponse(weights)
     self.recovery = ModelPathRecovery()

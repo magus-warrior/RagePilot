@@ -10,7 +10,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 from openpilot.selfdrive.frogpilot.controls.lib.frogpilot_acceleration import FrogPilotAcceleration
 from openpilot.selfdrive.frogpilot.controls.lib.longitudinal_features import StopReleaseLatch, smooth_stop_request, smooth_brake_release
-from openpilot.selfdrive.frogpilot.toadpilot import ToadPilotConfig, decode_toadpilot_config
+from openpilot.selfdrive.frogpilot.ragepilot import ToadPilotConfig, decode_ragepilot_config
 
 
 # A saved v8 file has a fixed shape even when the installed schema grows.
@@ -26,7 +26,7 @@ V8_CONFIG = {
 class TestLongitudinalFeatureConfig(unittest.TestCase):
   def test_v8_migrates_with_new_features_on_and_preserves_choices(self):
     old = V8_CONFIG
-    new = decode_toadpilot_config(json.dumps(old))
+    new = decode_ragepilot_config(json.dumps(old))
     self.assertTrue(new.responsive_takeoff)
     self.assertTrue(new.smooth_stop_finish)
     self.assertFalse(new.enabled)
@@ -38,10 +38,10 @@ class TestLongitudinalFeatureConfig(unittest.TestCase):
 
   def test_explicit_off_persists_and_malformed_fails_off(self):
     saved = asdict(ToadPilotConfig(responsive_takeoff=False, smooth_stop_finish=False))
-    self.assertEqual(decode_toadpilot_config(json.dumps(saved)), ToadPilotConfig(**saved))
+    self.assertEqual(decode_ragepilot_config(json.dumps(saved)), ToadPilotConfig(**saved))
     for key in ("responsive_takeoff", "smooth_stop_finish"):
       for bad in (1, None, "true"):
-        cfg = decode_toadpilot_config(json.dumps({**saved, key: bad}))
+        cfg = decode_ragepilot_config(json.dumps({**saved, key: bad}))
         self.assertFalse(cfg.enabled)
         self.assertFalse(cfg.responsive_takeoff)
         self.assertFalse(cfg.smooth_stop_finish)
@@ -86,13 +86,13 @@ class TestResponsiveAcceleration(unittest.TestCase):
                  lead_one=NS(aLeadK=0.7), v_cruise=25.0)
     toggles = NS(map_acceleration=False, acceleration_profile=2, sport_plus=False,
                  human_acceleration=True, map_deceleration=False, deceleration_profile=0,
-                 toadpilot_responsive_takeoff=True)
+                 ragepilot_responsive_takeoff=True)
     car = NS(ecoGear=False, sportGear=False, forceCoast=False)
     accel = FrogPilotAcceleration(planner)
     accel.update(car, 0.0, toggles)
     self.assertEqual(accel.max_accel, 3.0)
     before_min = accel.min_accel
-    toggles.toadpilot_responsive_takeoff = False
+    toggles.ragepilot_responsive_takeoff = False
     accel.update(car, 0.0, toggles)
     self.assertEqual(accel.max_accel, 1.6)
     self.assertEqual(accel.min_accel, before_min)
@@ -126,7 +126,7 @@ class TestSmoothStopFinish(unittest.TestCase):
             autoResumeSng=False, startingState=False, stopAccel=-2.0, startAccel=0.0,
             longitudinalTuning=NS(kpBP=[0.0], kpV=[0.0], kiBP=[0.0], kiV=[0.0], kf=1.0))
     toggles = NS(vEgoStarting=0.25, stoppingDecelRate=0.3, human_acceleration=True,
-                 start_accel_ramp=0.0, toadpilot_smooth_stop_finish=enabled)
+                 start_accel_ramp=0.0, ragepilot_smooth_stop_finish=enabled)
     cs = NS(vEgo=0.4, aEgo=-0.6, brakePressed=False, standstill=False, cruiseState=NS(standstill=False))
     control = LongControl(cp)
     control.long_control_state = LongCtrlState.pid
@@ -165,7 +165,7 @@ class TestSmoothStopFinish(unittest.TestCase):
   def test_restored_ramp_requires_stop_release_with_either_takeoff_toggle_choice(self):
     for feature in (True, False):
       control, toggles, cs = self.setup_control()
-      toggles.toadpilot_responsive_takeoff = feature
+      toggles.ragepilot_responsive_takeoff = feature
       toggles.start_accel_ramp = 1.0
       cs.vEgo = 0.0
       cs.aEgo = 0.0
@@ -184,16 +184,16 @@ class TestSmoothStopFinish(unittest.TestCase):
 class TestSmoothBraking(unittest.TestCase):
   def test_migration_default_and_saved_off(self):
     old = {**V8_CONFIG, "version": 9, "enabled": True, "responsive_takeoff": False, "smooth_stop_finish": False}
-    config = decode_toadpilot_config(json.dumps(old))
+    config = decode_ragepilot_config(json.dumps(old))
     self.assertTrue(config.enabled)
     self.assertTrue(config.smooth_braking)
     self.assertFalse(config.responsive_takeoff)
     self.assertFalse(config.smooth_stop_finish)
     current = asdict(config)
     current['smooth_braking'] = False
-    self.assertFalse(decode_toadpilot_config(json.dumps(current)).smooth_braking)
+    self.assertFalse(decode_ragepilot_config(json.dumps(current)).smooth_braking)
     for invalid in (None, 1, 'true'):
-      bad = decode_toadpilot_config(json.dumps({**current, 'smooth_braking': invalid}))
+      bad = decode_ragepilot_config(json.dumps({**current, 'smooth_braking': invalid}))
       self.assertFalse(bad.enabled)
       self.assertFalse(bad.smooth_braking)
 
@@ -221,7 +221,7 @@ class TestSmoothBraking(unittest.TestCase):
                                                  (True, False, True, True, -0.7),
                                                  (True, False, False, False, 0)):
       control, toggles, cs = TestSmoothStopFinish.setup_control()
-      toggles.toadpilot_smooth_braking = enabled
+      toggles.ragepilot_smooth_braking = enabled
       cs.vEgo, cs.aEgo, cs.brakePressed, cs.gasPressed = 15, -0.7, brake, gas
       control.last_output_accel = -0.8
       with patch.object(cloudlog, 'event'):
@@ -233,7 +233,7 @@ class TestSmoothBraking(unittest.TestCase):
     from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
     for enabled in (False, True):
       control, toggles, cs = TestSmoothStopFinish.setup_control()
-      toggles.toadpilot_smooth_braking = enabled
+      toggles.ragepilot_smooth_braking = enabled
       cs.vEgo, cs.aEgo = 15, -0.7
       cp = control.CP
       cp.vEgoStopping, cp.vEgoStarting, cp.longitudinalActuatorDelay = 0.3, 0.5, 0.3

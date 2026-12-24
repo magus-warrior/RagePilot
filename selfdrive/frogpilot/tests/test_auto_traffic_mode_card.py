@@ -24,7 +24,7 @@ class TestAutomaticTrafficModeCard(unittest.TestCase):
   def card(automatic=True):
     car = SimpleNamespace(
       CP=SimpleNamespace(carName="toyota"),
-      frogpilot_toggles=SimpleNamespace(toadpilot_automatic_traffic_mode=automatic),
+      frogpilot_toggles=SimpleNamespace(ragepilot_automatic_traffic_mode=automatic),
     )
     return FrogPilotCard(car)
 

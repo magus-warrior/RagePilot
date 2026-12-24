@@ -62,11 +62,11 @@ def run_toad_modeld(started, params, CP: car.CarParams, classic_model, tinygrad_
   return started and is_modern_model(frogpilot_toggles)
 
 def run_crosswalk_observer(started, params, CP, classic_model, tinygrad_model, frogpilot_toggles):
-  return started and CP.carFingerprint == "TOYOTA_CAMRY_TSS2" and getattr(frogpilot_toggles, "toadpilot_telemetry", False)
+  return started and CP.carFingerprint == "TOYOTA_CAMRY_TSS2" and getattr(frogpilot_toggles, "ragepilot_telemetry", False)
 
 def run_toad_lagd(started, params, CP, classic_model, tinygrad_model, frogpilot_toggles):
   return (started and is_modern_model(frogpilot_toggles) and
-          getattr(frogpilot_toggles, "toadpilot_live_steering_delay", False) is True)
+          getattr(frogpilot_toggles, "ragepilot_live_steering_delay", False) is True)
 
 procs = [
   DaemonProcess("manage_athenad", "system.athena.manage_athenad", "AthenadPid"),

@@ -42,24 +42,24 @@ from openpilot.system.hardware import HARDWARE
 
 from openpilot.selfdrive.frogpilot.controls.lib.frogpilot_acceleration import get_max_allowed_accel
 from openpilot.selfdrive.frogpilot.frogpilot_variables import ERROR_LOGS_PATH, get_frogpilot_toggles, params_memory
-from openpilot.selfdrive.frogpilot.toadpilot import (
-  TOADPILOT_FINGERPRINT,
-  TOADPILOT_STEERING_STATUS_KEY,
-  TOADPILOT_STOP_GO_STATUS_KEY,
-  ToadPilotLaneCentering,
-  ToadPilotLaneContext,
-  ToadPilotStraightLineSmoother,
-  ToadPilotTorqueCommandTrace,
+from openpilot.selfdrive.frogpilot.ragepilot import (
+  RAGEPILOT_FINGERPRINT,
+  RAGEPILOT_STEERING_STATUS_KEY,
+  RAGEPILOT_STOP_GO_STATUS_KEY,
+  RagePilotLaneCentering,
+  RagePilotLaneContext,
+  RagePilotStraightLineSmoother,
+  RagePilotTorqueCommandTrace,
   config_from_toggles,
-  extract_toadpilot_lane_context,
-  toadpilot_steer_saturated,
+  extract_ragepilot_lane_context,
+  ragepilot_steer_saturated,
 )
 
 SOFT_DISABLE_TIME = 3  # seconds
 LDW_MIN_SPEED = 31 * CV.MPH_TO_MS
 LANE_DEPARTURE_THRESHOLD = 0.1
 CAMERA_OFFSET = 0.04
-TOADPILOT_STATUS_TRANSITION_MIN_INTERVAL = 0.10
+RAGEPILOT_STATUS_TRANSITION_MIN_INTERVAL = 0.10
 
 REPLAY = "REPLAY" in os.environ
 SIMULATION = "SIMULATION" in os.environ
@@ -206,7 +206,7 @@ class Controls:
     elif self.CP.lateralTuning.which() == 'pid':
       self.LaC = LatControlPID(self.CP, self.CI)
     elif self.CP.lateralTuning.which() == 'torque':
-      if self.CP.carName == "toyota" and self.CP.carFingerprint == TOADPILOT_FINGERPRINT:
+      if self.CP.carName == "toyota" and self.CP.carFingerprint == RAGEPILOT_FINGERPRINT:
         self.LaC = RagePilotController(self.CP, self.CI, mode=steering_mode(self.params))
         self.camry_torque_limits = ToyotaControllerParams(self.CP)
       else:
@@ -220,10 +220,10 @@ class Controls:
       self.camry_lane = CamryLaneReference(bend_entry=True)
     self.no_junction_until = 0.
     self.lane_confidence_pct = 90
-    self.toadpilot_lane_centering = ToadPilotLaneCentering()
-    self.toadpilot_straight_line_smoother = ToadPilotStraightLineSmoother()
-    self.toadpilot_lane_centering_capable = (
-      self.CP.carName == "toyota" and self.CP.carFingerprint == TOADPILOT_FINGERPRINT and
+    self.ragepilot_lane_centering = RagePilotLaneCentering()
+    self.ragepilot_straight_line_smoother = RagePilotStraightLineSmoother()
+    self.ragepilot_lane_centering_capable = (
+      self.CP.carName == "toyota" and self.CP.carFingerprint == RAGEPILOT_FINGERPRINT and
       self.CP.lateralTuning.which() == "torque"
     )
 
@@ -244,34 +244,34 @@ class Controls:
     self.not_running_prev = None
     self.steer_limited = False
     self.camry_driver_time = None
-    self.toadpilot_saturation_count = 0.0
-    self.toadpilot_stop_go_event_sequence_seen = 0
-    self.toadpilot_stop_go_publish_pending = False
-    self.toadpilot_stop_go_last_publish_monotonic = -math.inf
-    self.toadpilot_steering_state = "unavailable"
-    self.toadpilot_steering_reason = "waiting_for_controller"
-    self.toadpilot_steering_publish_pending = False
-    self.toadpilot_steering_last_publish_monotonic = -math.inf
-    self.toadpilot_steering_state_counts = {}
-    self.toadpilot_steering_reason_counts = {}
-    self.toadpilot_steering_extended_observations = 0
-    self.toadpilot_steering_peak_output_can = 0.0
-    self.toadpilot_steering_last_transition_unix = None
-    self.toadpilot_torque_command_trace = ToadPilotTorqueCommandTrace()
-    self.toadpilot_diagnostic_route_started_at_unix = time.time()
-    self.toadpilot_diagnostic_route_id = (
+    self.ragepilot_saturation_count = 0.0
+    self.ragepilot_stop_go_event_sequence_seen = 0
+    self.ragepilot_stop_go_publish_pending = False
+    self.ragepilot_stop_go_last_publish_monotonic = -math.inf
+    self.ragepilot_steering_state = "unavailable"
+    self.ragepilot_steering_reason = "waiting_for_controller"
+    self.ragepilot_steering_publish_pending = False
+    self.ragepilot_steering_last_publish_monotonic = -math.inf
+    self.ragepilot_steering_state_counts = {}
+    self.ragepilot_steering_reason_counts = {}
+    self.ragepilot_steering_extended_observations = 0
+    self.ragepilot_steering_peak_output_can = 0.0
+    self.ragepilot_steering_last_transition_unix = None
+    self.ragepilot_torque_command_trace = RagePilotTorqueCommandTrace()
+    self.ragepilot_diagnostic_route_started_at_unix = time.time()
+    self.ragepilot_diagnostic_route_id = (
       self.params.get("CurrentRoute", encoding="utf-8") or
-      f"controlsd-session:{int(self.toadpilot_diagnostic_route_started_at_unix)}"
+      f"controlsd-session:{int(self.ragepilot_diagnostic_route_started_at_unix)}"
     )
-    self.toadpilot_panda_state_valid = False
-    self.toadpilot_panda_safety_params = []
-    self.toadpilot_panda_tx_blocked_counts = []
-    self.toadpilot_panda_tx_blocked_previous = None
-    self.toadpilot_panda_tx_blocked_route_delta = 0
-    self.toadpilot_panda_tx_blocked_last_increment = 0
-    self.toadpilot_panda_tx_blocked_last_increment_unix = None
-    self.toadpilot_panda_tx_blocked_last_state = None
-    self.toadpilot_panda_tx_blocked_last_output_can = None
+    self.ragepilot_panda_state_valid = False
+    self.ragepilot_panda_safety_params = []
+    self.ragepilot_panda_tx_blocked_counts = []
+    self.ragepilot_panda_tx_blocked_previous = None
+    self.ragepilot_panda_tx_blocked_route_delta = 0
+    self.ragepilot_panda_tx_blocked_last_increment = 0
+    self.ragepilot_panda_tx_blocked_last_increment_unix = None
+    self.ragepilot_panda_tx_blocked_last_state = None
+    self.ragepilot_panda_tx_blocked_last_output_can = None
     self.curvature = 0.0
     self.curvature_limited = False
     self.desired_curvature = 0.0
@@ -692,32 +692,32 @@ class Controls:
     if self.active or self.sm['frogpilotCarState'].alwaysOnLateralEnabled:
       self.current_alert_types.append(ET.WARNING)
 
-  def _publish_toadpilot_stop_go_status(self, CS, planner_accel, output_accel, inactive_reason):
-    if getattr(self.frogpilot_toggles, "toadpilot_telemetry", False) is not True:
+  def _publish_ragepilot_stop_go_status(self, CS, planner_accel, output_accel, inactive_reason):
+    if getattr(self.frogpilot_toggles, "ragepilot_telemetry", False) is not True:
       return
-    improved_stop_go_active = getattr(self.frogpilot_toggles, "toadpilot_improved_stop_and_go", False) is True
+    improved_stop_go_active = getattr(self.frogpilot_toggles, "ragepilot_improved_stop_and_go", False) is True
     supported = (getattr(self.CP, "autoResumeSng", False) is True and self.CP.carName == "toyota" and
-                 self.CP.carFingerprint == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl)
-    sequence_changed = self.LoC.stop_go_event_sequence != self.toadpilot_stop_go_event_sequence_seen
-    self.toadpilot_stop_go_publish_pending |= sequence_changed
+                 self.CP.carFingerprint == RAGEPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl)
+    sequence_changed = self.LoC.stop_go_event_sequence != self.ragepilot_stop_go_event_sequence_seen
+    self.ragepilot_stop_go_publish_pending |= sequence_changed
     now_monotonic = time.monotonic()
     heartbeat = self.sm.frame % int(1.0 / DT_CTRL) == 0
-    transition_due = (self.toadpilot_stop_go_publish_pending and
-                      now_monotonic - self.toadpilot_stop_go_last_publish_monotonic >=
-                      TOADPILOT_STATUS_TRANSITION_MIN_INTERVAL)
+    transition_due = (self.ragepilot_stop_go_publish_pending and
+                      now_monotonic - self.ragepilot_stop_go_last_publish_monotonic >=
+                      RAGEPILOT_STATUS_TRANSITION_MIN_INTERVAL)
     if not heartbeat and not transition_due:
       return
-    transition_publish = self.toadpilot_stop_go_publish_pending
-    self.toadpilot_stop_go_event_sequence_seen = self.LoC.stop_go_event_sequence
-    self.toadpilot_stop_go_publish_pending = False
-    self.toadpilot_stop_go_last_publish_monotonic = now_monotonic
+    transition_publish = self.ragepilot_stop_go_publish_pending
+    self.ragepilot_stop_go_event_sequence_seen = self.LoC.stop_go_event_sequence
+    self.ragepilot_stop_go_publish_pending = False
+    self.ragepilot_stop_go_last_publish_monotonic = now_monotonic
     payload = self.LoC.stop_go_snapshot(
-      (0.0 if getattr(self.frogpilot_toggles, 'toadpilot_takeoff_style', 'existing') == 'planner'
+      (0.0 if getattr(self.frogpilot_toggles, 'ragepilot_takeoff_style', 'existing') == 'planner'
        else getattr(self.frogpilot_toggles, "start_accel_ramp", 0.0)),
-      route_id=self.toadpilot_diagnostic_route_id, supported=supported,
+      route_id=self.ragepilot_diagnostic_route_id, supported=supported,
       improved_stop_go_active=improved_stop_go_active,
     )
-    payload['takeoff_style'] = getattr(self.frogpilot_toggles, 'toadpilot_takeoff_style', 'existing')
+    payload['takeoff_style'] = getattr(self.frogpilot_toggles, 'ragepilot_takeoff_style', 'existing')
     payload['saved_backup_accel'] = getattr(self.frogpilot_toggles, 'start_accel_ramp', 0.0)
     car_output_valid = bool(self.sm.valid["carOutput"])
     car_output = self.sm["carOutput"].actuatorsOutput
@@ -733,63 +733,63 @@ class Controls:
       "controller_output_accel": round(float(car_output.accel), 3) if car_output_valid else None,
       "brake_release_active": (bool(getattr(car_output, "toadPilotStopGoReleaseActive", False))
                                if car_output_valid else False),
-      "responsive_takeoff_enabled": getattr(self.frogpilot_toggles, "toadpilot_responsive_takeoff", False) is True,
-      "smooth_stop_finish_enabled": getattr(self.frogpilot_toggles, "toadpilot_smooth_stop_finish", False) is True,
+      "responsive_takeoff_enabled": getattr(self.frogpilot_toggles, "ragepilot_responsive_takeoff", False) is True,
+      "smooth_stop_finish_enabled": getattr(self.frogpilot_toggles, "ragepilot_smooth_stop_finish", False) is True,
       "stop_finish_relief": round(float(self.LoC.stop_finish_relief), 3),
       "car_output_valid": car_output_valid,
       "controls_inactive_reason": inactive_reason,
       "diagnostic_trigger": "transition" if transition_publish else "heartbeat",
     })
     params_memory.put_nonblocking(
-      TOADPILOT_STOP_GO_STATUS_KEY, json.dumps(payload, sort_keys=True, separators=(",", ":")),
+      RAGEPILOT_STOP_GO_STATUS_KEY, json.dumps(payload, sort_keys=True, separators=(",", ":")),
     )
 
-  def _update_toadpilot_panda_diagnostic(self, output):
+  def _update_ragepilot_panda_diagnostic(self, output):
     if not self.sm.updated["pandaStates"]:
       return
-    self.toadpilot_panda_state_valid = bool(self.sm.valid["pandaStates"])
+    self.ragepilot_panda_state_valid = bool(self.sm.valid["pandaStates"])
     panda_states = list(self.sm["pandaStates"])
-    self.toadpilot_panda_safety_params = [int(state.safetyParam) for state in panda_states]
+    self.ragepilot_panda_safety_params = [int(state.safetyParam) for state in panda_states]
     counts = [int(state.safetyTxBlocked) for state in panda_states]
-    self.toadpilot_panda_tx_blocked_counts = counts
-    if not self.toadpilot_panda_state_valid:
+    self.ragepilot_panda_tx_blocked_counts = counts
+    if not self.ragepilot_panda_state_valid:
       return
-    previous = self.toadpilot_panda_tx_blocked_previous
+    previous = self.ragepilot_panda_tx_blocked_previous
     if previous is not None and len(previous) == len(counts):
       # A decreasing counter normally means a Panda reset; do not mislabel it
       # as a 32-bit wrap or a new safety block.
       increment = sum(current - prior for current, prior in zip(counts, previous) if current >= prior)
       if increment > 0:
-        self.toadpilot_panda_tx_blocked_route_delta += increment
-        self.toadpilot_panda_tx_blocked_last_increment = increment
-        self.toadpilot_panda_tx_blocked_last_increment_unix = time.time()
-        self.toadpilot_panda_tx_blocked_last_state = self.toadpilot_steering_state
-        self.toadpilot_panda_tx_blocked_last_output_can = round(float(output.steerOutputCan), 1)
-    self.toadpilot_panda_tx_blocked_previous = counts
+        self.ragepilot_panda_tx_blocked_route_delta += increment
+        self.ragepilot_panda_tx_blocked_last_increment = increment
+        self.ragepilot_panda_tx_blocked_last_increment_unix = time.time()
+        self.ragepilot_panda_tx_blocked_last_state = self.ragepilot_steering_state
+        self.ragepilot_panda_tx_blocked_last_output_can = round(float(output.steerOutputCan), 1)
+    self.ragepilot_panda_tx_blocked_previous = counts
 
-  def _publish_toadpilot_steering_status(self, CS):
+  def _publish_ragepilot_steering_status(self, CS):
     output = self.sm["carOutput"].actuatorsOutput
     # The experimental envelope always retains its safety trace, even when
-    # optional general TOADPILOT telemetry is off.
-    if (getattr(self.frogpilot_toggles, "toadpilot_telemetry", False) is not True and
+    # optional general RAGEPILOT telemetry is off.
+    if (getattr(self.frogpilot_toggles, "ragepilot_telemetry", False) is not True and
         not bool(getattr(output, "toadPilotHighTorqueAuthorized", False))):
       return
-    self._update_toadpilot_panda_diagnostic(output)
+    self._update_ragepilot_panda_diagnostic(output)
     car_output_valid = bool(self.sm.valid["carOutput"])
     state = (str(getattr(output, "toadPilotHighTorqueState", "") or "stock")
              if car_output_valid else "unavailable")
     reason = (str(getattr(output, "toadPilotHighTorqueReason", "") or "not_authorized")
               if car_output_valid else "car_output_invalid")
-    transition = (state, reason) != (self.toadpilot_steering_state, self.toadpilot_steering_reason)
+    transition = (state, reason) != (self.ragepilot_steering_state, self.ragepilot_steering_reason)
 
     if self.sm.updated["carOutput"] and car_output_valid:
-      self.toadpilot_steering_state_counts[state] = self.toadpilot_steering_state_counts.get(state, 0) + 1
-      self.toadpilot_steering_reason_counts[reason] = self.toadpilot_steering_reason_counts.get(reason, 0) + 1
+      self.ragepilot_steering_state_counts[state] = self.ragepilot_steering_state_counts.get(state, 0) + 1
+      self.ragepilot_steering_reason_counts[reason] = self.ragepilot_steering_reason_counts.get(reason, 0) + 1
       output_can = abs(float(output.steerOutputCan))
-      self.toadpilot_steering_peak_output_can = max(self.toadpilot_steering_peak_output_can, output_can)
-      self.toadpilot_steering_extended_observations += int(output_can > 1500.0)
+      self.ragepilot_steering_peak_output_can = max(self.ragepilot_steering_peak_output_can, output_can)
+      self.ragepilot_steering_extended_observations += int(output_can > 1500.0)
       output_t = self.sm.logMonoTime["carOutput"] * 1e-9
-      self.toadpilot_torque_command_trace.update(
+      self.ragepilot_torque_command_trace.update(
         output_t,
         float(output.steerOutputCan),
         target_can=int(round(float(getattr(output, "toadPilotHighTorqueTargetCan", 0.0)))),
@@ -808,10 +808,10 @@ class Controls:
         eps_initial_fault_state=int(getattr(CS, "steerFaultStatusInitial", 255)),
       )
     if transition:
-      self.toadpilot_steering_state = state
-      self.toadpilot_steering_reason = reason
-      self.toadpilot_steering_last_transition_unix = time.time()
-      self.toadpilot_steering_publish_pending = True
+      self.ragepilot_steering_state = state
+      self.ragepilot_steering_reason = reason
+      self.ragepilot_steering_last_transition_unix = time.time()
+      self.ragepilot_steering_publish_pending = True
     now_monotonic = time.monotonic()
     heartbeat = self.sm.frame % int(1.0 / DT_CTRL) == 0
     important_transition = transition and state in ("eps_temporary_fault", "eps_cooldown")
@@ -821,27 +821,27 @@ class Controls:
     # heartbeats. Coalesce fast feedback transitions to the display cadence.
     lane_state = (lane_status.get('centering_condition'), lane_status.get('path_recovery_state'))
     lane_due = (cue or lane_state != getattr(self, 'last_lane_status', None)) and (
-      now_monotonic - self.toadpilot_steering_last_publish_monotonic >= .20)
+      now_monotonic - self.ragepilot_steering_last_publish_monotonic >= .20)
     if cue != getattr(self, 'last_wide_lane_cue', None):
       self.last_wide_lane_cue = cue
-      self.toadpilot_steering_publish_pending = True
-    transition_due = (self.toadpilot_steering_publish_pending and
+      self.ragepilot_steering_publish_pending = True
+    transition_due = (self.ragepilot_steering_publish_pending and
                       (important_transition or
-                       now_monotonic - self.toadpilot_steering_last_publish_monotonic >=
-                       TOADPILOT_STATUS_TRANSITION_MIN_INTERVAL))
+                       now_monotonic - self.ragepilot_steering_last_publish_monotonic >=
+                       RAGEPILOT_STATUS_TRANSITION_MIN_INTERVAL))
     if not heartbeat and not transition_due and not lane_due:
       return
     self.last_lane_status = lane_state
-    transition_publish = self.toadpilot_steering_publish_pending
-    self.toadpilot_steering_publish_pending = False
-    self.toadpilot_steering_last_publish_monotonic = now_monotonic
+    transition_publish = self.ragepilot_steering_publish_pending
+    self.ragepilot_steering_publish_pending = False
+    self.ragepilot_steering_last_publish_monotonic = now_monotonic
 
     payload = {
       "steering_controller": type(self.LaC).__name__,
       "schema_version": 1,
       "published_at_unix": round(time.time(), 3),
-      "route_started_at_unix": round(self.toadpilot_diagnostic_route_started_at_unix, 3),
-      "route_id": self.toadpilot_diagnostic_route_id,
+      "route_started_at_unix": round(self.ragepilot_diagnostic_route_started_at_unix, 3),
+      "route_id": self.ragepilot_diagnostic_route_id,
       "fingerprint": self.CP.carFingerprint,
       "command_semantics": "controller_output_before_panda_or_eps",
       "observation_semantics": "controlsd_carOutput_observations_not_CAN_acceptance",
@@ -849,12 +849,12 @@ class Controls:
       "authorized": bool(getattr(output, "toadPilotHighTorqueAuthorized", False)),
       "state": state,
       "reason": reason,
-      "last_transition_at_unix": self.toadpilot_steering_last_transition_unix,
+      "last_transition_at_unix": self.ragepilot_steering_last_transition_unix,
       "requested_steer": round(float(output.steer), 4),
       "target_output_can": round(float(getattr(output, "toadPilotHighTorqueTargetCan", 0.0)), 1),
       "controller_output_can": round(float(output.steerOutputCan), 1),
-      "peak_abs_controller_output_can": round(self.toadpilot_steering_peak_output_can, 1),
-      "extended_output_observations": int(self.toadpilot_steering_extended_observations),
+      "peak_abs_controller_output_can": round(self.ragepilot_steering_peak_output_can, 1),
+      "extended_output_observations": int(self.ragepilot_steering_extended_observations),
       "arm_progress": round(float(getattr(output, "toadPilotHighTorqueArmProgress", 0.0)), 3),
       "headroom_scale": round(float(getattr(output, "toadPilotHighTorqueHeadroomScale", 0.0)), 3),
       "steering_rate_deg": round(float(CS.steeringRateDeg), 1),
@@ -866,25 +866,25 @@ class Controls:
       "eps_initial_fault_state": int(getattr(CS, "steerFaultStatusInitial", 255)),
       "steer_fault_temporary": bool(CS.steerFaultTemporary),
       "steer_fault_permanent": bool(CS.steerFaultPermanent),
-      "state_observations": dict(self.toadpilot_steering_state_counts),
-      "reason_observations": dict(self.toadpilot_steering_reason_counts),
-      "panda_state_valid": self.toadpilot_panda_state_valid,
-      "panda_safety_params": list(self.toadpilot_panda_safety_params),
-      "panda_safety_tx_blocked_counts": list(self.toadpilot_panda_tx_blocked_counts),
-      "panda_safety_tx_blocked_route_delta": int(self.toadpilot_panda_tx_blocked_route_delta),
-      "panda_safety_tx_blocked_last_increment": int(self.toadpilot_panda_tx_blocked_last_increment),
-      "panda_safety_tx_blocked_last_increment_at_unix": self.toadpilot_panda_tx_blocked_last_increment_unix,
-      "panda_safety_tx_blocked_last_state": self.toadpilot_panda_tx_blocked_last_state,
-      "panda_safety_tx_blocked_last_output_can": self.toadpilot_panda_tx_blocked_last_output_can,
+      "state_observations": dict(self.ragepilot_steering_state_counts),
+      "reason_observations": dict(self.ragepilot_steering_reason_counts),
+      "panda_state_valid": self.ragepilot_panda_state_valid,
+      "panda_safety_params": list(self.ragepilot_panda_safety_params),
+      "panda_safety_tx_blocked_counts": list(self.ragepilot_panda_tx_blocked_counts),
+      "panda_safety_tx_blocked_route_delta": int(self.ragepilot_panda_tx_blocked_route_delta),
+      "panda_safety_tx_blocked_last_increment": int(self.ragepilot_panda_tx_blocked_last_increment),
+      "panda_safety_tx_blocked_last_increment_at_unix": self.ragepilot_panda_tx_blocked_last_increment_unix,
+      "panda_safety_tx_blocked_last_state": self.ragepilot_panda_tx_blocked_last_state,
+      "panda_safety_tx_blocked_last_output_can": self.ragepilot_panda_tx_blocked_last_output_can,
       "panda_block_semantics": "aggregate_all_transmit_addresses_not_steering_specific",
       "diagnostic_trigger": "transition" if transition_publish else "heartbeat",
-      "selected_max_torque": int(getattr(self.frogpilot_toggles, "toadpilot_experimental_max_torque", 1500)),
+      "selected_max_torque": int(getattr(self.frogpilot_toggles, "ragepilot_experimental_max_torque", 1500)),
       "extra_delta_up_per_10ms": 5,
-      **self.toadpilot_torque_command_trace.snapshot(),
+      **self.ragepilot_torque_command_trace.snapshot(),
       **self.starpilot_path_recovery.status,
     }
     params_memory.put_nonblocking(
-      TOADPILOT_STEERING_STATUS_KEY, json.dumps(payload, sort_keys=True, separators=(",", ":")),
+      RAGEPILOT_STEERING_STATUS_KEY, json.dumps(payload, sort_keys=True, separators=(",", ":")),
     )
 
   def _camry_path_curvature(self, CS, model, lateral_active):
@@ -1089,9 +1089,9 @@ class Controls:
           forcing_stop=forcing_stop, inactive_reason=inactive_reason,
           traffic_mode=bool(self.sm['frogpilotCarState'].trafficMode),
         )
-        self._publish_toadpilot_stop_go_status(CS, long_plan.aTarget, actuators.accel, inactive_reason)
+        self._publish_ragepilot_stop_go_status(CS, long_plan.aTarget, actuators.accel, inactive_reason)
 
-      self._publish_toadpilot_steering_status(CS)
+      self._publish_ragepilot_steering_status(CS)
 
       if len(long_plan.speeds):
         actuators.speed = long_plan.speeds[-1]
@@ -1108,24 +1108,24 @@ class Controls:
           self.frogpilot_toggles, self.camry_inputs_fresh, self.camry_torque_limits)
       else:
         # Steering PID loop and lateral MPC
-        toadpilot_config = config_from_toggles(self.frogpilot_toggles)
+        ragepilot_config = config_from_toggles(self.frogpilot_toggles)
         path_recovery_selected = recovery_enabled(self.CP, self.LaC, self.frogpilot_toggles)
         centering_requested = (
-          self.toadpilot_lane_centering_capable and toadpilot_config.enabled and
-          toadpilot_config.profile != "observe" and toadpilot_config.lane_centering_assist and not path_recovery_selected
+          self.ragepilot_lane_centering_capable and ragepilot_config.enabled and
+          ragepilot_config.profile != "observe" and ragepilot_config.lane_centering_assist and not path_recovery_selected
         )
         lane_context = (
-          extract_toadpilot_lane_context(model_v2, CS.vEgo, CAMERA_OFFSET)
-          if centering_requested else ToadPilotLaneContext(reason="not_requested")
+          extract_ragepilot_lane_context(model_v2, CS.vEgo, CAMERA_OFFSET)
+          if centering_requested else RagePilotLaneContext(reason="not_requested")
         )
-        centering_steer_saturated = toadpilot_steer_saturated(
+        centering_steer_saturated = ragepilot_steer_saturated(
           self.steer_limited, self.sm["carOutput"].actuatorsOutput.steer,
         )
-        straight_requested_curvature = self.toadpilot_straight_line_smoother.update(
-          toadpilot_config,
+        straight_requested_curvature = self.ragepilot_straight_line_smoother.update(
+          ragepilot_config,
           model_v2.action.desiredCurvature,
           CS.vEgo,
-          CC.latActive and self.toadpilot_lane_centering_capable,
+          CC.latActive and self.ragepilot_lane_centering_capable,
           CS.steeringPressed,
           centering_steer_saturated,
           model_v2.meta.laneChangeState != LaneChangeState.off,
@@ -1133,12 +1133,12 @@ class Controls:
           brake_pressed=CS.brakePressed,
           longitudinal_stopping=bool(long_plan.shouldStop or self.sm['frogpilotPlan'].forcingStop),
         )
-        requested_curvature = self.toadpilot_lane_centering.update(
-          toadpilot_config,
+        requested_curvature = self.ragepilot_lane_centering.update(
+          ragepilot_config,
           straight_requested_curvature,
           CS.vEgo,
           lane_context,
-          CC.latActive and self.toadpilot_lane_centering_capable,
+          CC.latActive and self.ragepilot_lane_centering_capable,
           CS.steeringPressed,
           CS.steeringRateDeg,
           centering_steer_saturated,
@@ -1160,22 +1160,22 @@ class Controls:
           blinker=CS.leftBlinker or CS.rightBlinker, limited=centering_steer_saturated,
         )
         # Reset toward the measured curvature while lateral control is inactive so
-        # engagement cannot bypass the curvature-rate limit. Keep TOADPILOT's
+        # engagement cannot bypass the curvature-rate limit. Keep RAGEPILOT's
         # requested curvature unchanged whenever lateral control is active.
         target_curvature = get_lateral_target_curvature(CC.latActive, self.curvature, requested_curvature)
         self.desired_curvature, self.curvature_limited = clip_curvature(
           CS.vEgo, self.desired_curvature, target_curvature, self.planner_curves, lp.roll,
         )
         # Keep model-curvature limiting distinct from downstream car/safety
-        # clipping (`steer_limited`), which TOADPILOT uses for torque saturation.
+        # clipping (`steer_limited`), which RAGEPILOT uses for torque saturation.
         actuators.curvature = self.desired_curvature
         if self.CP.lateralTuning.which() == 'torque':
           self.LaC.update_live_delay(
             self.sm['liveDelay'], self.sm.valid['liveDelay'] and self.sm.alive['liveDelay'],
             time.monotonic() - self.sm.logMonoTime['liveDelay'] * 1e-9, self.frogpilot_toggles)
-        toadpilot_centering_status = {
-          **self.toadpilot_lane_centering.snapshot(),
-          **self.toadpilot_straight_line_smoother.snapshot(),
+        ragepilot_centering_status = {
+          **self.ragepilot_lane_centering.snapshot(),
+          **self.ragepilot_straight_line_smoother.snapshot(),
           **self.starpilot_path_recovery.status,
           "path_recovery_applied_curvature": self.desired_curvature,
         }
@@ -1185,8 +1185,8 @@ class Controls:
                                                                                self.sm['liveLocationKalman'],
                                                                                model_data=self.sm['modelV2'], frogpilot_toggles=self.frogpilot_toggles,
                                                                                experimental_mode=self.experimental_mode,
-                                                                               toadpilot_longitudinal_stopping=bool(long_plan.shouldStop or self.sm['frogpilotPlan'].forcingStop),
-                                                                               toadpilot_centering_status=toadpilot_centering_status)
+                                                                               ragepilot_longitudinal_stopping=bool(long_plan.shouldStop or self.sm['frogpilotPlan'].forcingStop),
+                                                                               ragepilot_centering_status=ragepilot_centering_status)
     else:
       lac_log = log.ControlsState.LateralDebugState.new_message()
       if self.sm.recv_frame['testJoystick'] > 0:
@@ -1215,10 +1215,10 @@ class Controls:
     recent_steer_pressed = (self.sm.frame - self.last_steering_pressed_frame)*DT_CTRL < 2.0
 
     # Send a "steering required alert" if saturation count has reached the limit.
-    # TOADPILOT debounces only the torque-specific alert; a sustained saturation
+    # RAGEPILOT debounces only the torque-specific alert; a sustained saturation
     # condition still raises the normal safety-facing warning.
     if not lac_log.active or recent_steer_pressed or self.CP.notCar:
-      self.toadpilot_saturation_count = 0.0
+      self.ragepilot_saturation_count = 0.0
     if lac_log.active and not recent_steer_pressed and not self.CP.notCar:
       if self.CP.lateralTuning.which() == 'torque' and not self.joystick_mode:
         undershooting = abs(lac_log.desiredLateralAccel) / max(abs(lac_log.actualLateralAccel), 1e-3) > 1.2
@@ -1230,17 +1230,17 @@ class Controls:
           self.curvature_limited, bool(lac_log.saturated), requested_curvature,
           lac_log.actualLateralAccel, CS.vEgo,
         )
-        smart_warning = (getattr(self.frogpilot_toggles, "toadpilot_enabled", False) and
-                         getattr(self.frogpilot_toggles, "toadpilot_smart_saturation_warning", False))
+        smart_warning = (getattr(self.frogpilot_toggles, "ragepilot_enabled", False) and
+                         getattr(self.frogpilot_toggles, "ragepilot_smart_saturation_warning", False))
         if smart_warning:
           # Curvature caps have already passed LatControl's saturation timer;
-          # apply TOADPILOT's separate debounce only to the max-torque signal.
+          # apply RAGEPILOT's separate debounce only to the max-torque signal.
           saturation_limit = max(float(self.CP.steerLimitTimer), DT_CTRL)
           count_step = DT_CTRL if torque_saturation_condition else -DT_CTRL
-          self.toadpilot_saturation_count = clip(self.toadpilot_saturation_count + count_step, 0.0, saturation_limit)
-          torque_saturation_condition = self.toadpilot_saturation_count >= saturation_limit
+          self.ragepilot_saturation_count = clip(self.ragepilot_saturation_count + count_step, 0.0, saturation_limit)
+          torque_saturation_condition = self.ragepilot_saturation_count >= saturation_limit
         else:
-          self.toadpilot_saturation_count = 0.0
+          self.ragepilot_saturation_count = 0.0
         saturation_condition = curvature_cap_warning or torque_saturation_condition
         if saturation_condition:
           self.events.add(EventName.goatSteerSaturated if self.frogpilot_toggles.goat_scream_alert else EventName.steerSaturated)

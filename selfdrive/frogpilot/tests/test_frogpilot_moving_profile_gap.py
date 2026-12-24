@@ -49,7 +49,7 @@ def test_experimental_publish_converts_the_selected_numpy_acceleration(tmp_path,
   p, sm, toggles = highway_case(tmp_path)
   sm['controlsState'].experimentalMode = True
   sm['modelV2'].action.desiredAcceleration = 0.
-  toggles.toadpilot_modern_longitudinal = False
+  toggles.ragepilot_modern_longitudinal = False
   monkeypatch.setattr(longitudinal_planner, 'get_accel_from_plan',
                       lambda *args, **kwargs: (np.float64(-.44656746), np.bool_(False)))
   p.update(False, sm, toggles)
@@ -166,14 +166,14 @@ def closing_case(tmp_path):
                                            ('braking', 72), ('no_radar', 72), ('experimental', 72), ('other_car', 72)])
 def test_camry_displayed_moving_distance(tmp_path, case, expected):
   from openpilot.selfdrive.frogpilot.tests.test_traffic_mode_blend import TestTrafficModeBlend
-  from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+  from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 
   _, sm, _ = closing_case(tmp_path)
   fixture = TestTrafficModeBlend()
   fixture.setUp()
   f, flags = fixture.following, fixture.toggles
   flags.custom_personalities, flags.human_following, flags.conditional_slower_lead = True, True, False
-  flags.car_model = 'other' if case == 'other_car' else TOADPILOT_FINGERPRINT
+  flags.car_model = 'other' if case == 'other_car' else RAGEPILOT_FINGERPRINT
   lead, controls = sm['radarState'].leadOne, sm['controlsState']
   f.frogpilot_planner.lead_one, f.frogpilot_planner.tracking_lead = lead, True
   if case in ('standard', 'relaxed'):

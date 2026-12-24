@@ -17,15 +17,15 @@ from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE
 from openpilot.selfdrive.locationd.helpers import PointBuckets, ParameterEstimator
 
 from openpilot.selfdrive.frogpilot.frogpilot_variables import get_frogpilot_toggles
-from openpilot.selfdrive.frogpilot.toadpilot import (TOADPILOT_FINGERPRINT, TOADPILOT_LAT_ACCEL_OFFSET_MAX,
-                                                     TOADPILOT_RESET_TUNE_KEY, TOADPILOT_TORQUE_CACHE_VERSION,
-                                                     TOADPILOT_STEERING_RESPONSE_BUILD,
-                                                     TOADPILOT_STEERING_RESPONSE_PROFILE,
-                                                     TOADPILOT_TORQUE_CHECKPOINT_KEY,
-                                                     TOADPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
-                                                     TOADPILOT_TORQUE_STATUS_KEY,
-                                                     TOADPILOT_TUNE_STATUS_KEY,
-                                                     ToadPilotHighAuthorityObserver)
+from openpilot.selfdrive.frogpilot.ragepilot import (RAGEPILOT_FINGERPRINT, RAGEPILOT_LAT_ACCEL_OFFSET_MAX,
+                                                     RAGEPILOT_RESET_TUNE_KEY, RAGEPILOT_TORQUE_CACHE_VERSION,
+                                                     RAGEPILOT_STEERING_RESPONSE_BUILD,
+                                                     RAGEPILOT_STEERING_RESPONSE_PROFILE,
+                                                     RAGEPILOT_TORQUE_CHECKPOINT_KEY,
+                                                     RAGEPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
+                                                     RAGEPILOT_TORQUE_STATUS_KEY,
+                                                     RAGEPILOT_TUNE_STATUS_KEY,
+                                                     RagePilotHighAuthorityObserver)
 
 HISTORY = 5  # secs
 POINTS_PER_BUCKET = 1500
@@ -46,9 +46,9 @@ LAT_ACC_THRESHOLD = 1
 STEER_BUCKET_BOUNDS = [(-0.5, -0.3), (-0.3, -0.2), (-0.2, -0.1), (-0.1, 0), (0, 0.1), (0.1, 0.2), (0.2, 0.3), (0.3, 0.5)]
 MIN_BUCKET_POINTS = np.array([100, 300, 500, 500, 500, 500, 300, 100])
 MIN_ENGAGE_BUFFER = 2  # secs
-TOADPILOT_EXTENDED_DIAGNOSTIC_TAIL_SECONDS = 0.5
+RAGEPILOT_EXTENDED_DIAGNOSTIC_TAIL_SECONDS = 0.5
 
-VERSION = TOADPILOT_TORQUE_CACHE_VERSION  # v2 caches always store pure learner values, never manual overrides
+VERSION = RAGEPILOT_TORQUE_CACHE_VERSION  # v2 caches always store pure learner values, never manual overrides
 ALLOWED_CARS = ['toyota', 'hyundai']
 
 
@@ -71,7 +71,7 @@ def live_location_sample_valid(msg):
     return False
 
 
-def toadpilot_extended_torque_sample(capable, steer_output_can):
+def ragepilot_extended_torque_sample(capable, steer_output_can):
   """Keep experimental above-stock commands out of normalized torque learning."""
   if not capable:
     return False
@@ -110,47 +110,47 @@ class TorqueEstimator(ParameterEstimator):
 
     self.offline_friction = 0.0
     self.is_torque_tuning = CP.lateralTuning.which() == "torque"
-    self.toadpilot_capable = (CP.carName == "toyota" and CP.carFingerprint == TOADPILOT_FINGERPRINT and
+    self.ragepilot_capable = (CP.carName == "toyota" and CP.carFingerprint == RAGEPILOT_FINGERPRINT and
                               self.is_torque_tuning)
-    self.toadpilot_observer = ToadPilotHighAuthorityObserver(CP.carFingerprint)
-    self.toadpilot_observe_enabled = False
-    self.toadpilot_collecting = False
+    self.ragepilot_observer = RagePilotHighAuthorityObserver(CP.carFingerprint)
+    self.ragepilot_observe_enabled = False
+    self.ragepilot_collecting = False
     try:
-      self.toadpilot_high_torque_authorized = self.toadpilot_capable and any(
+      self.ragepilot_high_torque_authorized = self.ragepilot_capable and any(
         int(config.safetyParam) & Panda.FLAG_TOYOTA_TOADPILOT_HIGH_TORQUE
         for config in CP.safetyConfigs
       )
     except (AttributeError, TypeError):
-      self.toadpilot_high_torque_authorized = False
-    self.toadpilot_torque_output_valid = False
-    self.toadpilot_torque_extension_active = False
-    self.toadpilot_torque_current_output_can = None
-    self.toadpilot_torque_peak_abs_output_can = 0.0
-    self.toadpilot_controller_state = "unavailable"
-    self.toadpilot_controller_reason = "waiting_for_controller"
-    self.toadpilot_controller_state_samples = {}
-    self.toadpilot_controller_reason_samples = {}
-    self.toadpilot_extended_output_samples = 0
-    self.toadpilot_last_extended_monotonic = None
-    self.toadpilot_extended_window_until = None
-    self.toadpilot_route_started_at_unix = time.time()
-    self.toadpilot_route_id = f"diagnostic-session:{uuid.uuid4().hex}"
-    self.toadpilot_car_state_valid = False
-    self.toadpilot_current_eps_torque = None
-    self.toadpilot_peak_abs_eps_torque = 0.0
-    self.toadpilot_peak_abs_steering_rate_deg = 0.0
-    self.toadpilot_driver_override_samples = 0
-    self.toadpilot_temporary_fault_seen = False
-    self.toadpilot_permanent_fault_seen = False
-    self.toadpilot_extended_window_car_state_samples = 0
-    self.toadpilot_extended_window_peak_abs_eps_torque = 0.0
-    self.toadpilot_extended_window_peak_abs_steering_rate_deg = 0.0
-    self.toadpilot_extended_window_driver_override_samples = 0
-    self.toadpilot_extended_window_temporary_fault_seen = False
-    self.toadpilot_extended_window_permanent_fault_seen = False
-    self.toadpilot_temporary_fault_statuses = set()
-    self.toadpilot_extended_window_temporary_fault_statuses = set()
-    self.toadpilot_selected_max_torque = TOYOTA_STEER_COMMAND_SCALE
+      self.ragepilot_high_torque_authorized = False
+    self.ragepilot_torque_output_valid = False
+    self.ragepilot_torque_extension_active = False
+    self.ragepilot_torque_current_output_can = None
+    self.ragepilot_torque_peak_abs_output_can = 0.0
+    self.ragepilot_controller_state = "unavailable"
+    self.ragepilot_controller_reason = "waiting_for_controller"
+    self.ragepilot_controller_state_samples = {}
+    self.ragepilot_controller_reason_samples = {}
+    self.ragepilot_extended_output_samples = 0
+    self.ragepilot_last_extended_monotonic = None
+    self.ragepilot_extended_window_until = None
+    self.ragepilot_route_started_at_unix = time.time()
+    self.ragepilot_route_id = f"diagnostic-session:{uuid.uuid4().hex}"
+    self.ragepilot_car_state_valid = False
+    self.ragepilot_current_eps_torque = None
+    self.ragepilot_peak_abs_eps_torque = 0.0
+    self.ragepilot_peak_abs_steering_rate_deg = 0.0
+    self.ragepilot_driver_override_samples = 0
+    self.ragepilot_temporary_fault_seen = False
+    self.ragepilot_permanent_fault_seen = False
+    self.ragepilot_extended_window_car_state_samples = 0
+    self.ragepilot_extended_window_peak_abs_eps_torque = 0.0
+    self.ragepilot_extended_window_peak_abs_steering_rate_deg = 0.0
+    self.ragepilot_extended_window_driver_override_samples = 0
+    self.ragepilot_extended_window_temporary_fault_seen = False
+    self.ragepilot_extended_window_permanent_fault_seen = False
+    self.ragepilot_temporary_fault_statuses = set()
+    self.ragepilot_extended_window_temporary_fault_statuses = set()
+    self.ragepilot_selected_max_torque = TOYOTA_STEER_COMMAND_SCALE
     self.offline_latAccelFactor = 0.0
     self.resets = 0.0
     self.use_params = CP.carName in ALLOWED_CARS and self.is_torque_tuning
@@ -207,8 +207,8 @@ class TorqueEstimator(ParameterEstimator):
                                self.cache_max_friction + friction_tolerance)
             if not cached_in_range:
               raise ValueError("cached torque parameters exceed learner sanity bounds")
-            if self.toadpilot_capable and abs(cached_offset) > TOADPILOT_LAT_ACCEL_OFFSET_MAX:
-              raise ValueError("cached TOADPILOT offset exceeds its sanity bound")
+            if self.ragepilot_capable and abs(cached_offset) > RAGEPILOT_LAT_ACCEL_OFFSET_MAX:
+              raise ValueError("cached RAGEPILOT offset exceeds its sanity bound")
             cached_factor = float(np.clip(cached_factor, self.cache_min_lataccel_factor, self.cache_max_lataccel_factor))
             cached_friction = float(np.clip(cached_friction, self.cache_min_friction, self.cache_max_friction))
 
@@ -235,9 +235,9 @@ class TorqueEstimator(ParameterEstimator):
           'points': [],
         }
 
-    if self.toadpilot_capable:
+    if self.ragepilot_capable:
       initial_params["latAccelOffset"] = float(np.clip(initial_params["latAccelOffset"],
-                                                       -TOADPILOT_LAT_ACCEL_OFFSET_MAX, TOADPILOT_LAT_ACCEL_OFFSET_MAX))
+                                                       -RAGEPILOT_LAT_ACCEL_OFFSET_MAX, RAGEPILOT_LAT_ACCEL_OFFSET_MAX))
     self.filtered_params = {}
     for param in initial_params:
       self.filtered_params[param] = FirstOrderFilter(initial_params[param], self.decay, DT_MDL)
@@ -249,18 +249,18 @@ class TorqueEstimator(ParameterEstimator):
       b = CP.lateralTuning.torque.latAccelFactor
     return (CP.carFingerprint, CP.lateralTuning.which(), a, b, version)
 
-  def configure_toadpilot_observer(self, frogpilot_toggles):
-    self.toadpilot_observe_enabled = (self.toadpilot_capable and
-                                      getattr(frogpilot_toggles, "toadpilot_enabled", False) is True and
-                                      getattr(frogpilot_toggles, "toadpilot_telemetry", False) is True)
-    if not self.toadpilot_observe_enabled:
-      self.toadpilot_collecting = False
+  def configure_ragepilot_observer(self, frogpilot_toggles):
+    self.ragepilot_observe_enabled = (self.ragepilot_capable and
+                                      getattr(frogpilot_toggles, "ragepilot_enabled", False) is True and
+                                      getattr(frogpilot_toggles, "ragepilot_telemetry", False) is True)
+    if not self.ragepilot_observe_enabled:
+      self.ragepilot_collecting = False
 
   def reset(self):
     self.resets += 1.0
     self.decay = MIN_FILTER_DECAY
     self.raw_points = defaultdict(lambda: deque(maxlen=self.hist_len))
-    self.toadpilot_collecting = False
+    self.ragepilot_collecting = False
     self.filtered_points = TorqueBuckets(x_bounds=STEER_BUCKET_BOUNDS,
                                          min_points=self.min_bucket_points,
                                          min_points_total=self.min_points_total,
@@ -268,14 +268,14 @@ class TorqueEstimator(ParameterEstimator):
                                          rowsize=3)
 
   def reset_to_offline(self):
-    fingerprint = self.toadpilot_observer.fingerprint
+    fingerprint = self.ragepilot_observer.fingerprint
     self.reset()
     self.filtered_params = {
       "latAccelFactor": FirstOrderFilter(self.offline_latAccelFactor, self.decay, DT_MDL),
       "latAccelOffset": FirstOrderFilter(0.0, self.decay, DT_MDL),
       "frictionCoefficient": FirstOrderFilter(self.offline_friction, self.decay, DT_MDL),
     }
-    self.toadpilot_observer = ToadPilotHighAuthorityObserver(fingerprint)
+    self.ragepilot_observer = RagePilotHighAuthorityObserver(fingerprint)
 
   def estimate_params(self):
     points = self.filtered_points.get_points(self.fit_points)
@@ -297,57 +297,57 @@ class TorqueEstimator(ParameterEstimator):
       self.filtered_params[param].update(value)
       self.filtered_params[param].update_alpha(self.decay)
 
-  def update_toadpilot_torque_diagnostic(self, t, actuators_output):
-    if not self.toadpilot_high_torque_authorized:
+  def update_ragepilot_torque_diagnostic(self, t, actuators_output):
+    if not self.ragepilot_high_torque_authorized:
       return
     try:
       steer_output_can = float(actuators_output.steerOutputCan)
       t = float(t)
     except (TypeError, ValueError):
-      self.toadpilot_torque_output_valid = False
-      self.toadpilot_torque_extension_active = False
+      self.ragepilot_torque_output_valid = False
+      self.ragepilot_torque_extension_active = False
       return
     if not np.isfinite(steer_output_can) or not np.isfinite(t):
-      self.toadpilot_torque_output_valid = False
-      self.toadpilot_torque_extension_active = False
+      self.ragepilot_torque_output_valid = False
+      self.ragepilot_torque_extension_active = False
       return
 
-    self.toadpilot_torque_output_valid = True
-    self.toadpilot_torque_current_output_can = steer_output_can
-    self.toadpilot_torque_peak_abs_output_can = max(self.toadpilot_torque_peak_abs_output_can,
+    self.ragepilot_torque_output_valid = True
+    self.ragepilot_torque_current_output_can = steer_output_can
+    self.ragepilot_torque_peak_abs_output_can = max(self.ragepilot_torque_peak_abs_output_can,
                                                     abs(steer_output_can))
-    self.toadpilot_torque_extension_active = abs(steer_output_can) > TOYOTA_STEER_COMMAND_SCALE
-    if self.toadpilot_torque_extension_active:
-      self.toadpilot_extended_output_samples += 1
-      self.toadpilot_last_extended_monotonic = t
-      self.toadpilot_extended_window_until = t + TOADPILOT_EXTENDED_DIAGNOSTIC_TAIL_SECONDS
+    self.ragepilot_torque_extension_active = abs(steer_output_can) > TOYOTA_STEER_COMMAND_SCALE
+    if self.ragepilot_torque_extension_active:
+      self.ragepilot_extended_output_samples += 1
+      self.ragepilot_last_extended_monotonic = t
+      self.ragepilot_extended_window_until = t + RAGEPILOT_EXTENDED_DIAGNOSTIC_TAIL_SECONDS
     state = str(getattr(actuators_output, "toadPilotHighTorqueState", "") or "unknown")
     reason = str(getattr(actuators_output, "toadPilotHighTorqueReason", "") or "unknown")
-    self.toadpilot_controller_state = state
-    self.toadpilot_controller_reason = reason
-    self.toadpilot_controller_state_samples[state] = self.toadpilot_controller_state_samples.get(state, 0) + 1
-    self.toadpilot_controller_reason_samples[reason] = self.toadpilot_controller_reason_samples.get(reason, 0) + 1
+    self.ragepilot_controller_state = state
+    self.ragepilot_controller_reason = reason
+    self.ragepilot_controller_state_samples[state] = self.ragepilot_controller_state_samples.get(state, 0) + 1
+    self.ragepilot_controller_reason_samples[reason] = self.ragepilot_controller_reason_samples.get(reason, 0) + 1
 
-  def toadpilot_torque_snapshot(self, inputs_valid=True, route_id=None, experimental_max_torque=None):
+  def ragepilot_torque_snapshot(self, inputs_valid=True, route_id=None, experimental_max_torque=None):
     inputs_valid = bool(inputs_valid)
     if type(experimental_max_torque) is int:
-      self.toadpilot_selected_max_torque = experimental_max_torque
+      self.ragepilot_selected_max_torque = experimental_max_torque
     if isinstance(route_id, bytes):
       try:
         route_id = route_id.decode("utf-8")
       except UnicodeDecodeError:
         route_id = None
     if isinstance(route_id, str) and route_id.strip():
-      self.toadpilot_route_id = route_id.strip()[:256]
-    car_state_valid = bool(inputs_valid and self.toadpilot_car_state_valid)
+      self.ragepilot_route_id = route_id.strip()[:256]
+    car_state_valid = bool(inputs_valid and self.ragepilot_car_state_valid)
     return {
-      "schema_version": TOADPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
+      "schema_version": RAGEPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
       "published_at_unix": round(time.time(), 3),
-      "fingerprint": self.toadpilot_observer.fingerprint,
-      "steering_response_profile": TOADPILOT_STEERING_RESPONSE_PROFILE,
-      "steering_response_build": TOADPILOT_STEERING_RESPONSE_BUILD,
-      "route_id": self.toadpilot_route_id,
-      "route_started_at_unix": round(self.toadpilot_route_started_at_unix, 3),
+      "fingerprint": self.ragepilot_observer.fingerprint,
+      "steering_response_profile": RAGEPILOT_STEERING_RESPONSE_PROFILE,
+      "steering_response_build": RAGEPILOT_STEERING_RESPONSE_BUILD,
+      "route_id": self.ragepilot_route_id,
+      "route_started_at_unix": round(self.ragepilot_route_started_at_unix, 3),
       "route_complete": False,
       "completed_at_unix": None,
       "summary_source": "torqued_live",
@@ -355,46 +355,46 @@ class TorqueEstimator(ParameterEstimator):
       "output_sample_semantics": "torqued_latest_carOutput_at_20hz_not_CAN_frame_count",
       "route_metrics_scope": "whole_authorized_route",
       "extended_metrics_scope": "car_state_samples_during_extension_and_0.5s_post_extension_tail",
-      "extended_window_tail_seconds": TOADPILOT_EXTENDED_DIAGNOSTIC_TAIL_SECONDS,
-      "controller_authorized": bool(self.toadpilot_high_torque_authorized),
-      "selected_max_torque": int(self.toadpilot_selected_max_torque),
+      "extended_window_tail_seconds": RAGEPILOT_EXTENDED_DIAGNOSTIC_TAIL_SECONDS,
+      "controller_authorized": bool(self.ragepilot_high_torque_authorized),
+      "selected_max_torque": int(self.ragepilot_selected_max_torque),
       "extra_delta_up_per_10ms": 5,
       "inputs_valid": inputs_valid,
-      "output_valid": bool(self.toadpilot_torque_output_valid),
-      "extension_active": bool(inputs_valid and self.toadpilot_torque_output_valid and
-                               self.toadpilot_torque_extension_active),
-      "current_output_can": (round(self.toadpilot_torque_current_output_can, 3)
-                             if self.toadpilot_torque_output_valid else None),
-      "peak_abs_output_can": round(self.toadpilot_torque_peak_abs_output_can, 3),
-      "extended_output_samples": int(self.toadpilot_extended_output_samples),
-      "controller_state": self.toadpilot_controller_state,
-      "controller_reason": self.toadpilot_controller_reason,
-      "controller_state_samples": dict(self.toadpilot_controller_state_samples),
-      "controller_reason_samples": dict(self.toadpilot_controller_reason_samples),
-      "last_extended_monotonic": (round(self.toadpilot_last_extended_monotonic, 3)
-                                  if self.toadpilot_last_extended_monotonic is not None else None),
+      "output_valid": bool(self.ragepilot_torque_output_valid),
+      "extension_active": bool(inputs_valid and self.ragepilot_torque_output_valid and
+                               self.ragepilot_torque_extension_active),
+      "current_output_can": (round(self.ragepilot_torque_current_output_can, 3)
+                             if self.ragepilot_torque_output_valid else None),
+      "peak_abs_output_can": round(self.ragepilot_torque_peak_abs_output_can, 3),
+      "extended_output_samples": int(self.ragepilot_extended_output_samples),
+      "controller_state": self.ragepilot_controller_state,
+      "controller_reason": self.ragepilot_controller_reason,
+      "controller_state_samples": dict(self.ragepilot_controller_state_samples),
+      "controller_reason_samples": dict(self.ragepilot_controller_reason_samples),
+      "last_extended_monotonic": (round(self.ragepilot_last_extended_monotonic, 3)
+                                  if self.ragepilot_last_extended_monotonic is not None else None),
       "car_state_valid": car_state_valid,
-      "current_eps_torque": (round(self.toadpilot_current_eps_torque, 3)
+      "current_eps_torque": (round(self.ragepilot_current_eps_torque, 3)
                              if car_state_valid else None),
-      "peak_abs_eps_torque": round(self.toadpilot_peak_abs_eps_torque, 3),
-      "peak_abs_steering_rate_deg": round(self.toadpilot_peak_abs_steering_rate_deg, 3),
-      "driver_override_samples": int(self.toadpilot_driver_override_samples),
-      "temporary_fault_seen": bool(self.toadpilot_temporary_fault_seen),
-      "permanent_fault_seen": bool(self.toadpilot_permanent_fault_seen),
-      "temporary_fault_statuses": sorted(self.toadpilot_temporary_fault_statuses),
-      "extended_window_car_state_samples": int(self.toadpilot_extended_window_car_state_samples),
-      "extended_window_peak_abs_eps_torque": round(self.toadpilot_extended_window_peak_abs_eps_torque, 3),
+      "peak_abs_eps_torque": round(self.ragepilot_peak_abs_eps_torque, 3),
+      "peak_abs_steering_rate_deg": round(self.ragepilot_peak_abs_steering_rate_deg, 3),
+      "driver_override_samples": int(self.ragepilot_driver_override_samples),
+      "temporary_fault_seen": bool(self.ragepilot_temporary_fault_seen),
+      "permanent_fault_seen": bool(self.ragepilot_permanent_fault_seen),
+      "temporary_fault_statuses": sorted(self.ragepilot_temporary_fault_statuses),
+      "extended_window_car_state_samples": int(self.ragepilot_extended_window_car_state_samples),
+      "extended_window_peak_abs_eps_torque": round(self.ragepilot_extended_window_peak_abs_eps_torque, 3),
       "extended_window_peak_abs_steering_rate_deg": round(
-        self.toadpilot_extended_window_peak_abs_steering_rate_deg, 3,
+        self.ragepilot_extended_window_peak_abs_steering_rate_deg, 3,
       ),
-      "extended_window_driver_override_samples": int(self.toadpilot_extended_window_driver_override_samples),
-      "extended_window_temporary_fault_seen": bool(self.toadpilot_extended_window_temporary_fault_seen),
-      "extended_window_permanent_fault_seen": bool(self.toadpilot_extended_window_permanent_fault_seen),
-      "extended_window_temporary_fault_statuses": sorted(self.toadpilot_extended_window_temporary_fault_statuses),
+      "extended_window_driver_override_samples": int(self.ragepilot_extended_window_driver_override_samples),
+      "extended_window_temporary_fault_seen": bool(self.ragepilot_extended_window_temporary_fault_seen),
+      "extended_window_permanent_fault_seen": bool(self.ragepilot_extended_window_permanent_fault_seen),
+      "extended_window_temporary_fault_statuses": sorted(self.ragepilot_extended_window_temporary_fault_statuses),
     }
 
-  def update_toadpilot_car_state_diagnostic(self, t, msg):
-    if not self.toadpilot_high_torque_authorized:
+  def update_ragepilot_car_state_diagnostic(self, t, msg):
+    if not self.ragepilot_high_torque_authorized:
       return
     try:
       t = float(t)
@@ -405,38 +405,38 @@ class TorqueEstimator(ParameterEstimator):
       permanent_fault = bool(msg.steerFaultPermanent)
       temporary_fault_status = int(getattr(msg, "steerFaultStatusInitial", 255))
     except (AttributeError, TypeError, ValueError):
-      self.toadpilot_car_state_valid = False
+      self.ragepilot_car_state_valid = False
       return
     if not np.isfinite(t) or not np.isfinite(eps_torque) or not np.isfinite(steering_rate_deg):
-      self.toadpilot_car_state_valid = False
+      self.ragepilot_car_state_valid = False
       return
 
-    self.toadpilot_car_state_valid = True
-    self.toadpilot_current_eps_torque = eps_torque
-    self.toadpilot_peak_abs_eps_torque = max(self.toadpilot_peak_abs_eps_torque, abs(eps_torque))
-    self.toadpilot_peak_abs_steering_rate_deg = max(self.toadpilot_peak_abs_steering_rate_deg,
+    self.ragepilot_car_state_valid = True
+    self.ragepilot_current_eps_torque = eps_torque
+    self.ragepilot_peak_abs_eps_torque = max(self.ragepilot_peak_abs_eps_torque, abs(eps_torque))
+    self.ragepilot_peak_abs_steering_rate_deg = max(self.ragepilot_peak_abs_steering_rate_deg,
                                                     abs(steering_rate_deg))
-    self.toadpilot_driver_override_samples += int(steering_pressed)
-    self.toadpilot_temporary_fault_seen |= temporary_fault
-    self.toadpilot_permanent_fault_seen |= permanent_fault
+    self.ragepilot_driver_override_samples += int(steering_pressed)
+    self.ragepilot_temporary_fault_seen |= temporary_fault
+    self.ragepilot_permanent_fault_seen |= permanent_fault
     if temporary_fault:
-      self.toadpilot_temporary_fault_statuses.add(temporary_fault_status)
-    in_extended_window = (self.toadpilot_last_extended_monotonic is not None and
-                          self.toadpilot_extended_window_until is not None and
-                          self.toadpilot_last_extended_monotonic <= t <= self.toadpilot_extended_window_until)
+      self.ragepilot_temporary_fault_statuses.add(temporary_fault_status)
+    in_extended_window = (self.ragepilot_last_extended_monotonic is not None and
+                          self.ragepilot_extended_window_until is not None and
+                          self.ragepilot_last_extended_monotonic <= t <= self.ragepilot_extended_window_until)
     if in_extended_window:
-      self.toadpilot_extended_window_car_state_samples += 1
-      self.toadpilot_extended_window_peak_abs_eps_torque = max(
-        self.toadpilot_extended_window_peak_abs_eps_torque, abs(eps_torque),
+      self.ragepilot_extended_window_car_state_samples += 1
+      self.ragepilot_extended_window_peak_abs_eps_torque = max(
+        self.ragepilot_extended_window_peak_abs_eps_torque, abs(eps_torque),
       )
-      self.toadpilot_extended_window_peak_abs_steering_rate_deg = max(
-        self.toadpilot_extended_window_peak_abs_steering_rate_deg, abs(steering_rate_deg),
+      self.ragepilot_extended_window_peak_abs_steering_rate_deg = max(
+        self.ragepilot_extended_window_peak_abs_steering_rate_deg, abs(steering_rate_deg),
       )
-      self.toadpilot_extended_window_driver_override_samples += int(steering_pressed)
-      self.toadpilot_extended_window_temporary_fault_seen |= temporary_fault
-      self.toadpilot_extended_window_permanent_fault_seen |= permanent_fault
+      self.ragepilot_extended_window_driver_override_samples += int(steering_pressed)
+      self.ragepilot_extended_window_temporary_fault_seen |= temporary_fault
+      self.ragepilot_extended_window_permanent_fault_seen |= permanent_fault
       if temporary_fault:
-        self.toadpilot_extended_window_temporary_fault_statuses.add(temporary_fault_status)
+        self.ragepilot_extended_window_temporary_fault_statuses.add(temporary_fault_status)
 
   def handle_log(self, t, which, msg):
     if which == "carControl":
@@ -446,14 +446,14 @@ class TorqueEstimator(ParameterEstimator):
       self.raw_points["carOutput_t"].append(t + self.lag)
       self.raw_points["steer_torque"].append(-msg.actuatorsOutput.steer)
       self.raw_points["steer_output_can"].append(msg.actuatorsOutput.steerOutputCan)
-      self.update_toadpilot_torque_diagnostic(t, msg.actuatorsOutput)
+      self.update_ragepilot_torque_diagnostic(t, msg.actuatorsOutput)
     elif which == "carState":
       self.raw_points["carState_t"].append(t + self.lag)
       self.raw_points["vego"].append(msg.vEgo)
       self.raw_points["steer_override"].append(msg.steeringPressed)
-      self.update_toadpilot_car_state_diagnostic(t, msg)
+      self.update_ragepilot_car_state_diagnostic(t, msg)
     elif which == "liveLocationKalman":
-      self.toadpilot_collecting = False
+      self.ragepilot_collecting = False
       # This branch has no embedded monotonic sensor timestamp equivalent to
       # livePose.timestamp. Keep using the event logMonoTime supplied by main;
       # wall-clock and time-since-reset fields are not interchangeable.
@@ -467,12 +467,12 @@ class TorqueEstimator(ParameterEstimator):
         output_can_available = len(self.raw_points['steer_output_can']) == self.hist_len
         steer_output_can = (np.interp(t, self.raw_points['carOutput_t'], self.raw_points['steer_output_can'])
                             if output_can_available else np.nan)
-        extended_torque = toadpilot_extended_torque_sample(self.toadpilot_capable, steer_output_can)
+        extended_torque = ragepilot_extended_torque_sample(self.ragepilot_capable, steer_output_can)
         lateral_acc = (vego * yaw_rate) - (np.sin(roll) * ACCELERATION_DUE_TO_GRAVITY)
         sample_valid = all(active) and (not any(steer_override)) and vego > MIN_VEL and not extended_torque
-        self.toadpilot_collecting = self.toadpilot_observe_enabled and sample_valid
-        if self.toadpilot_observe_enabled and sample_valid:
-          self.toadpilot_observer.add_sample(steer, lateral_acc)
+        self.ragepilot_collecting = self.ragepilot_observe_enabled and sample_valid
+        if self.ragepilot_observe_enabled and sample_valid:
+          self.ragepilot_observer.add_sample(steer, lateral_acc)
         if sample_valid and abs(steer) > STEER_MIN_THRESHOLD and abs(lateral_acc) <= LAT_ACC_THRESHOLD:
           self.filtered_points.add_point(float(steer), float(lateral_acc))
 
@@ -492,28 +492,28 @@ class TorqueEstimator(ParameterEstimator):
 
       if self.filtered_points.is_valid():
         invalid_values = any(val is None or not np.isfinite(val) for val in [latAccelFactor, latAccelOffset, frictionCoeff])
-        invalid_offset = (not invalid_values and self.toadpilot_capable and
-                          abs(latAccelOffset) > TOADPILOT_LAT_ACCEL_OFFSET_MAX)
+        invalid_offset = (not invalid_values and self.ragepilot_capable and
+                          abs(latAccelOffset) > RAGEPILOT_LAT_ACCEL_OFFSET_MAX)
         if invalid_values or invalid_offset:
-          cloudlog.error("Live torque parameters are invalid or the TOADPILOT offset exceeds its sanity bound.")
+          cloudlog.error("Live torque parameters are invalid or the RAGEPILOT offset exceeds its sanity bound.")
           liveTorqueParameters.liveValid = False
           self.reset()
         else:
           liveTorqueParameters.liveValid = True
           latAccelFactor = np.clip(latAccelFactor, self.min_lataccel_factor, self.max_lataccel_factor)
-          if self.toadpilot_capable:
-            latAccelOffset = np.clip(latAccelOffset, -TOADPILOT_LAT_ACCEL_OFFSET_MAX, TOADPILOT_LAT_ACCEL_OFFSET_MAX)
+          if self.ragepilot_capable:
+            latAccelOffset = np.clip(latAccelOffset, -RAGEPILOT_LAT_ACCEL_OFFSET_MAX, RAGEPILOT_LAT_ACCEL_OFFSET_MAX)
           frictionCoeff = np.clip(frictionCoeff, self.min_friction, self.max_friction)
           self.update_params({'latAccelFactor': latAccelFactor, 'latAccelOffset': latAccelOffset, 'frictionCoefficient': frictionCoeff})
 
     if with_points:
       liveTorqueParameters.points = self.filtered_points.get_points()[:, [0, 2]].tolist()
 
-    toadpilot_live_tune = (self.toadpilot_capable and getattr(frogpilot_toggles, "toadpilot_enabled", False) is True and
-                           getattr(frogpilot_toggles, "toadpilot_profile", "observe") != "observe" and
-                           getattr(frogpilot_toggles, "toadpilot_auto_tune", False) is True)
-    use_custom_factor = frogpilot_toggles.use_custom_lat_accel_factor and not toadpilot_live_tune and not with_points
-    use_custom_friction = frogpilot_toggles.use_custom_steer_friction and not toadpilot_live_tune and not with_points
+    ragepilot_live_tune = (self.ragepilot_capable and getattr(frogpilot_toggles, "ragepilot_enabled", False) is True and
+                           getattr(frogpilot_toggles, "ragepilot_profile", "observe") != "observe" and
+                           getattr(frogpilot_toggles, "ragepilot_auto_tune", False) is True)
+    use_custom_factor = frogpilot_toggles.use_custom_lat_accel_factor and not ragepilot_live_tune and not with_points
+    use_custom_friction = frogpilot_toggles.use_custom_steer_friction and not ragepilot_live_tune and not with_points
     filtered_factor = float(self.filtered_params['latAccelFactor'].x)
     filtered_offset = float(self.filtered_params['latAccelOffset'].x)
     filtered_friction = float(self.filtered_params['frictionCoefficient'].x)
@@ -521,12 +521,12 @@ class TorqueEstimator(ParameterEstimator):
       # v2 cache values have one fixed contract, independent of the active estimator cadence.
       filtered_factor = float(np.clip(filtered_factor, self.cache_min_lataccel_factor, self.cache_max_lataccel_factor))
       filtered_friction = float(np.clip(filtered_friction, self.cache_min_friction, self.cache_max_friction))
-      if self.toadpilot_capable:
-        filtered_offset = float(np.clip(filtered_offset, -TOADPILOT_LAT_ACCEL_OFFSET_MAX, TOADPILOT_LAT_ACCEL_OFFSET_MAX))
+      if self.ragepilot_capable:
+        filtered_offset = float(np.clip(filtered_offset, -RAGEPILOT_LAT_ACCEL_OFFSET_MAX, RAGEPILOT_LAT_ACCEL_OFFSET_MAX))
     liveTorqueParameters.latAccelFactorFiltered = float(frogpilot_toggles.steer_lat_accel_factor if use_custom_factor
                                                          else filtered_factor)
     # The Camry's saved torque tune has a zero offset. The fitted offset belongs to the learner's calibration.
-    saved_camry_tune = self.toadpilot_capable and use_custom_factor and use_custom_friction
+    saved_camry_tune = self.ragepilot_capable and use_custom_factor and use_custom_friction
     liveTorqueParameters.latAccelOffsetFiltered = 0.0 if saved_camry_tune else filtered_offset
     liveTorqueParameters.frictionCoefficientFiltered = float(frogpilot_toggles.steer_friction if use_custom_friction
                                                               else filtered_friction)
@@ -536,13 +536,13 @@ class TorqueEstimator(ParameterEstimator):
     return msg
 
 
-def _consume_toadpilot_reset(estimator, params, status_params):
-  if not params.get_bool(TOADPILOT_RESET_TUNE_KEY):
+def _consume_ragepilot_reset(estimator, params, status_params):
+  if not params.get_bool(RAGEPILOT_RESET_TUNE_KEY):
     return False
   estimator.reset_to_offline()
   params.remove("LiveTorqueParameters")
-  params.remove(TOADPILOT_RESET_TUNE_KEY)
-  status_params.remove(TOADPILOT_TUNE_STATUS_KEY)
+  params.remove(RAGEPILOT_RESET_TUNE_KEY)
+  status_params.remove(RAGEPILOT_TUNE_STATUS_KEY)
   return True
 
 
@@ -557,8 +557,8 @@ def main(demo=False):
   with car.CarParams.from_bytes(params.get("CarParams", block=True)) as CP:
     estimator = TorqueEstimator(CP)
 
-  if not estimator.toadpilot_high_torque_authorized:
-    status_params.remove(TOADPILOT_TORQUE_STATUS_KEY)
+  if not estimator.ragepilot_high_torque_authorized:
+    status_params.remove(RAGEPILOT_TORQUE_STATUS_KEY)
 
   last_torque_summary_write = 0.0
   last_persisted_extended_samples = 0
@@ -570,16 +570,16 @@ def main(demo=False):
 
   if not frogpilot_toggles.liveValid:
     estimator = TorqueEstimator(CP, True)
-  estimator.configure_toadpilot_observer(frogpilot_toggles)
+  estimator.configure_ragepilot_observer(frogpilot_toggles)
 
   while True:
     sm.update()
     if sm.frame % 20 == 0:
-      _consume_toadpilot_reset(estimator, params, status_params)
+      _consume_ragepilot_reset(estimator, params, status_params)
 
     if sm['frogpilotPlan'].togglesUpdated:
       frogpilot_toggles = get_frogpilot_toggles()
-      estimator.configure_toadpilot_observer(frogpilot_toggles)
+      estimator.configure_ragepilot_observer(frogpilot_toggles)
 
     if sm.all_checks():
       for which in sm.updated.keys():
@@ -596,19 +596,19 @@ def main(demo=False):
       msg = estimator.get_msg(valid=sm.all_checks(), with_points=True, frogpilot_toggles=frogpilot_toggles)
       params.put_nonblocking("LiveTorqueParameters", msg.to_bytes())
 
-    if sm.frame % 20 == 0 and estimator.toadpilot_observe_enabled:
+    if sm.frame % 20 == 0 and estimator.ragepilot_observe_enabled:
       # High-authority data is diagnostics-only and never enters filtered_points.
-      collecting = bool(estimator.toadpilot_collecting and sm.all_checks())
-      snapshot = estimator.toadpilot_observer.snapshot(collecting=collecting)
-      status_params.put_nonblocking(TOADPILOT_TUNE_STATUS_KEY,
+      collecting = bool(estimator.ragepilot_collecting and sm.all_checks())
+      snapshot = estimator.ragepilot_observer.snapshot(collecting=collecting)
+      status_params.put_nonblocking(RAGEPILOT_TUNE_STATUS_KEY,
                                     json.dumps(snapshot, sort_keys=True, separators=(",", ":")))
 
-    if sm.frame % 20 == 0 and estimator.toadpilot_high_torque_authorized:
-      torque_snapshot = estimator.toadpilot_torque_snapshot(
+    if sm.frame % 20 == 0 and estimator.ragepilot_high_torque_authorized:
+      torque_snapshot = estimator.ragepilot_torque_snapshot(
         inputs_valid=sm.all_checks(), route_id=params.get("CurrentRoute", encoding="utf-8"),
-        experimental_max_torque=getattr(frogpilot_toggles, "toadpilot_experimental_max_torque", None),
+        experimental_max_torque=getattr(frogpilot_toggles, "ragepilot_experimental_max_torque", None),
       )
-      status_params.put_nonblocking(TOADPILOT_TORQUE_STATUS_KEY,
+      status_params.put_nonblocking(RAGEPILOT_TORQUE_STATUS_KEY,
                                     json.dumps(torque_snapshot, sort_keys=True, separators=(",", ":")))
       route_has_diagnostic = (torque_snapshot["extended_output_samples"] > 0 or
                               torque_snapshot["temporary_fault_seen"] or
@@ -621,7 +621,7 @@ def main(demo=False):
       # The manager synchronously writes the final snapshot at the offroad transition.
       periodic_due = time.monotonic() - last_torque_summary_write >= 60.0
       if route_has_diagnostic and (fault_changed or first_extension or periodic_due):
-        params.put_nonblocking(TOADPILOT_TORQUE_CHECKPOINT_KEY,
+        params.put_nonblocking(RAGEPILOT_TORQUE_CHECKPOINT_KEY,
                                json.dumps(torque_snapshot, sort_keys=True, separators=(",", ":")))
         last_torque_summary_write = time.monotonic()
         last_persisted_extended_samples = torque_snapshot["extended_output_samples"]

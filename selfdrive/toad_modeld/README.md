@@ -1,6 +1,6 @@
-# ToadPilot on-device model integration
+# RagePilot on-device model integration
 
-Built around the **2022 Toyota Camry Hybrid on a C3 Lite with AGNOS 10.1**. Related 2021–2024 Camry Hybrids share the vehicle platform but are not individually validated. Start with the [simple overview](../../README.md) and [setup example](../../docs/TOADPILOT_SETUP.md). The details below are for model installation and development.
+Built around the **2022 Toyota Camry Hybrid on a C3 Lite with AGNOS 10.1**. Related 2021–2024 Camry Hybrids share the vehicle platform but are not individually validated. Start with the [simple overview](../../README.md) and [setup example](../../docs/RAGEPILOT_SETUP.md). The details below are for model installation and development.
 
 Supported models use the comma device's existing QCOM GPU:
 
@@ -55,7 +55,7 @@ matching the controller and the delay publisher. A validated live estimate can
 replace the fallback. Smoothing and the
 0.075-second frame/action horizon are added explicitly.
 
-Normal cruise retains ToadPilot's existing longitudinal planner. Experimental
+Normal cruise retains RagePilot's existing longitudinal planner. Experimental
 Mode takes the smaller of the MPC and model acceleration, combines their stop
 requests, and retains the planner's acceleration limits. No special freeway speed
 policy is introduced. The additive cereal Action fields use upstream ordinals;

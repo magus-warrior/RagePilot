@@ -115,7 +115,7 @@ def test_cancel_before_next_step(monkeypatch, case):
   if case == 'turn': m.meta.turnDirection = 'left'
   if case == 'junction': c.no_junction_until = 0.
   if case == 'side': c.starpilot_path_recovery.wide.selected = 1
-  if case == 'disabled': c.frogpilot_toggles.toadpilot_enabled = False
+  if case == 'disabled': c.frogpilot_toggles.ragepilot_enabled = False
   if case == 'weak': m.laneLineProbs[2] = .59
   if case == 'jump': m = lane(10, offset=.04)
   if case == 'bad_can': cs.canValid = False

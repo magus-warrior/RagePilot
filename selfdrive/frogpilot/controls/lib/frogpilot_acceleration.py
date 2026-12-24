@@ -113,7 +113,7 @@ class FrogPilotAcceleration:
       traffic_max_accel = min(get_max_accel_ramp_off(traffic_max_accel, self.frogpilot_planner.v_cruise, v_ego),
                               traffic_max_accel)
 
-    if getattr(frogpilot_toggles, "toadpilot_responsive_takeoff", False):
+    if getattr(frogpilot_toggles, "ragepilot_responsive_takeoff", False):
       # Keep the selected Human Acceleration/profile ceiling in traffic. This
       # is a ceiling, not a forced acceleration: the lead-aware MPC still
       # chooses the trajectory and every stop/brake gate remains downstream.

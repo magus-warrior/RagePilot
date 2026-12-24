@@ -219,15 +219,15 @@ class DiagnosticsTests(unittest.TestCase):
       self.assertIsNone(response['samples'][0]['speed'])
 
   def test_model_changes_require_confirmed_offroad_and_installed_runtime(self):
-    with patch.object(helpers, '_require_toadpilot_offroad', side_effect=ValueError('onroad')), \
+    with patch.object(helpers, '_require_ragepilot_offroad', side_effect=ValueError('onroad')), \
          patch.object(helpers.params, 'put') as put:
       with self.assertRaises(ValueError):
-        helpers.set_toadpilot_model({'model': 'toad-south-carolina'})
+        helpers.set_ragepilot_model({'model': 'toad-south-carolina'})
       put.assert_not_called()
-    with patch.object(helpers, '_require_toadpilot_offroad'), \
-         patch.object(helpers, 'get_toadpilot_models', return_value={'models': [dict(id='missing', installed=False)]}):
+    with patch.object(helpers, '_require_ragepilot_offroad'), \
+         patch.object(helpers, 'get_ragepilot_models', return_value={'models': [dict(id='missing', installed=False)]}):
       with self.assertRaises(ValueError):
-        helpers.set_toadpilot_model({'model': 'missing'})
+        helpers.set_ragepilot_model({'model': 'missing'})
 
   def test_http_health_reports_stale_and_download_rejects_invalid_id(self):
     client = app.test_client()

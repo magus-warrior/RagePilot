@@ -209,7 +209,7 @@ def main():
       except ValueError:cfg={}
       next_settings=start+2.
     sample=None
-    if cfg.get('toadpilot_telemetry') and cfg.get('car_model')=='TOYOTA_CAMRY_TSS2':
+    if cfg.get('ragepilot_telemetry') and cfg.get('car_model')=='TOYOTA_CAMRY_TSS2':
       if client is None:
         client=VisionIpcClient('camerad',VisionStreamType.VISION_STREAM_ROAD,True)
       if client.is_connected() or client.connect(False):

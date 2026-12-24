@@ -45,7 +45,7 @@ class FrogPilotVCruise:
   def update(self, carState, controlsState, frogpilotCarState, frogpilotNavigation, gps_position, v_cruise, v_ego,
              frogpilot_toggles, *, navigation_age_s=float("inf"), navigation_valid=False, now=None, dashboard_limit_valid=False):
     map_stop_now = time.monotonic() if now is None else now
-    map_stop_enabled = bool(getattr(frogpilot_toggles, "toadpilot_map_stop_assist", False) and controlsState.enabled)
+    map_stop_enabled = bool(getattr(frogpilot_toggles, "ragepilot_map_stop_assist", False) and controlsState.enabled)
     condition_valid = bool(navigation_valid and frogpilotNavigation.intersectionConditionValid)
     condition_type = str(frogpilotNavigation.intersectionConditionType) if condition_valid else "unknown"
     finite_navigation_age = (isinstance(navigation_age_s, (int, float)) and not isinstance(navigation_age_s, bool) and

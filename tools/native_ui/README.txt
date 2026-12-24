@@ -2,7 +2,7 @@ Abrasax native UI upgrade
 
 The installed branch was a stripped release. Native source was recovered from
 MrXelious/FrogPilot at 834a37e6b5b881e7af2866ca30f8202a8f376774. Its original
-cereal/car.capnp and cereal/log.capnp match the initial ToadPilot snapshot byte
+cereal/car.capnp and cereal/log.capnp match the initial RagePilot snapshot byte
 for byte. Native sources retain their original licenses; the manifest records
 Git blob hashes. Existing Python code, current schemas, vehicle settings and
 model artifacts are retained. The C++ generator uses the CURRENT schemas.
@@ -31,7 +31,7 @@ Onroad speed-limit button and curve-display checks (isolated settings):
   python3 tools/native_ui/test_onroad_controls.py
 TOADPILOT_API may point at an isolated Fleet Manager while developing.
 
-The extra ToadPilot page was removed. FrogPilot's Driving Controls / Driving
+The extra RagePilot page was removed. FrogPilot's Driving Controls / Driving
 Model page uses its original full-screen touch dialog, with the validated Fleet
 Manager installed-model API. Direct selection requires confirmed offroad state
 and a matching runtime. Explicit model selection disables randomization. The dialog

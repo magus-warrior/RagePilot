@@ -7,35 +7,35 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from openpilot.common.params import Params, UnknownKeyName
-from openpilot.selfdrive.frogpilot.toadpilot import (DEFAULT_TOADPILOT_CONFIG, TOADPILOT_CONFIG_KEY,
-                                                     TOADPILOT_PROFILES, TOADPILOT_STEERING_RESPONSE_LATCH_ENV,
-                                                     TOADPILOT_STEERING_RESPONSE_BUILD,
-                                                     TOADPILOT_STEERING_RESPONSE_PANDA_SIGNATURES,
-                                                     TOADPILOT_STEERING_RESPONSE_PROFILE,
-                                                     TOADPILOT_STEERING_RESPONSE_REQUEST_KEY,
-                                                     TOADPILOT_STEERING_STATUS_KEY,
-                                                     TOADPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION,
-                                                     TOADPILOT_STOP_GO_LAST_ROUTE_KEY,
-                                                     TOADPILOT_STOP_GO_STATUS_KEY,
-                                                     TOADPILOT_TORQUE_CHECKPOINT_KEY,
-                                                     TOADPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
-                                                     TOADPILOT_TORQUE_LAST_ROUTE_KEY,
-                                                     TOADPILOT_TORQUE_STATUS_KEY,
+from openpilot.selfdrive.frogpilot.ragepilot import (DEFAULT_RAGEPILOT_CONFIG, RAGEPILOT_CONFIG_KEY,
+                                                     RAGEPILOT_PROFILES, RAGEPILOT_STEERING_RESPONSE_LATCH_ENV,
+                                                     RAGEPILOT_STEERING_RESPONSE_BUILD,
+                                                     RAGEPILOT_STEERING_RESPONSE_PANDA_SIGNATURES,
+                                                     RAGEPILOT_STEERING_RESPONSE_PROFILE,
+                                                     RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY,
+                                                     RAGEPILOT_STEERING_STATUS_KEY,
+                                                     RAGEPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION,
+                                                     RAGEPILOT_STOP_GO_LAST_ROUTE_KEY,
+                                                     RAGEPILOT_STOP_GO_STATUS_KEY,
+                                                     RAGEPILOT_TORQUE_CHECKPOINT_KEY,
+                                                     RAGEPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
+                                                     RAGEPILOT_TORQUE_LAST_ROUTE_KEY,
+                                                     RAGEPILOT_TORQUE_STATUS_KEY,
                                                      ToadPilotConfig,
-                                                     ToadPilotHighAuthorityObserver, ToadPilotLateralAssist,
-                                                     ToadPilotStraightLineSmoother, ToadPilotTorqueCommandTrace,
-                                                     config_from_toggles, decode_toadpilot_config,
-                                                     latch_toadpilot_steering_response_request,
-                                                     normalize_toadpilot_config, read_toadpilot_config,
-                                                     read_toadpilot_steering_response_latch,
-                                                     read_toadpilot_steering_response_profile,
-                                                     read_toadpilot_steering_response_request, write_toadpilot_config,
-                                                     write_toadpilot_steering_response_request,
-                                                     persist_toadpilot_torque_last_route,
-                                                     persist_toadpilot_stop_go_last_route,
-                                                     toadpilot_steering_response_panda_matched,
-                                                     valid_toadpilot_stop_go_summary,
-                                                     valid_toadpilot_torque_summary)
+                                                     RagePilotHighAuthorityObserver, RagePilotLateralAssist,
+                                                     RagePilotStraightLineSmoother, RagePilotTorqueCommandTrace,
+                                                     config_from_toggles, decode_ragepilot_config,
+                                                     latch_ragepilot_steering_response_request,
+                                                     normalize_ragepilot_config, read_ragepilot_config,
+                                                     read_ragepilot_steering_response_latch,
+                                                     read_ragepilot_steering_response_profile,
+                                                     read_ragepilot_steering_response_request, write_ragepilot_config,
+                                                     write_ragepilot_steering_response_request,
+                                                     persist_ragepilot_torque_last_route,
+                                                     persist_ragepilot_stop_go_last_route,
+                                                     ragepilot_steering_response_panda_matched,
+                                                     valid_ragepilot_stop_go_summary,
+                                                     valid_ragepilot_torque_summary)
 
 
 def run_assist(assist, config, **overrides):
@@ -54,7 +54,7 @@ def run_assist(assist, config, **overrides):
 
 class TestToadPilotConfig(unittest.TestCase):
   def test_new_install_defaults_enable_guarded_assists(self):
-    self.assertEqual(DEFAULT_TOADPILOT_CONFIG, ToadPilotConfig(
+    self.assertEqual(DEFAULT_RAGEPILOT_CONFIG, ToadPilotConfig(
       enabled=True,
       profile="adaptive",
       auto_tune=True,
@@ -71,7 +71,7 @@ class TestToadPilotConfig(unittest.TestCase):
     ))
 
   def test_normalizes_valid_config(self):
-    config = normalize_toadpilot_config({
+    config = normalize_ragepilot_config({
       "version": 13,
       "enabled": True,
       "profile": "full",
@@ -106,12 +106,12 @@ class TestToadPilotConfig(unittest.TestCase):
 
   def test_partial_update_preserves_base(self):
     base = ToadPilotConfig(enabled=True, profile="adaptive", auto_tune=False, telemetry=False)
-    config = normalize_toadpilot_config({"profile": "full"}, base=base, partial=True)
+    config = normalize_ragepilot_config({"profile": "full"}, base=base, partial=True)
 
     self.assertEqual(config, replace(base, profile="full"))
 
   def test_torque_command_trace_preserves_entry_and_rolling_fault_tail(self):
-    trace = ToadPilotTorqueCommandTrace()
+    trace = RagePilotTorqueCommandTrace()
     for frame in range(60):
       trace.update(frame * 0.01, 1500, temporary_fault=False)
     trace.update(0.60, 1505, temporary_fault=False)
@@ -149,21 +149,21 @@ class TestToadPilotConfig(unittest.TestCase):
 
     for config in invalid_configs:
       with self.subTest(config=config), self.assertRaises(ValueError):
-        normalize_toadpilot_config(config)
+        normalize_ragepilot_config(config)
 
   def test_v12_driving_preferences_migrate_without_resetting_choices(self):
     original = ToadPilotConfig(profile="full", modern_longitudinal=True, accel_boost=True, starpilot_response=True)
     legacy = asdict(original)
     del legacy["matched_lead_prediction"], legacy["pickup_strength"]
     legacy["version"] = 12
-    self.assertEqual(decode_toadpilot_config(json.dumps(legacy)), original)
+    self.assertEqual(decode_ragepilot_config(json.dumps(legacy)), original)
     del legacy["telemetry"]
-    self.assertFalse(decode_toadpilot_config(json.dumps(legacy)).enabled)
+    self.assertFalse(decode_ragepilot_config(json.dumps(legacy)).enabled)
 
   def test_invalid_encoded_config_falls_back_to_safe_default(self):
     for raw_config in (b"not-json", b'{"enabled":true,"profile":"unknown"}'):
       with self.subTest(raw_config=raw_config):
-        config = decode_toadpilot_config(raw_config)
+        config = decode_ragepilot_config(raw_config)
         self.assertFalse(config.enabled)
         self.assertEqual(config.profile, "observe")
         self.assertFalse(config.lane_centering_assist)
@@ -179,7 +179,7 @@ class TestToadPilotConfig(unittest.TestCase):
       "telemetry": False,
     }
 
-    config = decode_toadpilot_config(json.dumps(legacy))
+    config = decode_ragepilot_config(json.dumps(legacy))
 
     self.assertEqual(config.version, 13)
     self.assertTrue(config.enabled)
@@ -216,7 +216,7 @@ class TestToadPilotConfig(unittest.TestCase):
       "automatic_traffic_mode": True,
       "map_stop_assist": True,
     }
-    self.assertEqual(decode_toadpilot_config(json.dumps(explicit)), ToadPilotConfig(**expected))
+    self.assertEqual(decode_ragepilot_config(json.dumps(explicit)), ToadPilotConfig(**expected))
 
   def test_explicit_v3_config_migrates_with_stop_and_go_enabled(self):
     explicit = {
@@ -233,7 +233,7 @@ class TestToadPilotConfig(unittest.TestCase):
 
     expected = {**explicit, "version": 13, "straight_line_smoothing": True, "experimental_max_torque": 1500,
                 "improved_stop_and_go": True, "automatic_traffic_mode": True, "map_stop_assist": True}
-    self.assertEqual(decode_toadpilot_config(json.dumps(explicit)), ToadPilotConfig(**expected))
+    self.assertEqual(decode_ragepilot_config(json.dumps(explicit)), ToadPilotConfig(**expected))
 
   def test_explicit_v4_config_migrates_with_straight_smoothing_enabled(self):
     explicit = {
@@ -251,7 +251,7 @@ class TestToadPilotConfig(unittest.TestCase):
 
     expected = {**explicit, "version": 13, "straight_line_smoothing": True, "experimental_max_torque": 1500,
                 "automatic_traffic_mode": True, "map_stop_assist": True}
-    self.assertEqual(decode_toadpilot_config(json.dumps(explicit)), ToadPilotConfig(**expected))
+    self.assertEqual(decode_ragepilot_config(json.dumps(explicit)), ToadPilotConfig(**expected))
 
   def test_explicit_v5_config_migrates_to_stock_experimental_cap(self):
     explicit = {
@@ -270,7 +270,7 @@ class TestToadPilotConfig(unittest.TestCase):
 
     expected = {**explicit, "version": 13, "experimental_max_torque": 1500,
                 "automatic_traffic_mode": True, "map_stop_assist": True}
-    self.assertEqual(decode_toadpilot_config(json.dumps(explicit)), ToadPilotConfig(**expected))
+    self.assertEqual(decode_ragepilot_config(json.dumps(explicit)), ToadPilotConfig(**expected))
 
   def test_explicit_v6_config_enables_navigation_automation_defaults(self):
     explicit = {
@@ -289,7 +289,7 @@ class TestToadPilotConfig(unittest.TestCase):
     }
 
     expected = {**explicit, "version": 13, "automatic_traffic_mode": True, "map_stop_assist": True}
-    self.assertEqual(decode_toadpilot_config(json.dumps(explicit)), ToadPilotConfig(**expected))
+    self.assertEqual(decode_ragepilot_config(json.dumps(explicit)), ToadPilotConfig(**expected))
 
   def test_malformed_or_hybrid_v2_config_fails_closed(self):
     valid_v2 = {
@@ -310,7 +310,7 @@ class TestToadPilotConfig(unittest.TestCase):
 
     for raw_config in malformed:
       with self.subTest(raw_config=raw_config):
-        config = decode_toadpilot_config(json.dumps(raw_config))
+        config = decode_ragepilot_config(json.dumps(raw_config))
         self.assertFalse(config.enabled)
         self.assertEqual(config.profile, "observe")
         self.assertFalse(config.lane_centering_assist)
@@ -320,10 +320,10 @@ class TestToadPilotConfig(unittest.TestCase):
 
   def test_malformed_shared_toggles_fall_back_safely(self):
     toggles = SimpleNamespace(
-      toadpilot_enabled="false",
-      toadpilot_profile=[],
-      toadpilot_auto_tune="false",
-      toadpilot_curve_assist_in_experimental=1,
+      ragepilot_enabled="false",
+      ragepilot_profile=[],
+      ragepilot_auto_tune="false",
+      ragepilot_curve_assist_in_experimental=1,
     )
     config = config_from_toggles(toggles)
     self.assertFalse(config.enabled)
@@ -337,8 +337,8 @@ class TestToadPilotConfig(unittest.TestCase):
 
   def test_incomplete_shared_toggle_snapshot_fails_closed_atomically(self):
     config = config_from_toggles(SimpleNamespace(
-      toadpilot_enabled=True,
-      toadpilot_profile="adaptive",
+      ragepilot_enabled=True,
+      ragepilot_profile="adaptive",
     ))
 
     self.assertFalse(config.enabled)
@@ -353,95 +353,95 @@ class TestToadPilotConfig(unittest.TestCase):
 
     with TemporaryDirectory() as params_path:
       params = Params(params_path)
-      written = write_toadpilot_config(expected, params)
+      written = write_ragepilot_config(expected, params)
 
       self.assertEqual(written, expected)
-      self.assertIsNotNone(params.get(TOADPILOT_CONFIG_KEY))
-      self.assertEqual(read_toadpilot_config(params), expected)
+      self.assertIsNotNone(params.get(RAGEPILOT_CONFIG_KEY))
+      self.assertEqual(read_ragepilot_config(params), expected)
 
-      params.remove(TOADPILOT_CONFIG_KEY)
-      self.assertEqual(read_toadpilot_config(params), DEFAULT_TOADPILOT_CONFIG)
+      params.remove(RAGEPILOT_CONFIG_KEY)
+      self.assertEqual(read_ragepilot_config(params), DEFAULT_RAGEPILOT_CONFIG)
 
   def test_steering_response_request_defaults_off_and_round_trips_separately(self):
     with TemporaryDirectory() as params_path:
       params = Params(params_path)
-      self.assertFalse(read_toadpilot_steering_response_request(params))
+      self.assertFalse(read_ragepilot_steering_response_request(params))
 
-      self.assertTrue(write_toadpilot_steering_response_request(True, params))
-      self.assertTrue(read_toadpilot_steering_response_request(params))
-      self.assertEqual(params.get(TOADPILOT_STEERING_RESPONSE_REQUEST_KEY, encoding="utf-8"),
-                       TOADPILOT_STEERING_RESPONSE_PROFILE)
-      self.assertEqual(read_toadpilot_config(params), DEFAULT_TOADPILOT_CONFIG)
+      self.assertTrue(write_ragepilot_steering_response_request(True, params))
+      self.assertTrue(read_ragepilot_steering_response_request(params))
+      self.assertEqual(params.get(RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY, encoding="utf-8"),
+                       RAGEPILOT_STEERING_RESPONSE_PROFILE)
+      self.assertEqual(read_ragepilot_config(params), DEFAULT_RAGEPILOT_CONFIG)
 
-      self.assertFalse(write_toadpilot_steering_response_request(False, params))
-      self.assertFalse(read_toadpilot_steering_response_request(params))
-      self.assertIsNone(params.get(TOADPILOT_STEERING_RESPONSE_REQUEST_KEY))
+      self.assertFalse(write_ragepilot_steering_response_request(False, params))
+      self.assertFalse(read_ragepilot_steering_response_request(params))
+      self.assertIsNone(params.get(RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY))
 
   def test_steering_response_request_rejects_non_boolean_writes_and_malformed_storage(self):
     with TemporaryDirectory() as params_path:
       params = Params(params_path)
       with self.assertRaisesRegex(ValueError, "must be a boolean"):
-        write_toadpilot_steering_response_request(1, params)
+        write_ragepilot_steering_response_request(1, params)
 
       for malformed in ("true", "1", "camry_tss2_response_research_v0"):
         with self.subTest(malformed=malformed):
-          params.put(TOADPILOT_STEERING_RESPONSE_REQUEST_KEY, malformed)
-          self.assertFalse(read_toadpilot_steering_response_request(params))
+          params.put(RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY, malformed)
+          self.assertFalse(read_ragepilot_steering_response_request(params))
 
   def test_steering_response_boot_latch_requires_exact_profile_and_is_immutable_until_relatch(self):
     with TemporaryDirectory() as params_path:
       params = Params(params_path)
       environ = {}
 
-      params.put(TOADPILOT_STEERING_RESPONSE_REQUEST_KEY, "camry_tss2_response_research_v1")
-      self.assertIsNone(latch_toadpilot_steering_response_request(params, environ))
-      self.assertNotIn(TOADPILOT_STEERING_RESPONSE_LATCH_ENV, environ)
-      self.assertFalse(read_toadpilot_steering_response_latch(environ))
+      params.put(RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY, "camry_tss2_response_research_v1")
+      self.assertIsNone(latch_ragepilot_steering_response_request(params, environ))
+      self.assertNotIn(RAGEPILOT_STEERING_RESPONSE_LATCH_ENV, environ)
+      self.assertFalse(read_ragepilot_steering_response_latch(environ))
 
-      write_toadpilot_steering_response_request(True, params)
-      self.assertEqual(read_toadpilot_steering_response_profile(params), TOADPILOT_STEERING_RESPONSE_PROFILE)
+      write_ragepilot_steering_response_request(True, params)
+      self.assertEqual(read_ragepilot_steering_response_profile(params), RAGEPILOT_STEERING_RESPONSE_PROFILE)
       # A persistent write alone cannot change the manager-lifetime latch.
-      self.assertFalse(read_toadpilot_steering_response_latch(environ))
+      self.assertFalse(read_ragepilot_steering_response_latch(environ))
 
-      self.assertEqual(latch_toadpilot_steering_response_request(params, environ),
-                       TOADPILOT_STEERING_RESPONSE_PROFILE)
-      self.assertTrue(read_toadpilot_steering_response_latch(environ))
+      self.assertEqual(latch_ragepilot_steering_response_request(params, environ),
+                       RAGEPILOT_STEERING_RESPONSE_PROFILE)
+      self.assertTrue(read_ragepilot_steering_response_latch(environ))
 
-      write_toadpilot_steering_response_request(False, params)
-      self.assertTrue(read_toadpilot_steering_response_latch(environ))
-      self.assertIsNone(read_toadpilot_steering_response_profile(params))
+      write_ragepilot_steering_response_request(False, params)
+      self.assertTrue(read_ragepilot_steering_response_latch(environ))
+      self.assertIsNone(read_ragepilot_steering_response_profile(params))
 
   def test_steering_response_requires_exact_single_panda_firmware_signature(self):
     with TemporaryDirectory() as params_path:
       params = Params(params_path)
-      expected = next(iter(TOADPILOT_STEERING_RESPONSE_PANDA_SIGNATURES))
+      expected = next(iter(RAGEPILOT_STEERING_RESPONSE_PANDA_SIGNATURES))
 
-      self.assertFalse(toadpilot_steering_response_panda_matched(params))
+      self.assertFalse(ragepilot_steering_response_panda_matched(params))
       params.put("PandaSignatures", b"wrong")
-      self.assertFalse(toadpilot_steering_response_panda_matched(params))
+      self.assertFalse(ragepilot_steering_response_panda_matched(params))
       params.put("PandaSignatures", expected + b"," + expected)
-      self.assertFalse(toadpilot_steering_response_panda_matched(params))
+      self.assertFalse(ragepilot_steering_response_panda_matched(params))
       params.put("PandaSignatures", expected)
-      self.assertTrue(toadpilot_steering_response_panda_matched(params))
+      self.assertTrue(ragepilot_steering_response_panda_matched(params))
 
   def test_internal_params_allowlist_rejects_malformed_and_unknown_keys(self):
     with TemporaryDirectory() as params_path:
       params = Params(params_path)
-      self.assertEqual(params.check_key(TOADPILOT_CONFIG_KEY), TOADPILOT_CONFIG_KEY.encode())
-      self.assertEqual(params.check_key(TOADPILOT_STEERING_RESPONSE_REQUEST_KEY),
-                       TOADPILOT_STEERING_RESPONSE_REQUEST_KEY.encode())
+      self.assertEqual(params.check_key(RAGEPILOT_CONFIG_KEY), RAGEPILOT_CONFIG_KEY.encode())
+      self.assertEqual(params.check_key(RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY),
+                       RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY.encode())
 
-      for key in (b"\xff", b"ToadPilotConfig\x00", "ToadPilotConfig\x00", "ToadPilotUnknown"):
+      for key in (b"\xff", b"ToadPilotConfig\x00", "ToadPilotConfig\x00", "RagePilotUnknown"):
         with self.subTest(key=key), self.assertRaises(UnknownKeyName):
           params.check_key(key)
 
   def test_completed_torque_summary_is_validated_and_persisted(self):
     summary = {
-      "schema_version": TOADPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
+      "schema_version": RAGEPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
       "published_at_unix": 110.0,
       "fingerprint": "TOYOTA_CAMRY_TSS2",
-      "steering_response_profile": TOADPILOT_STEERING_RESPONSE_PROFILE,
-      "steering_response_build": TOADPILOT_STEERING_RESPONSE_BUILD,
+      "steering_response_profile": RAGEPILOT_STEERING_RESPONSE_PROFILE,
+      "steering_response_build": RAGEPILOT_STEERING_RESPONSE_BUILD,
       "route_id": "00000001--2026-07-18--12-00-00",
       "route_started_at_unix": 100.0,
       "route_complete": False,
@@ -453,13 +453,13 @@ class TestToadPilotConfig(unittest.TestCase):
       "temporary_fault_seen": False,
       "permanent_fault_seen": False,
     }
-    self.assertTrue(valid_toadpilot_torque_summary(summary))
+    self.assertTrue(valid_ragepilot_torque_summary(summary))
 
     with TemporaryDirectory() as params_path, TemporaryDirectory() as status_path, TemporaryDirectory() as journal_path:
       params = Params(params_path)
       status_params = Params(status_path)
-      status_params.put(TOADPILOT_TORQUE_STATUS_KEY, json.dumps(summary))
-      status_params.put(TOADPILOT_STEERING_STATUS_KEY, json.dumps({
+      status_params.put(RAGEPILOT_TORQUE_STATUS_KEY, json.dumps(summary))
+      status_params.put(RAGEPILOT_STEERING_STATUS_KEY, json.dumps({
         "schema_version": 1,
         "published_at_unix": 110.5,
         "route_started_at_unix": 100.0,
@@ -474,19 +474,19 @@ class TestToadPilotConfig(unittest.TestCase):
         "command_trace_windows": 1,
       }))
 
-      self.assertFalse(persist_toadpilot_torque_last_route(params, status_params, completed_at_unix=109.0,
+      self.assertFalse(persist_ragepilot_torque_last_route(params, status_params, completed_at_unix=109.0,
                                                            journal_dir=journal_path))
-      self.assertIsNone(params.get(TOADPILOT_TORQUE_LAST_ROUTE_KEY))
-      self.assertTrue(persist_toadpilot_torque_last_route(params, status_params, completed_at_unix=111.0,
+      self.assertIsNone(params.get(RAGEPILOT_TORQUE_LAST_ROUTE_KEY))
+      self.assertTrue(persist_ragepilot_torque_last_route(params, status_params, completed_at_unix=111.0,
                                                           journal_dir=journal_path))
-      saved = json.loads(params.get(TOADPILOT_TORQUE_LAST_ROUTE_KEY))
+      saved = json.loads(params.get(RAGEPILOT_TORQUE_LAST_ROUTE_KEY))
       self.assertTrue(saved["route_complete"])
       self.assertEqual(saved["completed_at_unix"], 111.0)
       self.assertEqual(saved["summary_source"], "manager_offroad_transition")
       self.assertEqual(saved["selected_max_torque"], 1525)
       self.assertEqual(saved["command_trace"][0]["output_can"], 1505)
       self.assertEqual(saved["command_trace_source"], "controlsd_shared_memory_at_offroad_transition")
-      self.assertTrue(valid_toadpilot_torque_summary(saved))
+      self.assertTrue(valid_ragepilot_torque_summary(saved))
       journal_files = os.listdir(journal_path)
       self.assertEqual(len(journal_files), 1)
       with open(os.path.join(journal_path, journal_files[0]), encoding="utf-8") as stream:
@@ -497,11 +497,11 @@ class TestToadPilotConfig(unittest.TestCase):
 
   def test_torque_summary_persistence_rejects_stale_provenance_and_empty_routes(self):
     base = {
-      "schema_version": TOADPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
+      "schema_version": RAGEPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
       "published_at_unix": 110.0,
       "fingerprint": "TOYOTA_CAMRY_TSS2",
-      "steering_response_profile": TOADPILOT_STEERING_RESPONSE_PROFILE,
-      "steering_response_build": TOADPILOT_STEERING_RESPONSE_BUILD,
+      "steering_response_profile": RAGEPILOT_STEERING_RESPONSE_PROFILE,
+      "steering_response_build": RAGEPILOT_STEERING_RESPONSE_BUILD,
       "route_id": "route",
       "route_started_at_unix": 100.0,
       "route_complete": False,
@@ -513,7 +513,7 @@ class TestToadPilotConfig(unittest.TestCase):
       "temporary_fault_seen": False,
       "permanent_fault_seen": False,
     }
-    self.assertTrue(valid_toadpilot_torque_summary(base))
+    self.assertTrue(valid_ragepilot_torque_summary(base))
     for override in ({"schema_version": 1}, {"fingerprint": "TOYOTA_PRIUS"},
                      {"steering_response_profile": "old"}, {"steering_response_build": "old"},
                      {"route_id": ""}, {"route_id": " route "}, {"published_at_unix": "110.0"},
@@ -522,19 +522,19 @@ class TestToadPilotConfig(unittest.TestCase):
                      {"route_complete": True, "completed_at_unix": 109.0,
                       "summary_source": "manager_offroad_transition"}):
       with self.subTest(override=override):
-        self.assertFalse(valid_toadpilot_torque_summary({**base, **override}))
+        self.assertFalse(valid_ragepilot_torque_summary({**base, **override}))
 
     with TemporaryDirectory() as params_path, TemporaryDirectory() as status_path:
       params = Params(params_path)
       status_params = Params(status_path)
-      status_params.put(TOADPILOT_TORQUE_STATUS_KEY, json.dumps(base))
-      self.assertFalse(persist_toadpilot_torque_last_route(params, status_params, completed_at_unix=111.0))
-      self.assertIsNone(params.get(TOADPILOT_TORQUE_LAST_ROUTE_KEY))
-      self.assertIsNone(params.get(TOADPILOT_TORQUE_CHECKPOINT_KEY))
+      status_params.put(RAGEPILOT_TORQUE_STATUS_KEY, json.dumps(base))
+      self.assertFalse(persist_ragepilot_torque_last_route(params, status_params, completed_at_unix=111.0))
+      self.assertIsNone(params.get(RAGEPILOT_TORQUE_LAST_ROUTE_KEY))
+      self.assertIsNone(params.get(RAGEPILOT_TORQUE_CHECKPOINT_KEY))
 
   def test_stop_go_summary_is_validated_and_preserved_once_offroad(self):
     summary = {
-      "schema_version": TOADPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION,
+      "schema_version": RAGEPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION,
       "published_at_unix": 110.0,
       "route_started_at_unix": 100.0,
       "route_id": "route",
@@ -547,46 +547,46 @@ class TestToadPilotConfig(unittest.TestCase):
       "last_event": "controls_inactive",
       "last_detail": "driver_accelerator_override",
     }
-    self.assertTrue(valid_toadpilot_stop_go_summary(summary))
+    self.assertTrue(valid_ragepilot_stop_go_summary(summary))
     with TemporaryDirectory() as params_path, TemporaryDirectory() as status_path:
       params = Params(params_path)
       status_params = Params(status_path)
-      status_params.put(TOADPILOT_STOP_GO_STATUS_KEY, json.dumps(summary))
-      self.assertTrue(persist_toadpilot_stop_go_last_route(params, status_params, completed_at_unix=111.0))
-      saved = json.loads(params.get(TOADPILOT_STOP_GO_LAST_ROUTE_KEY))
+      status_params.put(RAGEPILOT_STOP_GO_STATUS_KEY, json.dumps(summary))
+      self.assertTrue(persist_ragepilot_stop_go_last_route(params, status_params, completed_at_unix=111.0))
+      saved = json.loads(params.get(RAGEPILOT_STOP_GO_LAST_ROUTE_KEY))
       self.assertTrue(saved["route_complete"])
       self.assertEqual(saved["summary_source"], "manager_offroad_transition")
       self.assertEqual(saved["last_detail"], "driver_accelerator_override")
-      self.assertTrue(valid_toadpilot_stop_go_summary(saved))
+      self.assertTrue(valid_ragepilot_stop_go_summary(saved))
 
       empty = {**summary, "event_sequence": 0}
-      status_params.put(TOADPILOT_STOP_GO_STATUS_KEY, json.dumps(empty))
-      params.remove(TOADPILOT_STOP_GO_LAST_ROUTE_KEY)
-      self.assertFalse(persist_toadpilot_stop_go_last_route(params, status_params, completed_at_unix=112.0))
-      self.assertIsNone(params.get(TOADPILOT_STOP_GO_LAST_ROUTE_KEY))
+      status_params.put(RAGEPILOT_STOP_GO_STATUS_KEY, json.dumps(empty))
+      params.remove(RAGEPILOT_STOP_GO_LAST_ROUTE_KEY)
+      self.assertFalse(persist_ragepilot_stop_go_last_route(params, status_params, completed_at_unix=112.0))
+      self.assertIsNone(params.get(RAGEPILOT_STOP_GO_LAST_ROUTE_KEY))
 
 
-class TestToadPilotLateralAssist(unittest.TestCase):
+class TestRagePilotLateralAssist(unittest.TestCase):
   def test_disabled_and_observe_profiles_never_add_assist(self):
     disabled = ToadPilotConfig(enabled=False, profile="full")
     observe = ToadPilotConfig(enabled=True, profile="observe")
 
     for config in (disabled, observe):
-      assist = ToadPilotLateralAssist()
+      assist = RagePilotLateralAssist()
       outputs = [run_assist(assist, config) for _ in range(100)]
       self.assertEqual(outputs, [0.0] * len(outputs))
 
   def test_adaptive_and_full_are_bounded_and_full_is_stronger(self):
-    adaptive_assist = ToadPilotLateralAssist()
-    full_assist = ToadPilotLateralAssist()
+    adaptive_assist = RagePilotLateralAssist()
+    full_assist = RagePilotLateralAssist()
     adaptive_config = ToadPilotConfig(enabled=True, profile="adaptive")
     full_config = ToadPilotConfig(enabled=True, profile="full")
 
     adaptive_outputs = [run_assist(adaptive_assist, adaptive_config) for _ in range(400)]
     full_outputs = [run_assist(full_assist, full_config) for _ in range(400)]
 
-    adaptive_bound = TOADPILOT_PROFILES["adaptive"].entry_assist + TOADPILOT_PROFILES["adaptive"].tracking_assist
-    full_bound = TOADPILOT_PROFILES["full"].entry_assist + TOADPILOT_PROFILES["full"].tracking_assist
+    adaptive_bound = RAGEPILOT_PROFILES["adaptive"].entry_assist + RAGEPILOT_PROFILES["adaptive"].tracking_assist
+    full_bound = RAGEPILOT_PROFILES["full"].entry_assist + RAGEPILOT_PROFILES["full"].tracking_assist
     self.assertTrue(all(0.0 <= output <= adaptive_bound for output in adaptive_outputs))
     self.assertTrue(all(0.0 <= output <= full_bound for output in full_outputs))
     self.assertGreater(adaptive_outputs[-1], 0.0)
@@ -594,7 +594,7 @@ class TestToadPilotLateralAssist(unittest.TestCase):
 
   def test_mild_curve_entry_gets_useful_but_bounded_assist(self):
     config = ToadPilotConfig(enabled=True, profile="full")
-    assist = ToadPilotLateralAssist()
+    assist = RagePilotLateralAssist()
 
     # Matches the scale of the logged right curve: desired acceleration was
     # about 0.33 m/s^2 while actual response initially reached only 0.23.
@@ -608,13 +608,13 @@ class TestToadPilotLateralAssist(unittest.TestCase):
     output = outputs[-1]
 
     self.assertGreater(output, 0.005)
-    self.assertLessEqual(output, TOADPILOT_PROFILES["full"].entry_assist +
-                         TOADPILOT_PROFILES["full"].tracking_assist)
+    self.assertLessEqual(output, RAGEPILOT_PROFILES["full"].entry_assist +
+                         RAGEPILOT_PROFILES["full"].tracking_assist)
 
   def test_straight_road_noise_does_not_activate_curve_assist(self):
     config = ToadPilotConfig(enabled=True, profile="full")
     output = run_assist(
-      ToadPilotLateralAssist(), config,
+      RagePilotLateralAssist(), config,
       desired_curvature=0.0002,
       desired_lateral_accel=0.09,
       actual_lateral_accel=0.0,
@@ -633,14 +633,14 @@ class TestToadPilotLateralAssist(unittest.TestCase):
 
     for inputs in gated_inputs:
       with self.subTest(inputs=inputs):
-        self.assertEqual(run_assist(ToadPilotLateralAssist(), config, **inputs), 0.0)
+        self.assertEqual(run_assist(RagePilotLateralAssist(), config, **inputs), 0.0)
 
   def test_experimental_mode_requires_explicit_opt_in(self):
     default_config = ToadPilotConfig(enabled=True, profile="adaptive")
     opted_in_config = replace(default_config, curve_assist_in_experimental=True)
 
-    self.assertEqual(run_assist(ToadPilotLateralAssist(), default_config, experimental_mode=True), 0.0)
-    self.assertGreater(run_assist(ToadPilotLateralAssist(), opted_in_config, experimental_mode=True), 0.0)
+    self.assertEqual(run_assist(RagePilotLateralAssist(), default_config, experimental_mode=True), 0.0)
+    self.assertGreater(run_assist(RagePilotLateralAssist(), opted_in_config, experimental_mode=True), 0.0)
 
   def test_warmed_assist_drops_immediately_on_hard_gates(self):
     full = ToadPilotConfig(enabled=True, profile="full")
@@ -659,14 +659,14 @@ class TestToadPilotLateralAssist(unittest.TestCase):
 
     for gated_config, inputs in cases:
       with self.subTest(config=gated_config, inputs=inputs):
-        assist = ToadPilotLateralAssist()
+        assist = RagePilotLateralAssist()
         self.assertGreater([run_assist(assist, full) for _ in range(100)][-1], 0.0)
         self.assertEqual(run_assist(assist, gated_config, **inputs), 0.0)
         self.assertEqual(assist.residual, 0.0)
 
   def test_direction_reversal_never_carries_old_direction(self):
     config = ToadPilotConfig(enabled=True, profile="full")
-    assist = ToadPilotLateralAssist()
+    assist = RagePilotLateralAssist()
     self.assertGreater([run_assist(assist, config) for _ in range(100)][-1], 0.0)
 
     reversed_output = run_assist(
@@ -680,11 +680,11 @@ class TestToadPilotLateralAssist(unittest.TestCase):
   def test_profile_change_clips_existing_residual(self):
     full = ToadPilotConfig(enabled=True, profile="full")
     adaptive = replace(full, profile="adaptive")
-    assist = ToadPilotLateralAssist()
+    assist = RagePilotLateralAssist()
     [run_assist(assist, full) for _ in range(400)]
 
     output = run_assist(assist, adaptive)
-    adaptive_bound = TOADPILOT_PROFILES["adaptive"].entry_assist + TOADPILOT_PROFILES["adaptive"].tracking_assist
+    adaptive_bound = RAGEPILOT_PROFILES["adaptive"].entry_assist + RAGEPILOT_PROFILES["adaptive"].tracking_assist
     self.assertLessEqual(abs(output), adaptive_bound)
 
   def test_disabled_telemetry_does_not_write(self):
@@ -692,13 +692,13 @@ class TestToadPilotLateralAssist(unittest.TestCase):
       def put_nonblocking(self, *args, **kwargs):
         raise AssertionError("telemetry write should be gated")
 
-    assist = ToadPilotLateralAssist()
+    assist = RagePilotLateralAssist()
     assist.status_params = FailOnWrite()
     assist.publish_status(ToadPilotConfig(enabled=False, telemetry=True), active=False)
     assist.publish_status(ToadPilotConfig(enabled=True, telemetry=False), active=True)
 
 
-class TestToadPilotStraightLineSmoother(unittest.TestCase):
+class TestRagePilotStraightLineSmoother(unittest.TestCase):
   @staticmethod
   def update(smoother, config, curvature, **overrides):
     inputs = {
@@ -714,7 +714,7 @@ class TestToadPilotStraightLineSmoother(unittest.TestCase):
 
   def test_default_on_damps_tiny_alternating_straight_requests(self):
     config = ToadPilotConfig(profile="full")
-    smoother = ToadPilotStraightLineSmoother()
+    smoother = RagePilotStraightLineSmoother()
     raw = 0.00035  # 0.079 m/s^2 at 15 m/s: inside the straight-line window.
 
     outputs = [self.update(smoother, config, raw if index % 2 == 0 else -raw)
@@ -726,7 +726,7 @@ class TestToadPilotStraightLineSmoother(unittest.TestCase):
 
   def test_real_curve_releases_immediately_without_entry_lag(self):
     config = ToadPilotConfig(profile="full")
-    smoother = ToadPilotStraightLineSmoother()
+    smoother = RagePilotStraightLineSmoother()
     for index in range(40):
       self.update(smoother, config, 0.0003 if index % 2 == 0 else -0.0003)
 
@@ -745,12 +745,12 @@ class TestToadPilotStraightLineSmoother(unittest.TestCase):
     )
     for config, overrides in cases:
       with self.subTest(config=config, overrides=overrides):
-        self.assertEqual(self.update(ToadPilotStraightLineSmoother(), config, raw, **overrides), raw)
+        self.assertEqual(self.update(RagePilotStraightLineSmoother(), config, raw, **overrides), raw)
 
 
-class TestToadPilotHighAuthorityObserver(unittest.TestCase):
+class TestRagePilotHighAuthorityObserver(unittest.TestCase):
   def test_observer_splits_directions_and_bins_without_applying_tune(self):
-    observer = ToadPilotHighAuthorityObserver()
+    observer = RagePilotHighAuthorityObserver()
     self.assertTrue(observer.add_sample(0.55, 1.10))
     self.assertTrue(observer.add_sample(-0.70, -1.40))
     self.assertTrue(observer.add_sample(0.90, 1.80))

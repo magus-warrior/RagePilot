@@ -1,23 +1,23 @@
-# TOADPILOT
+# RAGEPILOT
 
 **2026-09-10 longitudinal update:** schema 9 replaces the old stop-and-go
 switch and start-ramp slider with default-on Responsive takeoff and Smooth
-stop finish. See [current behavior and validation](TOADPILOT_RESPONSIVE_STOP_GO.md).
+stop finish. See [current behavior and validation](RAGEPILOT_RESPONSIVE_STOP_GO.md).
 The independently configured start boost is restored through its existing API
 and saved setting. The start-ramp and configuration sections below describe
 earlier UI revisions.
 
-Project notes and safety contract for the TOADPILOT lateral-control fork.
+Project notes and safety contract for the RAGEPILOT lateral-control fork.
 
 **Status:** local development build, updated 2026-07-19. New configurations default to enabled with the `Adaptive` profile, lane centering, smooth lane transitions, and guarded Camry stop-and-go on. Effective controller output remains limited to the exact `TOYOTA_CAMRY_TSS2` torque-control fingerprint. It is not a general Toyota tune.
 
 ## Project identity
 
-TOADPILOT is the successor to the one-off `ToyotaPerformanceMode` experiment. Its goal is to use the electronic steering authority that the existing Toyota controller already permits more effectively, while making every behavior explicit, measurable, and reversible.
+RAGEPILOT is the successor to the one-off `ToyotaPerformanceMode` experiment. Its goal is to use the electronic steering authority that the existing Toyota controller already permits more effectively, while making every behavior explicit, measurable, and reversible.
 
 It does **not** increase Toyota CAN torque limits, bypass Panda safety, infer that driver-applied mechanical torque is available to software, or treat an on-screen saturation warning as permission to command more torque. “Full” means **Full Existing Authority**, not a higher authority envelope.
 
-The old `ToyotaPerformanceMode` parameter may remain on the device as a legacy artifact, but it is no longer the controller switch. TOADPILOT uses one versioned `ToadPilotConfig` document so that related choices are applied together.
+The old `ToyotaPerformanceMode` parameter may remain on the device as a legacy artifact, but it is no longer the controller switch. RAGEPILOT uses one versioned `ToadPilotConfig` document so that related choices are applied together.
 
 ## Configuration
 
@@ -45,7 +45,7 @@ Fleet Manager also displays an **Experimental Camry 1700 authority** research re
 
 ## Profiles
 
-TOADPILOT adds a smoothed, signed feed-forward residual only while entering or undertracking a real curve. Curve strength begins above 0.25 m/s² desired lateral acceleration and reaches full weighting at 2.0 m/s². Assistance drops immediately while unwinding, during driver steering input, at a steering-limit event, or at steering rates of 75 deg/s and above.
+RAGEPILOT adds a smoothed, signed feed-forward residual only while entering or undertracking a real curve. Curve strength begins above 0.25 m/s² desired lateral acceleration and reaches full weighting at 2.0 m/s². Assistance drops immediately while unwinding, during driver steering input, at a steering-limit event, or at steering rates of 75 deg/s and above.
 
 | Profile | Entry target | Tracking target | Maximum combined target | Purpose |
 | --- | ---: | ---: | ---: | --- |
@@ -61,13 +61,13 @@ The residual never carries old-direction assistance across a direction reversal.
 
 The lane-centering implementation defaults on as a separately controllable Adaptive/Full feature. Initial road testing found unsafe behavior while slowing or stopping before a curve; the follow-up revision therefore removes unvalidated learned-offset feed-forward and gates both assists during braking and planned/forced stops. A later passenger-observed drive found a hard, late steering handoff after launches, so centering now blends conservatively from 5 to 12 m/s instead of switching on at 12 m/s. Another observed highway curve repeatedly alternated among planner, curve-direction, and lane-confidence gates. The default-on smooth-transition option now fades only an already-applied centering trim during confidence/width or safe planner-direction gaps. Replay showed that carrying trim through `curve_direction` could reverse a small model request, so that disagreement deliberately remains immediate-off.
 
-The assist estimates lateral offset from the model's two inner lane boundaries. A near-field linear fit makes the estimate less sensitive to a noisy first point, and the existing camera offset corrects its intercept. The model path is used only as corroboration: TOADPILOT acts when the path is already aimed back toward the lane center and pauses when the path is materially biased away, since that bias may be intentional obstacle, merge, or road-edge avoidance.
+The assist estimates lateral offset from the model's two inner lane boundaries. A near-field linear fit makes the estimate less sensitive to a noisy first point, and the existing camera offset corrects its intercept. The model path is used only as corroboration: RAGEPILOT acts when the path is already aimed back toward the lane center and pauses when the path is materially biased away, since that bias may be intentional obstacle, merge, or road-edge avoidance.
 
-After a persistent offset is confirmed, TOADPILOT adds a small target-curvature correction before the existing `clip_curvature` rate limiter. The normal lateral controller then tracks that adjusted setpoint. This placement gives the feedback controller one consistent target instead of making a feed-forward term fight an unchanged planner setpoint.
+After a persistent offset is confirmed, RAGEPILOT adds a small target-curvature correction before the existing `clip_curvature` rate limiter. The normal lateral controller then tracks that adjusted setpoint. This placement gives the feedback controller one consistent target instead of making a feed-forward term fight an unchanged planner setpoint.
 
 The initial activation contract is deliberately narrow:
 
-- TOADPILOT must be enabled in Adaptive or Full and `lane_centering_assist` must be explicitly on;
+- RAGEPILOT must be enabled in Adaptive or Full and `lane_centering_assist` must be explicitly on;
 - both inner lane lines must have probability at least 0.65, standard deviation no more than 0.35, finite geometry, and a plausible 2.6–4.6 m lane width;
 - speed must be at least 5 m/s, assistance blends from zero at 5 m/s to its existing authority at 12 m/s, base desired lateral acceleration must be no more than 0.65 m/s², and the offset must persist for eight new 20 Hz model frames;
 - a brake press, a planned/forced stop, or deceleration below -0.75 m/s² immediately pauses centering and curve assistance;
@@ -105,7 +105,7 @@ This distinction matters: a person turning the wheel can add mechanical torque b
 
 Likewise, “Turn Exceeds Steering Limit” describes a controller saturation/tracking condition. It is useful evidence that the requested path was not achieved, but it is not a safety certification for raising command limits. Smart warning mode uses the car's existing `steerLimitTimer` to ignore brief transients and still raises the warning for sustained saturation.
 
-Model-curvature limiting is reported separately from downstream Toyota/Panda steering clipping. A sustained roll-aware lateral-acceleration cap can therefore raise a tracking warning from the raw pre-cap request without masquerading as extra electronic authority or feeding TOADPILOT's assist gate.
+Model-curvature limiting is reported separately from downstream Toyota/Panda steering clipping. A sustained roll-aware lateral-acceleration cap can therefore raise a tracking warning from the raw pre-cap request without masquerading as extra electronic authority or feeding RAGEPILOT's assist gate.
 
 ## Upstream modernization
 
@@ -121,13 +121,13 @@ The 2026-07-18 modernization pass adapted the current behavior that maps cleanly
 
 Measured lateral-acceleration-rate feedback from openpilot #36291 was not stacked onto this work because current #36619 removed/superseded it. The exact #37704 embedded sensor-timestamp fix remains deferred because the old `liveLocationKalman` schema has no equivalent timestamp. Toyota standstill steering also remains disabled: upstream never enabled Toyota for it and explicitly noted EPS-fault risk.
 
-The complete status, source links, and architectural blockers are in [TOADPILOT_UPSTREAM_PORTS.md](TOADPILOT_UPSTREAM_PORTS.md).
+The complete status, source links, and architectural blockers are in [RAGEPILOT_UPSTREAM_PORTS.md](RAGEPILOT_UPSTREAM_PORTS.md).
 
 ## Longitudinal stop release and start ramp
 
 The passenger-marked 2026-07-18 launch delay was not an ACC failure. Live status showed FrogPilot's real `forcingStop` flag clear while `forcingStopLength` repeatedly sat near 0.7–1.0 m. Despite its name, that numeric field carries tracked model-trajectory length. `controlsd` was treating every value below 1 m as another stop boolean, so LongControl could remain in `stopping` after the explicit forced-stop state had cleared. The release path now combines only `longitudinalPlan.shouldStop` and `frogpilotPlan.forcingStop`.
 
-The default-on `improved_stop_and_go` correction is independent of the optional start ramp. It is effective only when the TOADPILOT master switch, exact Camry TSS2 torque fingerprint, openpilot longitudinal control, and auto-resume capability all match. After a real LongControl stopping state, finite positive planner acceleration starts a handoff only while controls are active, no stop is requested, and the brake is not pressed. During that handoff, stale Toyota cruise-standstill status cannot send LongControl back through the launch-cancellation path. A contradictory planner-only stop with a still-positive finite acceleration request may preserve the handoff lifecycle for at most 0.10 seconds, but LongControl remains in `stopping` and commands no positive acceleration for every stop frame. A forced stop, brake, disengagement, non-positive/invalid acceleration, invalid speed, disablement, another vehicle, or a longer planner stop discards the handoff; it also ends by 2.0 m/s or two seconds. Transition events and exact end reasons are logged as `toadpilot_stop_and_go` diagnostics.
+The default-on `improved_stop_and_go` correction is independent of the optional start ramp. It is effective only when the RAGEPILOT master switch, exact Camry TSS2 torque fingerprint, openpilot longitudinal control, and auto-resume capability all match. After a real LongControl stopping state, finite positive planner acceleration starts a handoff only while controls are active, no stop is requested, and the brake is not pressed. During that handoff, stale Toyota cruise-standstill status cannot send LongControl back through the launch-cancellation path. A contradictory planner-only stop with a still-positive finite acceleration request may preserve the handoff lifecycle for at most 0.10 seconds, but LongControl remains in `stopping` and commands no positive acceleration for every stop frame. A forced stop, brake, disengagement, non-positive/invalid acceleration, invalid speed, disablement, another vehicle, or a longer planner stop discards the handoff; it also ends by 2.0 m/s or two seconds. Transition events and exact end reasons are logged as `ragepilot_stop_and_go` diagnostics.
 
 On the same exact, enabled Camry release, Toyota's inner acceleration controller clears the braking-approach integral and unwinds only the remaining negative acceleration request at 8 m/s3 until it reaches zero. Positive acceleration still uses the existing 4 m/s3 slew. This targets the observed brake-release dead time without increasing the post-zero positive-command jerk. Live stop/go status exposes the planner request, LongControl output, Toyota controller target/final output, and whether this negative-command release is active.
 
@@ -139,15 +139,15 @@ This stripped checkout has no native FrogPilot Qt settings source, so the functi
 
 ## Auto-tune semantics
 
-The auto-tune switch selects which torque model TOADPILOT uses; it does not raise the steering envelope.
+The auto-tune switch selects which torque model RAGEPILOT uses; it does not raise the steering envelope.
 
 - **On:** use the filtered `LiveTorqueParameters` factor and friction. The learned lateral-acceleration offset remains visible in diagnostics but is no longer applied to feed-forward: its learner observes only above 15 m/s, and initial road testing showed that extrapolating the intercept as constant low-speed steering bias can cause drift while slowing.
 - **Off:** in Adaptive and Full, restore the offline `CarParams` factor, offset, and friction. The learner may continue observing in the background, but its result is not applied by the controller.
-- **TOADPILOT disabled:** retain the branch's normal live-tune behavior; this toggle does not silently redefine stock behavior outside TOADPILOT.
+- **RAGEPILOT disabled:** retain the branch's normal live-tune behavior; this toggle does not silently redefine stock behavior outside RAGEPILOT.
 
 Observe deliberately retains the branch's normal live-tune behavior regardless of this switch, so its steering output remains a trustworthy A/B baseline. Smart saturation warning is independent of the residual and can still change the timing of a steering-limit alert. Disable `smart_saturation_warning` as well when an A/B comparison must preserve both controller output and alert timing.
 
-In Adaptive and Full's linear Auto Tune path, the live learner is the single source of factor, offset, and friction. Legacy manual factor/friction overrides are suppressed so a saved manual value cannot silently produce a mixed tune. Observe and TOADPILOT-disabled operation continue to follow the branch baseline, including its normal manual/live-tune behavior.
+In Adaptive and Full's linear Auto Tune path, the live learner is the single source of factor, offset, and friction. Legacy manual factor/friction overrides are suppressed so a saved manual value cannot silently produce a mixed tune. Observe and RAGEPILOT-disabled operation continue to follow the branch baseline, including its normal manual/live-tune behavior.
 
 Torque-cache format v2 persists pure learner values rather than manual overrides. Its factor/friction bounds use one conservative contract for every torque car regardless of full or decimated estimator cadence; restore accepts only float32 wire-rounding tolerance and clips values back to the exact mathematical bounds.
 
@@ -157,11 +157,11 @@ For the linear torque formula, a **smaller** lateral-acceleration factor general
 
 The existing learner is intentionally conservative: its primary fit uses low-authority steering data, modest lateral acceleration, sufficient speed, and no driver steering input. High-authority data should be observed and reported separately. It must not be fed into the linear learner until enough clean, balanced data supports a reviewed model of nonlinearity and left/right behavior.
 
-Neural feed-forward is a separate tuning path. Full NNFF replaces the linear feed-forward calculation, so TOADPILOT suspends linear Auto Tune while full NNFF is active. NNFF Lite augments the linear path and is compatible with linear Auto Tune. Even when the combination is supported, validate one change at a time so results remain interpretable.
+Neural feed-forward is a separate tuning path. Full NNFF replaces the linear feed-forward calculation, so RAGEPILOT suspends linear Auto Tune while full NNFF is active. NNFF Lite augments the linear path and is compatible with linear Auto Tune. Even when the combination is supported, validate one change at a time so results remain interpretable.
 
 ## Experimental Mode interaction
 
-TOADPILOT does not write `ExperimentalMode`, `ConditionalExperimental`, or curve-control parameters. The live Experimental Mode state is passed directly to the lateral controller.
+RAGEPILOT does not write `ExperimentalMode`, `ConditionalExperimental`, or curve-control parameters. The live Experimental Mode state is passed directly to the lateral controller.
 
 Lane centering is independent of Experimental Mode because it adjusts the shared model setpoint using the same confidence and safety gates. Curve feed-forward assistance remains gated off by default in Experimental Mode; the explicit `curve_assist_in_experimental` switch opts only that curve residual in. Observe remains output-neutral in either mode.
 
@@ -181,7 +181,7 @@ This observer is preliminary diagnostics, not a production-quality dataset. It d
 
 Controller status has a 1 Hz heartbeat and transition publishing capped at 10 Hz in shared-memory Params. The route identifier is cached before the control loop so transition reporting does not add persistent Params reads to the 100 Hz path. Consumers must inspect the timestamp because disabling telemetry can leave an older payload visible. This JSON status path is appropriate for this stripped prototype; a production source fork should publish typed messaging outside the real-time controller instead.
 
-Fleet Manager may read configuration and status while the car is onroad, but configuration writes and tune reset are accepted only while offroad. Reset also requires an explicit confirmation payload. A confirmed reset removes the saved torque cache immediately, posts a durable reset request for the live learner to consume, restores its in-memory factor/friction/offset state to the offline baseline, and clears stale TOADPILOT status. This remains a destructive tune-data operation; normal rollback only requires disabling TOADPILOT.
+Fleet Manager may read configuration and status while the car is onroad, but configuration writes and tune reset are accepted only while offroad. Reset also requires an explicit confirmation payload. A confirmed reset removes the saved torque cache immediately, posts a durable reset request for the live learner to consume, restores its in-memory factor/friction/offset state to the offline baseline, and clears stale RAGEPILOT status. This remains a destructive tune-data operation; normal rollback only requires disabling RAGEPILOT.
 
 Useful comparison metrics are median and high-percentile absolute tracking error, time at normalized saturation, steering-limit warnings, driver interventions, EPS command rejections/faults, and left/right balance. A higher requested torque number by itself is not a success metric.
 
@@ -210,7 +210,7 @@ Do not jump from unit tests directly to Full on public roads. Validate in stages
 
 ### 1. Static and bench checks
 
-- Run the focused TOADPILOT unit tests and Python compilation checks.
+- Run the focused RAGEPILOT unit tests and Python compilation checks.
 - Confirm invalid configuration falls back to disabled/Observe.
 - Confirm exact version-1 configuration adopts enabled/Adaptive with both lane features and improved stop-and-go on while preserving its other toggles, exact version 2 preserves every saved choice while adding smooth transitions and improved stop-and-go on, and exact version 3 adds only improved stop-and-go on.
 - Confirm unsupported fingerprints cannot become effectively enabled.
@@ -240,7 +240,7 @@ Do not jump from unit tests directly to Full on public roads. Validate in stages
 - Keep Experimental assistance off for the first comparison.
 - Verify immediate gating during driver input, high steering rate, and steering-limit events.
 - Compare repeated runs against the Observe baseline; investigate regressions and direction imbalance.
-- Disable TOADPILOT immediately for oscillation, delayed unwinding, steering faults, unexpected direction, or increased interventions.
+- Disable RAGEPILOT immediately for oscillation, delayed unwinding, steering faults, unexpected direction, or increased interventions.
 - For a clean Adaptive curve-only baseline, manually turn lane centering off first. Then restore it separately and verify its telemetry gate reason before judging its feel.
 - Repeat straight and gentle-curve passes in both lane-offset directions; include road crown, imperfect markings, merges, lane changes, blinkers, and S-curves.
 - Verify the assist releases without overshoot or left/right hunting when the offset crosses its release deadband.
@@ -257,11 +257,11 @@ Do not jump from unit tests directly to Full on public roads. Validate in stages
 - Recheck stock/disabled behavior after every controller change.
 - Recheck Experimental Mode both with its opt-in off and on.
 - Preserve the pre-test torque snapshot before resetting learned data.
-- Roll back by disabling TOADPILOT; do not require deletion of learner data for a normal rollback.
+- Roll back by disabling RAGEPILOT; do not require deletion of learner data for a normal rollback.
 
 ## Migration to an unstripped source fork
 
-This checkout is a compiled FrogPilot release with important native UI, Params registry, and Panda safety sources removed by the release workflow. The prototype therefore uses narrowly scoped Python and Fleet Manager integration. A maintainable TOADPILOT fork needs the full source tree.
+This checkout is a compiled FrogPilot release with important native UI, Params registry, and Panda safety sources removed by the release workflow. The prototype therefore uses narrowly scoped Python and Fleet Manager integration. A maintainable RAGEPILOT fork needs the full source tree.
 
 Migration work:
 
@@ -277,7 +277,7 @@ Migration work:
 
 ## File map
 
-- `selfdrive/frogpilot/toadpilot.py`: strict config, profiles, assist gating/smoothing, observer aggregation, and runtime status.
+- `selfdrive/frogpilot/ragepilot.py`: strict config, profiles, assist gating/smoothing, observer aggregation, and runtime status.
 - `selfdrive/locationd/torqued.py`: isolated high-authority sampling and 1 Hz observer status publication.
 - `selfdrive/controls/lib/latcontrol_torque.py`: torque-controller integration and stock/live tune selection.
 - `selfdrive/controls/controlsd.py`: live Experimental state, lane-centering setpoint integration, and smart saturation-warning integration.
@@ -285,14 +285,14 @@ Migration work:
 - `selfdrive/frogpilot/controls/lib/start_accel_ramp.py`: strict setting bounds and fail-neutral launch-ramp state machine.
 - `selfdrive/frogpilot/frogpilot_variables.py`: fingerprint-gated effective configuration.
 - `selfdrive/frogpilot/fleetmanager/`: prototype configuration and diagnostics surface.
-- `selfdrive/frogpilot/tests/test_toadpilot.py`: focused config, safety-gate, transition, observer, telemetry, and Params tests.
-- `selfdrive/frogpilot/tests/test_toadpilot_fleet.py`: offroad mutation, reset-confirmation, status-freshness, route, and template tests.
-- `selfdrive/frogpilot/tests/test_toadpilot_safety_regressions.py`: live-tune bounds, cache restore/reset, cross-cadence, and exact-authority regression tests.
+- `selfdrive/frogpilot/tests/test_ragepilot.py`: focused config, safety-gate, transition, observer, telemetry, and Params tests.
+- `selfdrive/frogpilot/tests/test_ragepilot_fleet.py`: offroad mutation, reset-confirmation, status-freshness, route, and template tests.
+- `selfdrive/frogpilot/tests/test_ragepilot_safety_regressions.py`: live-tune bounds, cache restore/reset, cross-cadence, and exact-authority regression tests.
 - `selfdrive/frogpilot/tests/test_controlsd_curvature.py`: engagement reset, curvature limits, saturation semantics, and raw-request cap-warning tests.
 - `selfdrive/frogpilot/tests/test_toyota_standstill.py`: Hybrid/non-Hybrid/legacy Toyota standstill state-machine tests.
 - `selfdrive/frogpilot/tests/test_start_accel_ramp.py`: stop-flag, zero-default, launch-gate, fade, expiry, and LongControl integration tests.
-- `selfdrive/frogpilot/tests/test_toadpilot_upstream_torque_ports.py`: bounded response history, profile neutrality, low-speed KP behavior, and learner-input validity tests.
+- `selfdrive/frogpilot/tests/test_ragepilot_upstream_torque_ports.py`: bounded response history, profile neutrality, low-speed KP behavior, and learner-input validity tests.
 - `selfdrive/frogpilot/tests/test_small_upstream_ports.py`: throttle boundary, Toyota temporary fault, thermal fan, and mode-aware planner-validity tests.
 - `selfdrive/frogpilot/tests/test_toyota_radar_dbc.py`: checked-in/runtime Toyota radar-distance agreement.
 
-The design rule for future work is simple: improve how well TOADPILOT uses the authority already available, measure the result, and keep the hard electronic safety envelope independent and unchanged.
+The design rule for future work is simple: improve how well RAGEPILOT uses the authority already available, measure the result, and keep the hard electronic safety envelope independent and unchanged.

@@ -92,7 +92,7 @@ class FrogPilotCard:
     self.gap_counter = 0
 
   def toggle_traffic_mode(self, sm):
-    if getattr(self.car.frogpilot_toggles, "toadpilot_automatic_traffic_mode", False):
+    if getattr(self.car.frogpilot_toggles, "ragepilot_automatic_traffic_mode", False):
       auto_active = get_auto_traffic_recommendation(sm)
       if self.traffic_mode_override == 0:
         self.traffic_mode_override = -1 if auto_active else 1
@@ -102,7 +102,7 @@ class FrogPilotCard:
       self.traffic_mode = not self.traffic_mode
 
   def get_traffic_mode(self, sm):
-    if getattr(self.car.frogpilot_toggles, "toadpilot_automatic_traffic_mode", False):
+    if getattr(self.car.frogpilot_toggles, "ragepilot_automatic_traffic_mode", False):
       auto_traffic_mode = get_auto_traffic_recommendation(sm)
       return self.traffic_mode_override > 0 or (self.traffic_mode_override == 0 and auto_traffic_mode)
     self.traffic_mode_override = 0

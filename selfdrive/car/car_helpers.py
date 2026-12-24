@@ -65,8 +65,8 @@ interface_names = _get_interface_names()
 interfaces = load_interfaces(interface_names)
 
 
-def enforce_toadpilot_natural_fingerprint(CP, source, exact_match, force_fingerprint):
-  """Strip ToadPilot's Camry authority from forced or fuzzy fingerprints.
+def enforce_ragepilot_natural_fingerprint(CP, source, exact_match, force_fingerprint):
+  """Strip RagePilot's Camry authority from forced or fuzzy fingerprints.
 
   Toyota's EPS firmware alone is not unique to the TSS2 Camry. This check runs
   after the fingerprint source is known, before CarController or Panda consumes
@@ -236,7 +236,7 @@ def get_car(logcan, sendcan, disable_openpilot_long, experimental_long_allowed, 
   CP.carFw = car_fw
   CP.fingerprintSource = source
   CP.fuzzyFingerprint = not exact_match
-  enforce_toadpilot_natural_fingerprint(CP, source, exact_match, frogpilot_toggles.force_fingerprint)
+  enforce_ragepilot_natural_fingerprint(CP, source, exact_match, frogpilot_toggles.force_fingerprint)
 
   return get_car_interface(CP), CP
 

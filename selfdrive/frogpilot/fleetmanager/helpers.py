@@ -60,24 +60,24 @@ from openpilot.selfdrive.frogpilot.controls.lib.start_accel_ramp import (START_A
                                                                         START_ACCEL_RAMP_STEP,
                                                                         parse_start_accel_ramp,
                                                                         validate_start_accel_ramp)
-from openpilot.selfdrive.frogpilot.toadpilot import (TOADPILOT_CONFIG_VERSION, TOADPILOT_FINGERPRINT, TOADPILOT_LEGACY_STEERING_RESPONSE_PROFILES,
-                                                     TOADPILOT_NAVIGATION_STATUS_KEY,
-                                                     TOADPILOT_RESET_TUNE_KEY,
-                                                     TOADPILOT_STATUS_KEY, TOADPILOT_STEERING_RESPONSE_PROFILE,
-                                                     TOADPILOT_STEERING_STATUS_KEY,
-                                                     TOADPILOT_STOP_GO_LAST_ROUTE_KEY, TOADPILOT_STOP_GO_STATUS_KEY,
-                                                     TOADPILOT_TORQUE_CACHE_VERSION, TOADPILOT_TORQUE_CHECKPOINT_KEY,
-                                                     TOADPILOT_TORQUE_LAST_ROUTE_KEY,
-                                                     TOADPILOT_TORQUE_STATUS_KEY,
-                                                     TOADPILOT_TUNE_STATUS_KEY,
-                                                     normalize_toadpilot_config, read_json_status,
-                                                     read_toadpilot_config, read_toadpilot_steering_response_latch,
-                                                     read_toadpilot_steering_response_profile,
-                                                     read_toadpilot_steering_response_request,
-                                                     toadpilot_steering_response_panda_matched,
-                                                     valid_toadpilot_stop_go_summary,
-                                                     valid_toadpilot_torque_summary,
-                                                     write_toadpilot_config, write_toadpilot_steering_response_request)
+from openpilot.selfdrive.frogpilot.ragepilot import (RAGEPILOT_CONFIG_VERSION, RAGEPILOT_FINGERPRINT, RAGEPILOT_LEGACY_STEERING_RESPONSE_PROFILES,
+                                                     RAGEPILOT_NAVIGATION_STATUS_KEY,
+                                                     RAGEPILOT_RESET_TUNE_KEY,
+                                                     RAGEPILOT_STATUS_KEY, RAGEPILOT_STEERING_RESPONSE_PROFILE,
+                                                     RAGEPILOT_STEERING_STATUS_KEY,
+                                                     RAGEPILOT_STOP_GO_LAST_ROUTE_KEY, RAGEPILOT_STOP_GO_STATUS_KEY,
+                                                     RAGEPILOT_TORQUE_CACHE_VERSION, RAGEPILOT_TORQUE_CHECKPOINT_KEY,
+                                                     RAGEPILOT_TORQUE_LAST_ROUTE_KEY,
+                                                     RAGEPILOT_TORQUE_STATUS_KEY,
+                                                     RAGEPILOT_TUNE_STATUS_KEY,
+                                                     normalize_ragepilot_config, read_json_status,
+                                                     read_ragepilot_config, read_ragepilot_steering_response_latch,
+                                                     read_ragepilot_steering_response_profile,
+                                                     read_ragepilot_steering_response_request,
+                                                     ragepilot_steering_response_panda_matched,
+                                                     valid_ragepilot_stop_go_summary,
+                                                     valid_ragepilot_torque_summary,
+                                                     write_ragepilot_config, write_ragepilot_steering_response_request)
 
 XOR_KEY = "s8#pL3*Xj!aZ@dWq"
 
@@ -513,7 +513,7 @@ def get_all_toggle_values():
 
   return encode_parameters(toggle_values)
 
-def _get_toadpilot_capability():
+def _get_ragepilot_capability():
   capability = {
     "supported": False,
     "vehicle_known": False,
@@ -522,7 +522,7 @@ def _get_toadpilot_capability():
     "lateral_control": "unknown",
     "openpilot_longitudinal": False,
     "steering_authority_flag": False,
-    "panda_firmware_matched": toadpilot_steering_response_panda_matched(params),
+    "panda_firmware_matched": ragepilot_steering_response_panda_matched(params),
     "stock_tune": {
       "lat_accel_factor": None,
       "lat_accel_offset": None,
@@ -534,7 +534,7 @@ def _get_toadpilot_capability():
   car_params = params.get("CarParams") or params.get("CarParamsPersistent")
   if not car_params:
     capability["reason"] = ("No connected or saved vehicle is identified yet. Settings can still be saved; "
-                            "TOADPILOT activates only after a supported car is detected.")
+                            "RAGEPILOT activates only after a supported car is detected.")
     return capability
 
   try:
@@ -548,7 +548,7 @@ def _get_toadpilot_capability():
         int(config.safetyParam) & Panda.FLAG_TOYOTA_TOADPILOT_HIGH_TORQUE
         for config in CP.safetyConfigs
       )
-      capability["supported"] = (CP.carName == "toyota" and CP.carFingerprint == TOADPILOT_FINGERPRINT and
+      capability["supported"] = (CP.carName == "toyota" and CP.carFingerprint == RAGEPILOT_FINGERPRINT and
                                  CP.lateralTuning.which() == "torque")
       if capability["supported"]:
         controller_params = CarControllerParams(CP)
@@ -565,14 +565,14 @@ def _get_toadpilot_capability():
           "friction": round(float(CP.lateralTuning.torque.friction), 6),
         }
       if not capability["supported"]:
-        capability["reason"] = "This build currently enables TOADPILOT only for TOYOTA_CAMRY_TSS2 torque control."
+        capability["reason"] = "This build currently enables RAGEPILOT only for TOYOTA_CAMRY_TSS2 torque control."
   except Exception as error:
     capability["reason"] = f"Saved CarParams could not be decoded: {error}"
 
   return capability
 
 
-def _get_toadpilot_learner():
+def _get_ragepilot_learner():
   learner = {
     "available": False,
     "live_valid": False,
@@ -601,7 +601,7 @@ def _get_toadpilot_learner():
       live = event.liveTorqueParameters
       learner.update({
         "available": True,
-        "live_valid": int(live.version) == TOADPILOT_TORQUE_CACHE_VERSION and bool(live.liveValid),
+        "live_valid": int(live.version) == RAGEPILOT_TORQUE_CACHE_VERSION and bool(live.liveValid),
         "use_params": bool(live.useParams),
         "version": int(live.version),
         "lat_accel_factor_raw": round(float(live.latAccelFactorRaw), 6),
@@ -620,7 +620,7 @@ def _get_toadpilot_learner():
 
   return learner
 
-def _get_toadpilot_status(key, max_age_seconds=5.0):
+def _get_ragepilot_status(key, max_age_seconds=5.0):
   status = read_json_status(key)
   if not isinstance(status, dict):
     return {}
@@ -640,11 +640,11 @@ def _get_toadpilot_status(key, max_age_seconds=5.0):
   return status
 
 
-def _get_toadpilot_last_torque_route():
-  completed = read_json_status(TOADPILOT_TORQUE_LAST_ROUTE_KEY, params)
-  checkpoint = read_json_status(TOADPILOT_TORQUE_CHECKPOINT_KEY, params)
-  completed = completed if valid_toadpilot_torque_summary(completed) and completed["route_complete"] else {}
-  checkpoint = checkpoint if valid_toadpilot_torque_summary(checkpoint) and not checkpoint["route_complete"] else {}
+def _get_ragepilot_last_torque_route():
+  completed = read_json_status(RAGEPILOT_TORQUE_LAST_ROUTE_KEY, params)
+  checkpoint = read_json_status(RAGEPILOT_TORQUE_CHECKPOINT_KEY, params)
+  completed = completed if valid_ragepilot_torque_summary(completed) and completed["route_complete"] else {}
+  checkpoint = checkpoint if valid_ragepilot_torque_summary(checkpoint) and not checkpoint["route_complete"] else {}
 
   # A late checkpoint from the same process can never downgrade its completed
   # route. Otherwise show whichever route has the newest trustworthy evidence.
@@ -667,9 +667,9 @@ def _get_toadpilot_last_torque_route():
   return status
 
 
-def _get_toadpilot_last_stop_go_route():
-  status = read_json_status(TOADPILOT_STOP_GO_LAST_ROUTE_KEY, params)
-  if not valid_toadpilot_stop_go_summary(status) or status.get("route_complete") is not True:
+def _get_ragepilot_last_stop_go_route():
+  status = read_json_status(RAGEPILOT_STOP_GO_LAST_ROUTE_KEY, params)
+  if not valid_ragepilot_stop_go_summary(status) or status.get("route_complete") is not True:
     return {}
   raw_age_seconds = time.time() - float(status["completed_at_unix"])
   if raw_age_seconds < -1.0:
@@ -678,7 +678,7 @@ def _get_toadpilot_last_stop_go_route():
   status["provenance_valid"] = True
   return status
 
-def _get_toadpilot_road_state():
+def _get_ragepilot_road_state():
   persistent_onroad = params.get_bool("IsOnroad")
   persistent_offroad = params.get_bool("IsOffroad")
   shared_onroad = params_memory.get_bool("IsOnroad")
@@ -692,17 +692,17 @@ def _get_toadpilot_road_state():
   }
 
 
-def _require_toadpilot_not_onroad():
-  road_state = _get_toadpilot_road_state()
+def _require_ragepilot_not_onroad():
+  road_state = _get_ragepilot_road_state()
   if road_state["onroad"]:
-    raise ValueError("TOADPILOT changes are blocked while the device is onroad; go offroad first.")
+    raise ValueError("RAGEPILOT changes are blocked while the device is onroad; go offroad first.")
   return road_state
 
 
-def _require_toadpilot_offroad():
-  road_state = _get_toadpilot_road_state()
+def _require_ragepilot_offroad():
+  road_state = _get_ragepilot_road_state()
   if not road_state["offroad_confirmed"]:
-    raise ValueError("This TOADPILOT operation requires a confirmed offroad device state.")
+    raise ValueError("This RAGEPILOT operation requires a confirmed offroad device state.")
   return road_state
 
 
@@ -724,7 +724,7 @@ def _get_start_accel_ramp_capability():
       capability["vehicle_known"] = True
       capability["fingerprint"] = CP.carFingerprint
       capability["openpilot_longitudinal"] = bool(CP.openpilotLongitudinalControl)
-      capability["supported"] = (CP.carName == "toyota" and CP.carFingerprint == TOADPILOT_FINGERPRINT and
+      capability["supported"] = (CP.carName == "toyota" and CP.carFingerprint == RAGEPILOT_FINGERPRINT and
                                  CP.openpilotLongitudinalControl)
       capability["reason"] = ("Camry TSS2 openpilot longitudinal control is available." if capability["supported"] else
                               "The start acceleration ramp is limited to Camry TSS2 openpilot longitudinal control.")
@@ -737,7 +737,7 @@ def _get_start_accel_ramp_capability():
 def get_start_accel_ramp_state():
   value = parse_start_accel_ramp(params.get(START_ACCEL_RAMP_PARAM))
   capability = _get_start_accel_ramp_capability()
-  road_state = _get_toadpilot_road_state()
+  road_state = _get_ragepilot_road_state()
   return {
     "schema_version": 1,
     "value": value,
@@ -750,13 +750,13 @@ def get_start_accel_ramp_state():
     "enabled": capability["supported"] and value > 0.0,
     "capability": capability,
     "environment": road_state,
-    "runtime": _get_toadpilot_status(TOADPILOT_STOP_GO_STATUS_KEY),
-    "last_route": _get_toadpilot_last_stop_go_route(),
+    "runtime": _get_ragepilot_status(RAGEPILOT_STOP_GO_STATUS_KEY),
+    "last_route": _get_ragepilot_last_stop_go_route(),
   }
 
 
 def set_start_accel_ramp(request_data):
-  road_state = _get_toadpilot_road_state()
+  road_state = _get_ragepilot_road_state()
   if road_state["onroad"]:
     raise ValueError("Start acceleration ramp changes are blocked while the device is onroad; go offroad first.")
   if set(request_data) != {"value"}:
@@ -766,7 +766,7 @@ def set_start_accel_ramp(request_data):
 
   # Recheck immediately before the persistent write in case ignition changed
   # while the request was being validated.
-  if _get_toadpilot_road_state()["onroad"]:
+  if _get_ragepilot_road_state()["onroad"]:
     raise ValueError("Start acceleration ramp changes are blocked while the device is onroad; go offroad first.")
   params.put(START_ACCEL_RAMP_PARAM, f"{value:.2f}")
   if parse_start_accel_ramp(params.get(START_ACCEL_RAMP_PARAM)) != value:
@@ -776,15 +776,15 @@ def set_start_accel_ramp(request_data):
   return get_start_accel_ramp_state()
 
 
-def _get_toadpilot_steering_experiment(capability, road_state):
-  stored_profile = read_toadpilot_steering_response_profile(params)
-  requested = read_toadpilot_steering_response_request(params)
-  boot_latched = read_toadpilot_steering_response_latch()
+def _get_ragepilot_steering_experiment(capability, road_state):
+  stored_profile = read_ragepilot_steering_response_profile(params)
+  requested = read_ragepilot_steering_response_request(params)
+  boot_latched = read_ragepilot_steering_response_latch()
   supported_vehicle = capability.get("supported") is True
   controller_flag_present = capability.get("steering_authority_flag") is True
   panda_firmware_matched = capability.get("panda_firmware_matched") is True
-  stale_profile = stored_profile if stored_profile not in (None, TOADPILOT_STEERING_RESPONSE_PROFILE) else None
-  legacy_profile = stale_profile in TOADPILOT_LEGACY_STEERING_RESPONSE_PROFILES
+  stale_profile = stored_profile if stored_profile not in (None, RAGEPILOT_STEERING_RESPONSE_PROFILE) else None
+  legacy_profile = stale_profile in RAGEPILOT_LEGACY_STEERING_RESPONSE_PROFILES
   pending_reboot = requested != boot_latched
   effective = bool(boot_latched and supported_vehicle and controller_flag_present and panda_firmware_matched)
 
@@ -820,7 +820,7 @@ def _get_toadpilot_steering_experiment(capability, road_state):
     reason += " A supported Camry TSS2 torque-control fingerprint has not been confirmed."
 
   return {
-    "profile": TOADPILOT_STEERING_RESPONSE_PROFILE,
+    "profile": RAGEPILOT_STEERING_RESPONSE_PROFILE,
     "stored_profile": stored_profile,
     "stale_profile": stale_profile,
     "legacy_profile": legacy_profile,
@@ -839,27 +839,27 @@ def _get_toadpilot_steering_experiment(capability, road_state):
 
 
 
-def get_toadpilot_state():
+def get_ragepilot_state():
   from openpilot.selfdrive.toad_modeld.delay import read_status
-  config = read_toadpilot_config(params)
-  capability = _get_toadpilot_capability()
-  road_state = _get_toadpilot_road_state()
+  config = read_ragepilot_config(params)
+  capability = _get_ragepilot_capability()
+  road_state = _get_ragepilot_road_state()
   return {
     "config": asdict(config),
     "saved_launch_boost": parse_start_accel_ramp(params.get(START_ACCEL_RAMP_PARAM)),
     "capability": capability,
     "effective_enabled": bool(config.enabled and capability["supported"]),
-    "learner": _get_toadpilot_learner(),
-    "runtime": _get_toadpilot_status(TOADPILOT_STATUS_KEY),
-    "steering_status": _get_toadpilot_status(TOADPILOT_STEERING_STATUS_KEY),
+    "learner": _get_ragepilot_learner(),
+    "runtime": _get_ragepilot_status(RAGEPILOT_STATUS_KEY),
+    "steering_status": _get_ragepilot_status(RAGEPILOT_STEERING_STATUS_KEY),
     "steering_delay": read_status(),
-    "stop_go_status": _get_toadpilot_status(TOADPILOT_STOP_GO_STATUS_KEY),
-    "stop_go_last_route": _get_toadpilot_last_stop_go_route(),
-    "navigation_status": _get_toadpilot_status(TOADPILOT_NAVIGATION_STATUS_KEY),
-    "tune_status": _get_toadpilot_status(TOADPILOT_TUNE_STATUS_KEY),
-    "torque_status": _get_toadpilot_status(TOADPILOT_TORQUE_STATUS_KEY),
-    "torque_last_route": _get_toadpilot_last_torque_route(),
-    "steering_experiment": _get_toadpilot_steering_experiment(capability, road_state),
+    "stop_go_status": _get_ragepilot_status(RAGEPILOT_STOP_GO_STATUS_KEY),
+    "stop_go_last_route": _get_ragepilot_last_stop_go_route(),
+    "navigation_status": _get_ragepilot_status(RAGEPILOT_NAVIGATION_STATUS_KEY),
+    "tune_status": _get_ragepilot_status(RAGEPILOT_TUNE_STATUS_KEY),
+    "torque_status": _get_ragepilot_status(RAGEPILOT_TORQUE_STATUS_KEY),
+    "torque_last_route": _get_ragepilot_last_torque_route(),
+    "steering_experiment": _get_ragepilot_steering_experiment(capability, road_state),
     "environment": {
       "experimental_mode": params.get_bool("ExperimentalMode"),
       "conditional_experimental": params.get_bool("ConditionalExperimental"),
@@ -872,7 +872,7 @@ def get_toadpilot_state():
   }
 
 
-def get_toadpilot_models():
+def get_ragepilot_models():
   from openpilot.selfdrive.frogpilot.frogpilot_variables import DEFAULT_CLASSIC_MODEL, DEFAULT_CLASSIC_MODEL_NAME, MODELS_PATH
   from openpilot.selfdrive.toad_modeld.artifact import MODELS, installed
   models = [dict(id=DEFAULT_CLASSIC_MODEL, name=DEFAULT_CLASSIC_MODEL_NAME,
@@ -880,29 +880,29 @@ def get_toadpilot_models():
   models.extend(dict(id=key, name=spec['name'].replace(' (ToadPilot)', ''), installed=installed(key),
                      generation=spec['version']) for key, spec in MODELS.items())
   return dict(selected=params.get('Model', encoding='utf-8'), models=models,
-              environment=_get_toadpilot_road_state(), randomizer=params.get_bool('ModelRandomizer'))
+              environment=_get_ragepilot_road_state(), randomizer=params.get_bool('ModelRandomizer'))
 
 
-def set_toadpilot_model(data):
+def set_ragepilot_model(data):
   if not isinstance(data, dict) or set(data) != {'model'} or not isinstance(data['model'], str):
     raise ValueError('Choose one installed driving model.')
-  _require_toadpilot_offroad()
-  catalog = get_toadpilot_models()
+  _require_ragepilot_offroad()
+  catalog = get_ragepilot_models()
   selected = next((m for m in catalog['models'] if m['id'] == data['model'] and m['installed']), None)
   if selected is None:
     raise ValueError('This model and its matching runtime must be installed first.')
-  _require_toadpilot_offroad()
+  _require_ragepilot_offroad()
   params.put('Model', selected['id'])
   params.put_bool('ModelRandomizer', False)
   update_frogpilot_toggles()
-  return get_toadpilot_models()
+  return get_ragepilot_models()
 
 
-_toadpilot_config_lock = Lock()
+_ragepilot_config_lock = Lock()
 
 
 TOOLS_DRIVING_SETTINGS = {
-  "enabled": "ToadPilot",
+  "enabled": "RagePilot",
   "starpilot_response": "StarPilot response",
   "responsive_takeoff": "Responsive takeoff",
   "automatic_traffic_mode": "Automatic traffic mode",
@@ -913,16 +913,16 @@ TOOLS_DRIVING_SETTINGS = {
 }
 
 def tools_driving_settings():
-  config = read_toadpilot_config(params)
+  config = read_ragepilot_config(params)
   return [(key, label, getattr(config, key)) for key, label in TOOLS_DRIVING_SETTINGS.items()]
 
 def update_tools_driving_setting(key, value):
   if key not in TOOLS_DRIVING_SETTINGS or value not in ("on", "off"):
     raise ValueError("Choose an available driving setting.")
-  with _toadpilot_config_lock:
-    config = asdict(read_toadpilot_config(params))
+  with _ragepilot_config_lock:
+    config = asdict(read_ragepilot_config(params))
     config[key] = value == "on"
-    _save_toadpilot_config(config)
+    _save_ragepilot_config(config)
 
 def set_driving_preferences(preferences):
   if not preferences or set(preferences) - {"pickup", "matched_lead_prediction", "takeoff_style"}:
@@ -938,22 +938,22 @@ def set_driving_preferences(preferences):
   for key in ("matched_lead_prediction", "takeoff_style"):
     if key in preferences:
       fields[key] = preferences[key]
-  with _toadpilot_config_lock:
-    _require_toadpilot_offroad()
-    config = normalize_toadpilot_config(fields, base=read_toadpilot_config(params), partial=True)
-    _require_toadpilot_offroad()
-    write_toadpilot_config(config, params)
+  with _ragepilot_config_lock:
+    _require_ragepilot_offroad()
+    config = normalize_ragepilot_config(fields, base=read_ragepilot_config(params), partial=True)
+    _require_ragepilot_offroad()
+    write_ragepilot_config(config, params)
     update_frogpilot_toggles()
-    return get_toadpilot_state()
+    return get_ragepilot_state()
 
 
-def set_toadpilot_config(request_data):
-  with _toadpilot_config_lock:
-    return _save_toadpilot_config(request_data)
+def set_ragepilot_config(request_data):
+  with _ragepilot_config_lock:
+    return _save_ragepilot_config(request_data)
 
 
-def _save_toadpilot_config(request_data):
-  _require_toadpilot_not_onroad()
+def _save_ragepilot_config(request_data):
+  _require_ragepilot_not_onroad()
 
   request_data = dict(request_data)
   steering_request_present = "experimental_steering_response_requested" in request_data
@@ -961,13 +961,13 @@ def _save_toadpilot_config(request_data):
   if steering_request_present and type(steering_request) is not bool:
     raise ValueError("Experimental Camry steering response request must be a boolean.")
 
-  stored_steering_profile = read_toadpilot_steering_response_profile(params)
+  stored_steering_profile = read_ragepilot_steering_response_profile(params)
   steering_request_changed = steering_request_present and (
-    (steering_request and stored_steering_profile != TOADPILOT_STEERING_RESPONSE_PROFILE) or
+    (steering_request and stored_steering_profile != RAGEPILOT_STEERING_RESPONSE_PROFILE) or
     (not steering_request and stored_steering_profile is not None)
   )
   if steering_request_changed:
-    _require_toadpilot_offroad()
+    _require_ragepilot_offroad()
 
   required_fields = {
     "version", "enabled", "profile", "auto_tune", "lane_centering_assist", "smooth_lane_transitions", "straight_line_smoothing", "experimental_max_torque",
@@ -976,44 +976,44 @@ def _save_toadpilot_config(request_data):
   }
   missing_fields = required_fields - set(request_data)
   if missing_fields:
-    raise ValueError(f"Missing TOADPILOT setting(s): {', '.join(sorted(missing_fields))}")
+    raise ValueError(f"Missing RAGEPILOT setting(s): {', '.join(sorted(missing_fields))}")
 
   # Older Fleet pages still submit v12 and omit the new preferences.
   if type(request_data.get("version")) is int and request_data["version"] == 12:
-    request_data["version"] = TOADPILOT_CONFIG_VERSION
-  current = read_toadpilot_config(params)
-  config = normalize_toadpilot_config(request_data, base=current, partial=True)
+    request_data["version"] = RAGEPILOT_CONFIG_VERSION
+  current = read_ragepilot_config(params)
+  config = normalize_ragepilot_config(request_data, base=current, partial=True)
   driving_fields = ("pickup_strength", "matched_lead_prediction", "accel_boost")
   preference_changed = any(getattr(current, key) != getattr(config, key) for key in driving_fields)
-  _require_toadpilot_not_onroad()
+  _require_ragepilot_not_onroad()
   if steering_request_changed or preference_changed:
-    _require_toadpilot_offroad()
-  write_toadpilot_config(config, params)
+    _require_ragepilot_offroad()
+  write_ragepilot_config(config, params)
   if steering_request_changed:
-    write_toadpilot_steering_response_request(steering_request, params)
+    write_ragepilot_steering_response_request(steering_request, params)
   if not config.enabled or not config.telemetry:
-    params_memory.remove(TOADPILOT_STATUS_KEY)
-    params_memory.remove(TOADPILOT_STEERING_STATUS_KEY)
-    params_memory.remove(TOADPILOT_STOP_GO_STATUS_KEY)
-    params_memory.remove(TOADPILOT_NAVIGATION_STATUS_KEY)
-    params_memory.remove(TOADPILOT_TUNE_STATUS_KEY)
+    params_memory.remove(RAGEPILOT_STATUS_KEY)
+    params_memory.remove(RAGEPILOT_STEERING_STATUS_KEY)
+    params_memory.remove(RAGEPILOT_STOP_GO_STATUS_KEY)
+    params_memory.remove(RAGEPILOT_NAVIGATION_STATUS_KEY)
+    params_memory.remove(RAGEPILOT_TUNE_STATUS_KEY)
   update_frogpilot_toggles()
-  return get_toadpilot_state()
+  return get_ragepilot_state()
 
 
-def reset_toadpilot_tune():
-  _require_toadpilot_offroad()
+def reset_ragepilot_tune():
+  _require_ragepilot_offroad()
 
   params.remove("LiveTorqueParameters")
-  params.remove(TOADPILOT_TORQUE_CHECKPOINT_KEY)
-  params.remove(TOADPILOT_TORQUE_LAST_ROUTE_KEY)
-  params.put_bool(TOADPILOT_RESET_TUNE_KEY, True)
-  params_memory.remove(TOADPILOT_STATUS_KEY)
-  params_memory.remove(TOADPILOT_TUNE_STATUS_KEY)
-  params_memory.remove(TOADPILOT_TORQUE_STATUS_KEY)
+  params.remove(RAGEPILOT_TORQUE_CHECKPOINT_KEY)
+  params.remove(RAGEPILOT_TORQUE_LAST_ROUTE_KEY)
+  params.put_bool(RAGEPILOT_RESET_TUNE_KEY, True)
+  params_memory.remove(RAGEPILOT_STATUS_KEY)
+  params_memory.remove(RAGEPILOT_TUNE_STATUS_KEY)
+  params_memory.remove(RAGEPILOT_TORQUE_STATUS_KEY)
   return {
     "message": "Cached learning data was cleared and an in-memory reset was queued for torqued.",
-    "state": get_toadpilot_state(),
+    "state": get_ragepilot_state(),
   }
 
 def reset_toggle_values():

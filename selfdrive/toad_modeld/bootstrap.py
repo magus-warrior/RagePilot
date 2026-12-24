@@ -11,7 +11,7 @@ from openpilot.selfdrive.toad_modeld.artifact import (MODEL_ID, MODELS, V23_REFE
 def configure_runtime(model_id=MODEL_ID):
   runtime = MODELS[model_id]["runtime"]
   if not installed(model_id):
-    raise RuntimeError('Install the pinned ToadPilot model runtime before loading a modern model')
+    raise RuntimeError('Install the pinned RagePilot model runtime before loading a modern model')
   if 'tinygrad' in sys.modules:
     raise RuntimeError('The modern model must run in a fresh process, isolated from legacy tinygrad')
   receipt = json.loads((runtime / 'receipt.json').read_text())

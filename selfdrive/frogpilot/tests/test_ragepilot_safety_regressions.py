@@ -20,19 +20,19 @@ from openpilot.selfdrive.car.toyota.interface import CarInterface
 from openpilot.selfdrive.car.toyota.values import CAR
 from openpilot.selfdrive.controls.lib.events import forcing_stop_alert, steer_temp_unavailable_silent_alert
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
-from openpilot.selfdrive.frogpilot.toadpilot import (DEFAULT_TOADPILOT_CONFIG, TOADPILOT_CONFIG_VERSION,
-                                                     TOADPILOT_LANE_CENTER_CONFIRM_SAMPLES,
-                                                     TOADPILOT_LANE_SOFT_FADE_MAX_UPDATES,
-                                                     TOADPILOT_LAT_ACCEL_OFFSET_MAX, TOADPILOT_PROFILES,
-                                                     TOADPILOT_RESET_TUNE_KEY, TOADPILOT_TUNE_STATUS_KEY,
-                                                     ToadPilotConfig, ToadPilotHighAuthorityObserver,
-                                                     ToadPilotLaneCentering, config_from_toggles,
-                                                     decode_toadpilot_config, extract_toadpilot_lane_context,
-                                                     toadpilot_steer_saturated)
+from openpilot.selfdrive.frogpilot.ragepilot import (DEFAULT_RAGEPILOT_CONFIG, RAGEPILOT_CONFIG_VERSION,
+                                                     RAGEPILOT_LANE_CENTER_CONFIRM_SAMPLES,
+                                                     RAGEPILOT_LANE_SOFT_FADE_MAX_UPDATES,
+                                                     RAGEPILOT_LAT_ACCEL_OFFSET_MAX, RAGEPILOT_PROFILES,
+                                                     RAGEPILOT_RESET_TUNE_KEY, RAGEPILOT_TUNE_STATUS_KEY,
+                                                     ToadPilotConfig, RagePilotHighAuthorityObserver,
+                                                     RagePilotLaneCentering, config_from_toggles,
+                                                     decode_ragepilot_config, extract_ragepilot_lane_context,
+                                                     ragepilot_steer_saturated)
 from openpilot.selfdrive.locationd.torqued import (FACTOR_SANITY, FACTOR_SANITY_QLOG,
                                                    FRICTION_SANITY, FRICTION_SANITY_QLOG, MAX_FILTER_DECAY,
                                                    MIN_FILTER_DECAY, VERSION, TorqueEstimator,
-                                                   _consume_toadpilot_reset)
+                                                   _consume_ragepilot_reset)
 from openpilot.system.manager.process_config import managed_processes
 
 
@@ -45,7 +45,7 @@ class LinearTorqueInterface:
     return CarInterfaceBase.torque_from_lateral_accel_linear
 
 
-class TestToadPilotSteeringFaultMessage(unittest.TestCase):
+class TestRagePilotSteeringFaultMessage(unittest.TestCase):
   def test_confirmed_toyota_high_rate_fault_explains_1700_pause(self):
     CP = SimpleNamespace(carFingerprint=CAR.TOYOTA_CAMRY_TSS2)
     CS = car.CarState.new_message()
@@ -73,19 +73,19 @@ class TestToadPilotSteeringFaultMessage(unittest.TestCase):
 
 def toad_toggles(*, enabled=True, profile="adaptive", auto_tune=True):
   return SimpleNamespace(
-    toadpilot_enabled=enabled,
-    toadpilot_profile=profile,
-    toadpilot_auto_tune=auto_tune,
-    toadpilot_lane_centering_assist=True,
-    toadpilot_smooth_lane_transitions=True,
-    toadpilot_straight_line_smoothing=True,
-    toadpilot_experimental_max_torque=1500,
-    toadpilot_improved_stop_and_go=True,
-    toadpilot_automatic_traffic_mode=True,
-    toadpilot_map_stop_assist=True,
-    toadpilot_curve_assist_in_experimental=False,
-    toadpilot_smart_saturation_warning=True,
-    toadpilot_telemetry=False,
+    ragepilot_enabled=enabled,
+    ragepilot_profile=profile,
+    ragepilot_auto_tune=auto_tune,
+    ragepilot_lane_centering_assist=True,
+    ragepilot_smooth_lane_transitions=True,
+    ragepilot_straight_line_smoothing=True,
+    ragepilot_experimental_max_torque=1500,
+    ragepilot_improved_stop_and_go=True,
+    ragepilot_automatic_traffic_mode=True,
+    ragepilot_map_stop_assist=True,
+    ragepilot_curve_assist_in_experimental=False,
+    ragepilot_smart_saturation_warning=True,
+    ragepilot_telemetry=False,
     use_custom_lat_accel_factor=False,
     use_custom_steer_friction=False,
     steer_lat_accel_factor=0.0,
@@ -96,7 +96,7 @@ def toad_toggles(*, enabled=True, profile="adaptive", auto_tune=True):
 def lane_model(*, frame_id=1, lane_offset_m=0.30, path_lane_bias_m=0.0,
                lane_probability=0.95, lane_std=0.10, lane_width_m=3.60,
                camera_offset_m=0.04, center_slope=0.0):
-  """Construct the subset of modelV2 used by TOADPILOT lane centering."""
+  """Construct the subset of modelV2 used by RAGEPILOT lane centering."""
   x = np.linspace(0.0, 50.0, 21).tolist()
   raw_center = [lane_offset_m - camera_offset_m + center_slope * distance for distance in x]
   left_y = [center - lane_width_m / 2.0 for center in raw_center]
@@ -121,7 +121,7 @@ def centering_config(*, profile="adaptive", experimental_opt_in=False):
   )
 
 
-class TestToadPilotConfigV7(unittest.TestCase):
+class TestRagePilotConfigV7(unittest.TestCase):
   def test_route_logger_stays_disabled_after_low_memory_failure(self):
     self.assertNotIn("loggerd", managed_processes)
 
@@ -136,10 +136,10 @@ class TestToadPilotConfigV7(unittest.TestCase):
       "telemetry": False,
     }
 
-    migrated = decode_toadpilot_config(json.dumps(legacy))
+    migrated = decode_ragepilot_config(json.dumps(legacy))
 
-    self.assertEqual(TOADPILOT_CONFIG_VERSION, 13)
-    self.assertEqual(migrated.version, TOADPILOT_CONFIG_VERSION)
+    self.assertEqual(RAGEPILOT_CONFIG_VERSION, 13)
+    self.assertEqual(migrated.version, RAGEPILOT_CONFIG_VERSION)
     self.assertTrue(migrated.enabled)
     self.assertEqual(migrated.profile, "adaptive")
     self.assertTrue(migrated.lane_centering_assist)
@@ -172,7 +172,7 @@ class TestToadPilotConfigV7(unittest.TestCase):
 
     for raw_config in malformed_cases:
       with self.subTest(raw_config=raw_config):
-        config = decode_toadpilot_config(json.dumps(raw_config))
+        config = decode_ragepilot_config(json.dumps(raw_config))
         self.assertFalse(config.enabled)
         self.assertEqual(config.profile, "observe")
         self.assertFalse(config.lane_centering_assist)
@@ -182,41 +182,41 @@ class TestToadPilotConfigV7(unittest.TestCase):
 
   def test_lane_centering_default_is_on_but_runtime_toggle_is_strict_bool(self):
     base = toad_toggles()
-    self.assertTrue(DEFAULT_TOADPILOT_CONFIG.lane_centering_assist)
+    self.assertTrue(DEFAULT_RAGEPILOT_CONFIG.lane_centering_assist)
     self.assertTrue(config_from_toggles(base).lane_centering_assist)
 
-    base.toadpilot_lane_centering_assist = 1
+    base.ragepilot_lane_centering_assist = 1
     self.assertFalse(config_from_toggles(base).lane_centering_assist)
 
-    base.toadpilot_lane_centering_assist = True
+    base.ragepilot_lane_centering_assist = True
     self.assertTrue(config_from_toggles(base).lane_centering_assist)
 
   def test_smooth_lane_transitions_default_is_on_but_runtime_toggle_is_strict_bool(self):
     base = toad_toggles()
-    self.assertTrue(DEFAULT_TOADPILOT_CONFIG.smooth_lane_transitions)
+    self.assertTrue(DEFAULT_RAGEPILOT_CONFIG.smooth_lane_transitions)
     self.assertTrue(config_from_toggles(base).smooth_lane_transitions)
 
-    base.toadpilot_smooth_lane_transitions = 1
+    base.ragepilot_smooth_lane_transitions = 1
     self.assertFalse(config_from_toggles(base).smooth_lane_transitions)
 
   def test_straight_line_smoothing_default_is_on_but_runtime_toggle_is_strict_bool(self):
     base = toad_toggles()
-    self.assertTrue(DEFAULT_TOADPILOT_CONFIG.straight_line_smoothing)
+    self.assertTrue(DEFAULT_RAGEPILOT_CONFIG.straight_line_smoothing)
     self.assertTrue(config_from_toggles(base).straight_line_smoothing)
 
-    base.toadpilot_straight_line_smoothing = 1
+    base.ragepilot_straight_line_smoothing = 1
     self.assertFalse(config_from_toggles(base).straight_line_smoothing)
 
-    base.toadpilot_straight_line_smoothing = False
+    base.ragepilot_straight_line_smoothing = False
     self.assertFalse(config_from_toggles(base).straight_line_smoothing)
 
-    base.toadpilot_smooth_lane_transitions = False
+    base.ragepilot_smooth_lane_transitions = False
     self.assertFalse(config_from_toggles(base).smooth_lane_transitions)
 
 
-class TestToadPilotLaneContext(unittest.TestCase):
+class TestRagePilotLaneContext(unittest.TestCase):
   def test_extracts_camera_corrected_lane_offset_and_path_bias(self):
-    context = extract_toadpilot_lane_context(
+    context = extract_ragepilot_lane_context(
       lane_model(lane_offset_m=0.27, path_lane_bias_m=0.08, center_slope=0.004),
       v_ego=20.0,
       camera_offset=0.04,
@@ -239,12 +239,12 @@ class TestToadPilotLaneContext(unittest.TestCase):
     )
     for model in cases:
       with self.subTest(model=model):
-        self.assertFalse(extract_toadpilot_lane_context(model, v_ego=20.0).valid)
+        self.assertFalse(extract_ragepilot_lane_context(model, v_ego=20.0).valid)
 
   def test_rejects_implausibly_displaced_lane_pair_in_both_directions(self):
     for lane_offset in (-1.21, 1.21):
       with self.subTest(lane_offset=lane_offset):
-        context = extract_toadpilot_lane_context(
+        context = extract_ragepilot_lane_context(
           lane_model(lane_offset_m=lane_offset),
           v_ego=20.0,
         )
@@ -252,7 +252,7 @@ class TestToadPilotLaneContext(unittest.TestCase):
         self.assertEqual(context.reason, "lane_offset_implausible")
 
 
-class TestToadPilotLaneCentering(unittest.TestCase):
+class TestRagePilotLaneCentering(unittest.TestCase):
   @staticmethod
   def update(controller, config, context, *, base_curvature=0.0, v_ego=20.0, **gate_overrides):
     gates = {
@@ -270,10 +270,10 @@ class TestToadPilotLaneCentering(unittest.TestCase):
   def run_frames(self, controller, *, lane_offset_m=0.30, path_lane_bias_m=0.0,
                  config=None, frames=None, start_frame=1, v_ego=20.0, **gates):
     config = config or centering_config()
-    frames = frames or TOADPILOT_LANE_CENTER_CONFIRM_SAMPLES + 20
+    frames = frames or RAGEPILOT_LANE_CENTER_CONFIRM_SAMPLES + 20
     result = 0.0
     for frame_id in range(start_frame, start_frame + frames):
-      context = extract_toadpilot_lane_context(
+      context = extract_ragepilot_lane_context(
         lane_model(frame_id=frame_id, lane_offset_m=lane_offset_m, path_lane_bias_m=path_lane_bias_m),
         v_ego=v_ego,
       )
@@ -283,7 +283,7 @@ class TestToadPilotLaneCentering(unittest.TestCase):
   def test_high_confidence_left_and_right_corrections_are_symmetric(self):
     outputs = []
     for offset in (-0.30, 0.30):
-      controller = ToadPilotLaneCentering()
+      controller = RagePilotLaneCentering()
       outputs.append(self.run_frames(controller, lane_offset_m=offset))
       self.assertTrue(controller.snapshot()["lane_centering_active"])
 
@@ -291,11 +291,11 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     self.assertAlmostEqual(abs(outputs[0]), abs(outputs[1]), places=9)
 
   def test_persistence_advances_only_on_new_model_frames(self):
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     config = centering_config()
-    same_context = extract_toadpilot_lane_context(lane_model(frame_id=77), v_ego=20.0)
+    same_context = extract_ragepilot_lane_context(lane_model(frame_id=77), v_ego=20.0)
 
-    for _ in range(TOADPILOT_LANE_CENTER_CONFIRM_SAMPLES * 3):
+    for _ in range(RAGEPILOT_LANE_CENTER_CONFIRM_SAMPLES * 3):
       self.assertEqual(self.update(controller, config, same_context), 0.0)
     self.assertFalse(controller.snapshot()["lane_centering_active"])
 
@@ -303,35 +303,35 @@ class TestToadPilotLaneCentering(unittest.TestCase):
       controller,
       config=config,
       start_frame=78,
-      frames=TOADPILOT_LANE_CENTER_CONFIRM_SAMPLES + 2,
+      frames=RAGEPILOT_LANE_CENTER_CONFIRM_SAMPLES + 2,
     )
     self.assertNotEqual(result, 0.0)
     self.assertTrue(controller.snapshot()["lane_centering_active"])
 
   def test_invalid_lane_evidence_and_path_bias_never_activate(self):
-    bad_confidence = ToadPilotLaneCentering()
+    bad_confidence = RagePilotLaneCentering()
     config = centering_config()
-    for frame_id in range(1, TOADPILOT_LANE_CENTER_CONFIRM_SAMPLES + 20):
-      context = extract_toadpilot_lane_context(
+    for frame_id in range(1, RAGEPILOT_LANE_CENTER_CONFIRM_SAMPLES + 20):
+      context = extract_ragepilot_lane_context(
         lane_model(frame_id=frame_id, lane_probability=0.20),
         v_ego=20.0,
       )
       self.assertEqual(self.update(bad_confidence, config, context), 0.0)
     self.assertFalse(bad_confidence.snapshot()["lane_centering_active"])
 
-    path_biased = ToadPilotLaneCentering()
+    path_biased = RagePilotLaneCentering()
     self.assertEqual(self.run_frames(path_biased, path_lane_bias_m=0.30), 0.0)
     self.assertFalse(path_biased.snapshot()["lane_centering_active"])
 
   def test_model_path_and_existing_curve_must_agree_with_recovery_direction(self):
-    path_opposes_recovery = ToadPilotLaneCentering()
+    path_opposes_recovery = RagePilotLaneCentering()
     self.assertEqual(
       self.run_frames(path_opposes_recovery, lane_offset_m=0.12, path_lane_bias_m=-0.15),
       0.0,
     )
     self.assertFalse(path_opposes_recovery.snapshot()["lane_centering_active"])
 
-    base_curve_opposes_recovery = ToadPilotLaneCentering()
+    base_curve_opposes_recovery = RagePilotLaneCentering()
     opposing_base_curvature = -0.0005  # -0.20 m/s^2 at 20 m/s: meaningful but still gentle.
     self.assertEqual(
       self.run_frames(
@@ -344,14 +344,14 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     self.assertFalse(base_curve_opposes_recovery.snapshot()["lane_centering_active"])
 
   def test_soft_planner_gate_monotonically_fades_then_clears_active_trim(self):
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     config = centering_config()
     active_output = self.run_frames(controller, lane_offset_m=0.30, frames=120)
     active_correction = controller.correction_curvature
     self.assertGreater(active_output, 0.0)
     self.assertGreater(active_correction, 0.0)
 
-    context = extract_toadpilot_lane_context(
+    context = extract_ragepilot_lane_context(
       lane_model(frame_id=10_000, lane_offset_m=0.12, path_lane_bias_m=-0.15),
       v_ego=20.0,
     )
@@ -367,7 +367,7 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     self.assertEqual(controller.snapshot()["lane_centering_gate_reason"], "fading_planner_direction")
 
     previous = controller.correction_curvature
-    for _ in range(TOADPILOT_LANE_SOFT_FADE_MAX_UPDATES):
+    for _ in range(RAGEPILOT_LANE_SOFT_FADE_MAX_UPDATES):
       output = self.update(
         controller,
         config,
@@ -380,11 +380,11 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     self.assertEqual(controller.correction_curvature, 0.0)
 
   def test_transition_smoothing_toggle_restores_immediate_soft_gate(self):
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     config = replace(centering_config(), smooth_lane_transitions=False)
     self.assertGreater(self.run_frames(controller, config=config, frames=120), 0.0)
 
-    context = extract_toadpilot_lane_context(
+    context = extract_ragepilot_lane_context(
       lane_model(frame_id=10_000, lane_offset_m=0.12, path_lane_bias_m=-0.15),
       v_ego=20.0,
     )
@@ -395,17 +395,17 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     self.assertEqual(controller.correction_curvature, 0.0)
 
   def test_alternating_valid_and_soft_frames_cannot_rearm_fade_budget(self):
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     config = centering_config()
     self.assertGreater(self.run_frames(controller, frames=120), 0.0)
     previous = controller.correction_curvature
 
-    for update_index in range(TOADPILOT_LANE_SOFT_FADE_MAX_UPDATES):
+    for update_index in range(RAGEPILOT_LANE_SOFT_FADE_MAX_UPDATES):
       if update_index % 2:
         model = lane_model(frame_id=20_000 + update_index, lane_offset_m=0.30)
       else:
         model = lane_model(frame_id=20_000 + update_index, lane_offset_m=0.12, path_lane_bias_m=-0.15)
-      context = extract_toadpilot_lane_context(model, v_ego=20.0)
+      context = extract_ragepilot_lane_context(model, v_ego=20.0)
       self.update(controller, config, context)
       self.assertLessEqual(abs(controller.correction_curvature), abs(previous))
       previous = controller.correction_curvature
@@ -414,9 +414,9 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     self.assertEqual(controller.confirm_samples, 0)
 
   def test_curve_direction_disagreement_is_immediate_and_cannot_reverse_base_request(self):
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     self.assertLess(self.run_frames(controller, lane_offset_m=-0.30, frames=120), 0.0)
-    context = extract_toadpilot_lane_context(
+    context = extract_ragepilot_lane_context(
       lane_model(frame_id=30_000, lane_offset_m=-0.30),
       v_ego=20.0,
     )
@@ -430,17 +430,17 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     self.assertEqual(controller.snapshot()["lane_centering_gate_reason"], "curve_direction")
 
   def test_hard_gate_interrupting_invalid_evidence_fade_flushes_stale_geometry(self):
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     config = centering_config()
     self.assertGreater(self.run_frames(controller, frames=120), 0.0)
-    invalid_context = extract_toadpilot_lane_context(
+    invalid_context = extract_ragepilot_lane_context(
       lane_model(frame_id=40_000, lane_probability=0.20),
       v_ego=20.0,
     )
     self.assertGreater(self.update(controller, config, invalid_context), 0.0)
     self.assertTrue(controller.soft_gate_clear_filter)
 
-    opposing_context = extract_toadpilot_lane_context(
+    opposing_context = extract_ragepilot_lane_context(
       lane_model(frame_id=40_001, lane_offset_m=0.30),
       v_ego=20.0,
     )
@@ -453,11 +453,11 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     self.assertIsNone(controller.snapshot()["lane_offset_m"])
 
   def test_low_confidence_can_only_fade_an_existing_trim(self):
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     config = centering_config()
     self.assertGreater(self.run_frames(controller, frames=120), 0.0)
     previous = controller.correction_curvature
-    bad_context = extract_toadpilot_lane_context(
+    bad_context = extract_ragepilot_lane_context(
       lane_model(frame_id=10_000, lane_probability=0.20),
       v_ego=20.0,
     )
@@ -476,9 +476,9 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     )
     for base_curvature, path_lane_bias, expected_reason in cases:
       with self.subTest(expected_reason=expected_reason):
-        controller = ToadPilotLaneCentering()
+        controller = RagePilotLaneCentering()
         self.assertGreater(self.run_frames(controller, frames=120), 0.0)
-        context = extract_toadpilot_lane_context(
+        context = extract_ragepilot_lane_context(
           lane_model(frame_id=10_000, path_lane_bias_m=path_lane_bias),
           v_ego=20.0,
         )
@@ -490,10 +490,10 @@ class TestToadPilotLaneCentering(unittest.TestCase):
         self.assertEqual(controller.snapshot()["lane_centering_gate_reason"], expected_reason)
 
   def test_offset_reversal_never_carries_old_direction_correction(self):
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     self.assertGreater(self.run_frames(controller, lane_offset_m=0.30), 0.0)
 
-    reversed_context = extract_toadpilot_lane_context(
+    reversed_context = extract_ragepilot_lane_context(
       lane_model(frame_id=20_000, lane_offset_m=-0.30),
       v_ego=20.0,
     )
@@ -520,9 +520,9 @@ class TestToadPilotLaneCentering(unittest.TestCase):
 
     for gates in gate_cases:
       with self.subTest(gates=gates):
-        controller = ToadPilotLaneCentering()
+        controller = RagePilotLaneCentering()
         self.assertNotEqual(self.run_frames(controller), 0.0)
-        context = extract_toadpilot_lane_context(lane_model(frame_id=10_000), v_ego=20.0)
+        context = extract_ragepilot_lane_context(lane_model(frame_id=10_000), v_ego=20.0)
         self.assertEqual(self.update(controller, centering_config(), context, **gates), 0.0)
         self.assertFalse(controller.snapshot()["lane_centering_active"])
 
@@ -536,28 +536,28 @@ class TestToadPilotLaneCentering(unittest.TestCase):
   def test_transition_gates_require_fresh_geometry_before_reentry(self):
     for gate in ({"lane_change_active": True}, {"longitudinal_stopping": True}):
       with self.subTest(gate=gate):
-        controller = ToadPilotLaneCentering()
+        controller = RagePilotLaneCentering()
         self.assertGreater(self.run_frames(controller), 0.0)
 
-        gated_context = extract_toadpilot_lane_context(lane_model(frame_id=10_000), v_ego=20.0)
+        gated_context = extract_ragepilot_lane_context(lane_model(frame_id=10_000), v_ego=20.0)
         self.assertEqual(self.update(controller, centering_config(), gated_context, **gate), 0.0)
 
-        for sample in range(TOADPILOT_LANE_CENTER_CONFIRM_SAMPLES - 1):
-          context = extract_toadpilot_lane_context(lane_model(frame_id=10_001 + sample), v_ego=20.0)
+        for sample in range(RAGEPILOT_LANE_CENTER_CONFIRM_SAMPLES - 1):
+          context = extract_ragepilot_lane_context(lane_model(frame_id=10_001 + sample), v_ego=20.0)
           self.assertEqual(self.update(controller, centering_config(), context), 0.0)
           self.assertFalse(controller.snapshot()["lane_centering_active"])
 
-        context = extract_toadpilot_lane_context(
-          lane_model(frame_id=10_000 + TOADPILOT_LANE_CENTER_CONFIRM_SAMPLES),
+        context = extract_ragepilot_lane_context(
+          lane_model(frame_id=10_000 + RAGEPILOT_LANE_CENTER_CONFIRM_SAMPLES),
           v_ego=20.0,
         )
         self.assertGreater(self.update(controller, centering_config(), context), 0.0)
         self.assertTrue(controller.snapshot()["lane_centering_active"])
 
   def test_slowing_below_operating_range_drops_centering_and_clears_history(self):
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     self.assertNotEqual(self.run_frames(controller), 0.0)
-    context = extract_toadpilot_lane_context(lane_model(frame_id=10_001), v_ego=4.9)
+    context = extract_ragepilot_lane_context(lane_model(frame_id=10_001), v_ego=4.9)
 
     self.assertEqual(
       self.update(controller, centering_config(), context, v_ego=4.9),
@@ -571,7 +571,7 @@ class TestToadPilotLaneCentering(unittest.TestCase):
   def test_low_speed_curvature_cap_does_not_grow_while_slowing(self):
     speed = 12.5
     config = centering_config(profile="full")
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     correction = self.run_frames(
       controller,
       config=config,
@@ -579,13 +579,13 @@ class TestToadPilotLaneCentering(unittest.TestCase):
       frames=250,
       v_ego=speed,
     )
-    fixed_cap = TOADPILOT_PROFILES["full"].centering_max_accel / 15.0 ** 2
+    fixed_cap = RAGEPILOT_PROFILES["full"].centering_max_accel / 15.0 ** 2
     self.assertLessEqual(abs(correction), fixed_cap + 1e-12)
 
   def test_low_speed_launch_blend_is_smooth_and_bounded(self):
     outputs = []
     for speed in (5.0, 8.5, 12.0):
-      controller = ToadPilotLaneCentering()
+      controller = RagePilotLaneCentering()
       outputs.append(self.run_frames(controller, v_ego=speed, frames=120))
 
     self.assertEqual(outputs[0], 0.0)
@@ -593,16 +593,16 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     self.assertGreater(outputs[2], outputs[1])
 
   def test_normal_rate_limit_does_not_masquerade_as_saturation(self):
-    self.assertFalse(toadpilot_steer_saturated(True, 0.25))
-    self.assertTrue(toadpilot_steer_saturated(True, 0.80))
-    self.assertTrue(toadpilot_steer_saturated(True, -0.95))
-    self.assertFalse(toadpilot_steer_saturated(False, 1.0))
+    self.assertFalse(ragepilot_steer_saturated(True, 0.25))
+    self.assertTrue(ragepilot_steer_saturated(True, 0.80))
+    self.assertTrue(ragepilot_steer_saturated(True, -0.95))
+    self.assertFalse(ragepilot_steer_saturated(False, 1.0))
 
   def test_experimental_mode_centering_is_independent_of_curve_opt_in(self):
-    default_config = ToadPilotLaneCentering()
+    default_config = RagePilotLaneCentering()
     default_result = self.run_frames(default_config, experimental_mode=True)
 
-    opted_in = ToadPilotLaneCentering()
+    opted_in = RagePilotLaneCentering()
     opted_in_result = self.run_frames(
       opted_in,
       config=centering_config(experimental_opt_in=True),
@@ -620,14 +620,14 @@ class TestToadPilotLaneCentering(unittest.TestCase):
     )
     for config in configs:
       with self.subTest(config=config):
-        controller = ToadPilotLaneCentering()
+        controller = RagePilotLaneCentering()
         self.assertEqual(self.run_frames(controller, config=config), 0.0)
         self.assertFalse(controller.snapshot()["lane_centering_active"])
 
   def test_curvature_correction_stays_inside_profile_lateral_accel_cap(self):
     v_ego = 20.0
     config = centering_config(profile="full")
-    controller = ToadPilotLaneCentering()
+    controller = RagePilotLaneCentering()
     correction = self.run_frames(
       controller,
       config=config,
@@ -635,7 +635,7 @@ class TestToadPilotLaneCentering(unittest.TestCase):
       frames=250,
       v_ego=v_ego,
     )
-    curvature_cap = TOADPILOT_PROFILES["full"].centering_max_accel / v_ego ** 2
+    curvature_cap = RAGEPILOT_PROFILES["full"].centering_max_accel / v_ego ** 2
 
     self.assertLessEqual(abs(correction), curvature_cap + 1e-12)
     self.assertGreater(abs(correction), 0.95 * curvature_cap)
@@ -705,8 +705,8 @@ class TestCamryLiveTorqueSafety(CamryFixture):
     max_friction = self.stock_friction * (1.0 + FRICTION_SANITY)
 
     cases = (
-      (-1e6, -1e6, -1e6, min_factor, -TOADPILOT_LAT_ACCEL_OFFSET_MAX, min_friction),
-      (1e6, 1e6, 1e6, max_factor, TOADPILOT_LAT_ACCEL_OFFSET_MAX, max_friction),
+      (-1e6, -1e6, -1e6, min_factor, -RAGEPILOT_LAT_ACCEL_OFFSET_MAX, min_friction),
+      (1e6, 1e6, 1e6, max_factor, RAGEPILOT_LAT_ACCEL_OFFSET_MAX, max_friction),
       (math.nan, math.nan, math.nan, self.stock_factor, self.stock_offset, self.stock_friction),
       (-math.inf, -math.inf, -math.inf, self.stock_factor, self.stock_offset, self.stock_friction),
       (math.inf, math.inf, math.inf, self.stock_factor, self.stock_offset, self.stock_friction),
@@ -770,7 +770,7 @@ class TestTorqueEstimatorReset(CamryFixture):
     estimator.filtered_params["frictionCoefficient"].x = estimator.offline_friction * 1.2
     estimator.filtered_points.add_point(0.2, 0.4)
     estimator.raw_points["active"].append(True)
-    self.assertTrue(estimator.toadpilot_observer.add_sample(0.75, 1.5))
+    self.assertTrue(estimator.ragepilot_observer.add_sample(0.75, 1.5))
 
     estimator.reset_to_offline()
 
@@ -779,7 +779,7 @@ class TestTorqueEstimatorReset(CamryFixture):
     self.assertAlmostEqual(estimator.filtered_params["frictionCoefficient"].x, estimator.offline_friction)
     self.assertEqual(len(estimator.filtered_points), 0)
     self.assertEqual(sum(len(values) for values in estimator.raw_points.values()), 0)
-    self.assertEqual(estimator.toadpilot_observer.accepted_samples, 0)
+    self.assertEqual(estimator.ragepilot_observer.accepted_samples, 0)
 
   def test_invalid_v2_cache_decay_removes_cache_and_falls_back_offline(self):
     self.assertEqual(VERSION, 2)
@@ -817,18 +817,18 @@ class TestTorqueEstimatorReset(CamryFixture):
     estimator.filtered_params["frictionCoefficient"].x = estimator.offline_friction * 1.2
     estimator.filtered_points.add_point(0.2, 0.4)
     self.params.put("LiveTorqueParameters", b"cached")
-    self.params.put_bool(TOADPILOT_RESET_TUNE_KEY, True)
+    self.params.put_bool(RAGEPILOT_RESET_TUNE_KEY, True)
 
     with TemporaryDirectory() as status_path:
       status_params = Params(status_path)
-      status_params.put(TOADPILOT_TUNE_STATUS_KEY, b'{"stale":true}')
+      status_params.put(RAGEPILOT_TUNE_STATUS_KEY, b'{"stale":true}')
       with patch.object(estimator, "reset_to_offline", wraps=estimator.reset_to_offline) as reset:
-        self.assertTrue(_consume_toadpilot_reset(estimator, self.params, status_params))
+        self.assertTrue(_consume_ragepilot_reset(estimator, self.params, status_params))
       reset.assert_called_once_with()
-      self.assertIsNone(status_params.get(TOADPILOT_TUNE_STATUS_KEY))
+      self.assertIsNone(status_params.get(RAGEPILOT_TUNE_STATUS_KEY))
 
     self.assertIsNone(self.params.get("LiveTorqueParameters"))
-    self.assertFalse(self.params.get_bool(TOADPILOT_RESET_TUNE_KEY))
+    self.assertFalse(self.params.get_bool(RAGEPILOT_RESET_TUNE_KEY))
     self.assertAlmostEqual(estimator.filtered_params["latAccelFactor"].x, estimator.offline_latAccelFactor)
     self.assertEqual(estimator.filtered_params["latAccelOffset"].x, 0.0)
     self.assertAlmostEqual(estimator.filtered_params["frictionCoefficient"].x, estimator.offline_friction)
@@ -900,7 +900,7 @@ class TestTorqueEstimatorReset(CamryFixture):
     with patch("openpilot.selfdrive.locationd.torqued.Params", return_value=self.params):
       source = TorqueEstimator(hyundai_cp, decimated=True)
 
-    self.assertFalse(source.toadpilot_capable)
+    self.assertFalse(source.ragepilot_capable)
     self.assertEqual(source.factor_sanity, FACTOR_SANITY_QLOG)
     self.assertEqual(source.friction_sanity, FRICTION_SANITY_QLOG)
     full_min_factor = source.offline_latAccelFactor * (1.0 - FACTOR_SANITY)
@@ -953,7 +953,7 @@ class TestTorqueEstimatorReset(CamryFixture):
 
 class TestObserverExactAuthorityBounds(unittest.TestCase):
   def test_exact_authority_endpoints_match_published_contract(self):
-    observer = ToadPilotHighAuthorityObserver()
+    observer = RagePilotHighAuthorityObserver()
 
     self.assertFalse(observer.add_sample(0.5, 1.0))
     self.assertTrue(observer.add_sample(np.nextafter(0.5, math.inf), 1.0))

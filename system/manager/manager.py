@@ -20,9 +20,9 @@ from openpilot.system.version import get_build_metadata, terms_version, training
 
 from openpilot.selfdrive.frogpilot.frogpilot_functions import convert_params, frogpilot_boot_functions, setup_frogpilot, uninstall_frogpilot
 from openpilot.selfdrive.frogpilot.frogpilot_variables import frogpilot_default_params, get_frogpilot_toggles, params_memory
-from openpilot.selfdrive.frogpilot.toadpilot import (latch_toadpilot_steering_response_request,
-                                                     persist_toadpilot_stop_go_last_route,
-                                                     persist_toadpilot_torque_last_route)
+from openpilot.selfdrive.frogpilot.ragepilot import (latch_ragepilot_steering_response_request,
+                                                     persist_ragepilot_stop_go_last_route,
+                                                     persist_ragepilot_torque_last_route)
 from openpilot.selfdrive.toad_modeld.starpilot_response import latch_longitudinal_planner_preference
 
 
@@ -85,7 +85,7 @@ def manager_init() -> None:
   # Steering authority is selected once per manager lifetime. Fleet saves only
   # update the persistent request, so neither a live toggle refresh nor an
   # ignition transition can change the controller/Panda envelope.
-  latch_toadpilot_steering_response_request(params)
+  latch_ragepilot_steering_response_request(params)
   latch_longitudinal_planner_preference()
 
   # Create folders needed for msgq
@@ -195,13 +195,13 @@ def manager_thread() -> None:
       # Preserve the final validated experimental-torque snapshot before the
       # shared-memory status is cleared. This is a synchronous one-per-route write.
       try:
-        persist_toadpilot_torque_last_route(params, params_memory)
+        persist_ragepilot_torque_last_route(params, params_memory)
       except Exception:
-        cloudlog.exception("failed to preserve final ToadPilot torque diagnostic")
+        cloudlog.exception("failed to preserve final RagePilot torque diagnostic")
       try:
-        persist_toadpilot_stop_go_last_route(params, params_memory)
+        persist_ragepilot_stop_go_last_route(params, params_memory)
       except Exception:
-        cloudlog.exception("failed to preserve final ToadPilot stop/go diagnostic")
+        cloudlog.exception("failed to preserve final RagePilot stop/go diagnostic")
       params.clear_all(ParamKeyType.CLEAR_ON_OFFROAD_TRANSITION)
       params_memory.clear_all(ParamKeyType.CLEAR_ON_OFFROAD_TRANSITION)
 

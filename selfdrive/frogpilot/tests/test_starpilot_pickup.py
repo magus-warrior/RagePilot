@@ -10,8 +10,8 @@ from openpilot.selfdrive.modeld.constants import ModelConstants
 
 def pickup_case(tmp_path, *, speed=20., model='toad-pop-v2', learning=True):
   planner, sm, toggles = setup_case(tmp_path, model=model, speed=speed)
-  toggles.toadpilot_modern_longitudinal = True
-  toggles.toadpilot_accel_boost = learning
+  toggles.ragepilot_modern_longitudinal = True
+  toggles.ragepilot_accel_boost = learning
   sm['carControl'].longActive = True
   sm['controlsState'].personality = log.LongitudinalPersonality.aggressive
   plan = sm['frogpilotPlan']
@@ -140,14 +140,14 @@ def test_reset_clears_learned_pickup(tmp_path, reset):
   step(p, sm, toggles)
   p.pickup_learner.total_boost = .2
   if reset == 'setting':
-    toggles.toadpilot_accel_boost = False
+    toggles.ragepilot_accel_boost = False
   elif reset == 'mode':
     sm['controlsState'].experimentalMode = False
   else:
     sm['controlsState'].enabled = False
   p.update(False, sm, toggles)
   assert p.pickup_learner is None
-  toggles.toadpilot_accel_boost = sm['controlsState'].experimentalMode = sm['controlsState'].enabled = True
+  toggles.ragepilot_accel_boost = sm['controlsState'].experimentalMode = sm['controlsState'].enabled = True
   out, _ = step(p, sm, toggles)
   assert out.aTarget == pytest.approx(.4, abs=.001)
 
@@ -195,7 +195,7 @@ def test_gentle_pickup_caps_a_learned_request(tmp_path):
   p, sm, toggles = pickup_case(tmp_path)
   p.update(False, sm, toggles)
   p.pickup_learner.total_boost = .2
-  toggles.toadpilot_pickup_strength = 'gentle'
+  toggles.ragepilot_pickup_strength = 'gentle'
   plan, _ = step(p, sm, toggles, count=50)
   assert plan.aTarget == pytest.approx(.5, abs=.001)
   assert p.pickup_learner.total_boost == pytest.approx(.1)

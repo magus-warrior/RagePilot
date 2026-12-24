@@ -422,7 +422,7 @@ def main():
   from openpilot.common.params import Params
   from openpilot.selfdrive.frogpilot.navigation.junctions import Junctions, position
   from openpilot.selfdrive.frogpilot.frogpilot_variables import params_memory
-  from openpilot.selfdrive.frogpilot.toadpilot import read_toadpilot_config
+  from openpilot.selfdrive.frogpilot.ragepilot import read_ragepilot_config
   sm = messaging.SubMaster(['deviceState', 'carControl', 'carOutput', 'controlsState',
                             'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates', 'radarState',
                             'navInstruction', 'liveLocationKalman', 'userFlag'], frequency=5)
@@ -455,7 +455,7 @@ def main():
       cs = diagnostic_car_state(sm)
       healthy = sm.all_checks(required) and cs is not None
       if tick % 5 == 0 or not onroad:
-        recording_enabled = read_toadpilot_config(params).telemetry
+        recording_enabled = read_ragepilot_config(params).telemetry
       error = None
       now = time.monotonic()
       junction_inputs_valid = (onroad and healthy and 0 <= now-sm.logMonoTime['frogpilotCarState']*1e-9 <= .25 and

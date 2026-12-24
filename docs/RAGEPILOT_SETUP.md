@@ -5,9 +5,9 @@ This guide is for owners comfortable using SSH on a comma device. The reference 
 ## Before changing software
 
 - Park, enter offroad mode and keep the device powered. Back up your current software and toggle settings.
-- Keep a working rollback copy. Do not delete `/data/params`, `/data/models`, or `/data/toadpilot/model-runtime` when updating an existing ToadPilot installation.
+- Keep a working rollback copy. Do not delete `/data/params`, `/data/models`, or `/data/toadpilot/model-runtime` when updating an existing RagePilot installation.
 - Preserve `/data/models/north-dakota.thneed` as the fallback. If missing, download North Dakota through the model settings before relying on it. Do not rename another model to North Dakota.
-- Use the RAGE PILOT branch of the ToadPilot repository.
+- Use the `RagePilot` branch of this repository.
 
   ```text
   Repository: https://github.com/magus-warrior/ToadPilot.git
@@ -29,7 +29,7 @@ If there are local changes, save them before proceeding. With a clean checkout o
 git pull --ff-only origin RagePilot
 ```
 
-If the checkout still uses the local branch name `ToadPilot`, check its history against `origin/RagePilot` before updating. A diverged branch needs separate review. Preserve local tuning and commits.
+If the checkout still uses the local branch name `RagePilot`, check its history against `origin/RagePilot` before updating. A diverged branch needs separate review. Preserve local tuning and commits.
 
 Install any missing modern models using the next section, then reboot from the device settings while offroad. Updating source does not download modern model binaries.
 

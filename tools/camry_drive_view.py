@@ -272,7 +272,7 @@ def monitor(seconds, steering=False, centering=False):
   from cereal import messaging
   from openpilot.common.params import Params
   from openpilot.selfdrive.frogpilot.diagnostics import driving_sample, recovery_snapshot
-  from openpilot.selfdrive.frogpilot.toadpilot import read_toadpilot_config
+  from openpilot.selfdrive.frogpilot.ragepilot import read_ragepilot_config
 
   os.umask(0o077)
   if memory_kib()[0] < 550000:
@@ -284,7 +284,7 @@ def monitor(seconds, steering=False, centering=False):
   sm = messaging.SubMaster(list(FRESH) + (list(EXTRA) if steering else []), poll='carState' if steering else 'modelV2')
   flags = messaging.sub_sock('userFlag')
   params, mem = Params(), Params('/dev/shm/params')
-  if not params.get_bool('IsOnroad') or not read_toadpilot_config(params).telemetry:
+  if not params.get_bool('IsOnroad') or not read_ragepilot_config(params).telemetry:
     raise SystemExit('Drive logging is off or the device is offroad. No capture started.')
   boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
   out = Path(tempfile.mkdtemp(prefix='drive-', dir=BASE))
@@ -326,7 +326,7 @@ def monitor(seconds, steering=False, centering=False):
           if available < 550000 or anon > 49152:
             print('Memory limit reached. Available and anonymous KiB', available, anon, flush=True)
             break
-          if (not params.get_bool('IsOnroad') or not read_toadpilot_config(params).telemetry
+          if (not params.get_bool('IsOnroad') or not read_ragepilot_config(params).telemetry
               or shutil.disk_usage(out).free < 256 * 1024**2):
             break
           try:

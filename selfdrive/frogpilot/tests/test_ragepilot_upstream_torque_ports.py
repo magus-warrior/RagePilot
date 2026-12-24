@@ -20,11 +20,11 @@ from openpilot.selfdrive.controls.lib.latcontrol_torque import (DelayedLateralRe
                                                                  LatControlTorque,
                                                                  kp_independent_low_speed_error,
                                                                  torque_model_data_good,
-                                                                 use_toadpilot_upstream_response)
+                                                                 use_ragepilot_upstream_response)
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
-from openpilot.selfdrive.frogpilot.toadpilot import ToadPilotConfig
+from openpilot.selfdrive.frogpilot.ragepilot import ToadPilotConfig
 from openpilot.selfdrive.locationd.torqued import (TorqueEstimator, live_location_sample_valid,
-                                                   toadpilot_extended_torque_sample)
+                                                   ragepilot_extended_torque_sample)
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 
@@ -60,17 +60,17 @@ def model_data(*, finite=True):
 
 def controller_toggles(*, enabled=True, profile="adaptive", steer_kp=1.0):
   return SimpleNamespace(
-    toadpilot_enabled=enabled,
-    toadpilot_profile=profile,
-    toadpilot_auto_tune=False,
-    toadpilot_lane_centering_assist=True,
-    toadpilot_smooth_lane_transitions=True,
-    toadpilot_straight_line_smoothing=True,
-    toadpilot_experimental_max_torque=1500,
-    toadpilot_improved_stop_and_go=True,
-    toadpilot_curve_assist_in_experimental=False,
-    toadpilot_smart_saturation_warning=True,
-    toadpilot_telemetry=False,
+    ragepilot_enabled=enabled,
+    ragepilot_profile=profile,
+    ragepilot_auto_tune=False,
+    ragepilot_lane_centering_assist=True,
+    ragepilot_smooth_lane_transitions=True,
+    ragepilot_straight_line_smoothing=True,
+    ragepilot_experimental_max_torque=1500,
+    ragepilot_improved_stop_and_go=True,
+    ragepilot_curve_assist_in_experimental=False,
+    ragepilot_smart_saturation_warning=True,
+    ragepilot_telemetry=False,
     use_custom_lat_accel_factor=False,
     use_custom_steer_friction=False,
     steer_lat_accel_factor=0.0,
@@ -159,7 +159,7 @@ class TestTorqueResponseGates(unittest.TestCase):
     )
     for args in configurations:
       with self.subTest(args=args):
-        self.assertFalse(use_toadpilot_upstream_response(*args))
+        self.assertFalse(use_ragepilot_upstream_response(*args))
 
   def test_model_validation_is_confined_to_existing_nnff_inputs(self):
     self.assertTrue(torque_model_data_good(model_data()))
@@ -196,7 +196,7 @@ class CamryControllerFixture(unittest.TestCase):
       CAR.TOYOTA_CAMRY_TSS2, gen_empty_fingerprint(), [], False, False, self.params, False,
     )
     controller = LatControlTorque(CP, interface())
-    controller.toadpilot_assist.status_due = lambda _config: False
+    controller.ragepilot_assist.status_due = lambda _config: False
     return controller, VehicleModel(CP)
 
   @staticmethod
@@ -292,8 +292,8 @@ class TestCamrySavedTorqueTune(CamryControllerFixture):
         self.assertAlmostEqual(live.latAccelOffsetFiltered, learned_offset)
 
     toggles.use_custom_lat_accel_factor = toggles.use_custom_steer_friction = True
-    toggles.toadpilot_auto_tune = True
-    toggles.toadpilot_profile = "adaptive"
+    toggles.ragepilot_auto_tune = True
+    toggles.ragepilot_profile = "adaptive"
     learned = estimator.get_msg(frogpilot_toggles=toggles).liveTorqueParameters
     self.assertAlmostEqual(learned.latAccelOffsetFiltered, learned_offset)
     self.assertAlmostEqual(learned.latAccelFactorFiltered, estimator.filtered_params["latAccelFactor"].x, places=6)
@@ -302,10 +302,10 @@ class TestCamrySavedTorqueTune(CamryControllerFixture):
 
 class TestTorqueLearnerLocationValidity(CamryControllerFixture):
   def test_above_stock_can_torque_is_excluded_from_normalized_learning(self):
-    self.assertFalse(toadpilot_extended_torque_sample(True, 1500))
-    self.assertTrue(toadpilot_extended_torque_sample(True, 1501))
-    self.assertTrue(toadpilot_extended_torque_sample(True, math.nan))
-    self.assertFalse(toadpilot_extended_torque_sample(False, 1700))
+    self.assertFalse(ragepilot_extended_torque_sample(True, 1500))
+    self.assertTrue(ragepilot_extended_torque_sample(True, 1501))
+    self.assertTrue(ragepilot_extended_torque_sample(True, math.nan))
+    self.assertFalse(ragepilot_extended_torque_sample(False, 1700))
 
   def test_localizer_validity_requires_all_consumed_signals(self):
     self.assertTrue(live_location_sample_valid(location_sample()))
@@ -322,15 +322,15 @@ class TestTorqueLearnerLocationValidity(CamryControllerFixture):
     )
     with patch("openpilot.selfdrive.locationd.torqued.Params", return_value=self.params):
       estimator = TorqueEstimator(CP)
-    estimator.toadpilot_observe_enabled = True
+    estimator.ragepilot_observe_enabled = True
     estimator.raw_points["steer_torque"].extend([0.75] * estimator.hist_len)
 
     with patch.object(estimator.filtered_points, "add_point") as add_point:
       estimator.handle_log(10.0, "liveLocationKalman", location_sample(valid=False))
 
     add_point.assert_not_called()
-    self.assertFalse(estimator.toadpilot_collecting)
-    self.assertEqual(estimator.toadpilot_observer.accepted_samples, 0)
+    self.assertFalse(estimator.ragepilot_collecting)
+    self.assertEqual(estimator.ragepilot_observer.accepted_samples, 0)
 
   def test_authorized_raw_can_diagnostic_records_actual_extension_and_peak(self):
     CP = CarInterface.get_params(
@@ -356,7 +356,7 @@ class TestTorqueLearnerLocationValidity(CamryControllerFixture):
       steerFaultPermanent=False,
       steerFaultStatusInitial=21,
     ))
-    active = estimator.toadpilot_torque_snapshot(inputs_valid=True, experimental_max_torque=1550)
+    active = estimator.ragepilot_torque_snapshot(inputs_valid=True, experimental_max_torque=1550)
     self.assertTrue(active["controller_authorized"])
     self.assertTrue(active["extension_active"])
     self.assertEqual(active["current_output_can"], -1600.0)
@@ -394,7 +394,7 @@ class TestTorqueLearnerLocationValidity(CamryControllerFixture):
       steerFaultTemporary=False,
       steerFaultPermanent=True,
     ))
-    inactive = estimator.toadpilot_torque_snapshot(inputs_valid=True)
+    inactive = estimator.ragepilot_torque_snapshot(inputs_valid=True)
     self.assertFalse(inactive["extension_active"])
     self.assertEqual(inactive["current_output_can"], -1400.0)
     self.assertEqual(inactive["peak_abs_output_can"], 1600.0)
@@ -414,12 +414,12 @@ class TestTorqueLearnerLocationValidity(CamryControllerFixture):
       steerFaultTemporary=False,
       steerFaultPermanent=False,
     ))
-    after_tail = estimator.toadpilot_torque_snapshot(inputs_valid=True)
+    after_tail = estimator.ragepilot_torque_snapshot(inputs_valid=True)
     self.assertEqual(after_tail["extended_window_car_state_samples"], 2)
     self.assertEqual(after_tail["extended_window_peak_abs_steering_rate_deg"], 90.0)
     self.assertEqual(after_tail["selected_max_torque"], 1550)
 
-    stale = estimator.toadpilot_torque_snapshot(inputs_valid=False)
+    stale = estimator.ragepilot_torque_snapshot(inputs_valid=False)
     self.assertFalse(stale["extension_active"])
     self.assertFalse(stale["inputs_valid"])
     self.assertFalse(stale["car_state_valid"])
@@ -431,8 +431,8 @@ class TestTorqueLearnerLocationValidity(CamryControllerFixture):
     )
     with patch("openpilot.selfdrive.locationd.torqued.Params", return_value=self.params):
       estimator = TorqueEstimator(CP)
-    estimator.update_toadpilot_torque_diagnostic(10.0, 1700)
-    status = estimator.toadpilot_torque_snapshot()
+    estimator.update_ragepilot_torque_diagnostic(10.0, 1700)
+    status = estimator.ragepilot_torque_snapshot()
     self.assertFalse(status["controller_authorized"])
     self.assertFalse(status["extension_active"])
     self.assertFalse(status["output_valid"])

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pytest
 from cereal import car, log, messaging
-from openpilot.selfdrive.frogpilot.toadpilot import ToadPilotConfig, decode_toadpilot_config, config_from_toggles
+from openpilot.selfdrive.frogpilot.ragepilot import ToadPilotConfig, decode_ragepilot_config, config_from_toggles
 from openpilot.selfdrive.toad_modeld.delay import DelaySelector
 from openpilot.selfdrive.toad_modeld.lag_estimator import LateralLagEstimator
 from openpilot.selfdrive.toad_modeld.lagd import cache_key, restore_cache, atomic_json
@@ -30,7 +30,7 @@ def test_schema_migration_preserves_every_saved_choice_and_defaults_new_features
   old.pop('pickup_strength')
   old.pop('matched_lead_prediction')
   old['version'] = 10
-  result = asdict(decode_toadpilot_config(json.dumps(old)))
+  result = asdict(decode_ragepilot_config(json.dumps(old)))
   assert result['version'] == 13
   assert all(result[key] == value for key, value in old.items() if key != 'version')
   assert all(result[key] is False for key in FIELDS)
@@ -40,12 +40,12 @@ def test_schema_migration_preserves_every_saved_choice_and_defaults_new_features
 def test_new_config_roundtrip_and_malformed_fail_closed(field):
   config = asdict(ToadPilotConfig())
   config[field] = True
-  assert getattr(decode_toadpilot_config(json.dumps(config)), field) is True
-  snapshot = NS(**{'toadpilot_' + key: value for key, value in config.items() if key != 'version'})
+  assert getattr(decode_ragepilot_config(json.dumps(config)), field) is True
+  snapshot = NS(**{'ragepilot_' + key: value for key, value in config.items() if key != 'version'})
   assert getattr(config_from_toggles(snapshot), field) is True
   for bad in (1, 'true', None):
     config[field] = bad
-    result = decode_toadpilot_config(json.dumps(config))
+    result = decode_ragepilot_config(json.dumps(config))
     assert not result.enabled and not getattr(result, field)
 
 
@@ -92,7 +92,7 @@ def test_lag_process_only_runs_for_enabled_modern_model_onroad():
   for mid, ver, modern in [('north-dakota', 'v2', False), ('toad-pop-v2', 'v11', True), ('toad-rdf4', 'v15', True)]:
     for on in (False, True):
       for enabled in (False, True):
-        toggles = NS(model=mid, model_version=ver, toadpilot_live_steering_delay=enabled)
+        toggles = NS(model=mid, model_version=ver, ragepilot_live_steering_delay=enabled)
         assert run_toad_lagd(on, None, None, False, False, toggles) == (on and enabled and modern)
 
 
@@ -303,7 +303,7 @@ def planner_fixture():
   model.action.longitudinalValid = True
   CP = NS(openpilotLongitudinalControl=True, longitudinalActuatorDelay=.2, steerRatio=15., wheelbase=2.8)
   toggles = NS(model='toad-pop-v2', model_version='v11', taco_tune=False, increased_stopped_distance=0, vEgoStopping=.05,
-               toadpilot_modern_longitudinal=True, toadpilot_accel_boost=False)
+               ragepilot_modern_longitudinal=True, ragepilot_accel_boost=False)
   return LongitudinalPlanner(CP, init_v=25.), sm, toggles
 
 
@@ -323,11 +323,11 @@ def test_real_planner_solver_update_publish_and_switch_off():
   planner.publish(False, False, sm, pm, toggles)
   assert not pm.send.call_args.args[1].valid
   sm['modelV2'].action.longitudinalValid = True
-  toggles.toadpilot_modern_longitudinal = False
+  toggles.ragepilot_modern_longitudinal = False
   planner.update(False, sm, toggles)
   assert planner.mpc.mode == 'blended' and planner.coordinated_output is None
   assert planner.coordinator.boost.total_boost == 0
-  toggles.toadpilot_modern_longitudinal = True
+  toggles.ragepilot_modern_longitudinal = True
   sm['controlsState'].experimentalMode = False
   planner.update(False, sm, toggles)
   assert planner.mpc.mode == 'acc' and planner.coordinated_output is None
@@ -379,8 +379,8 @@ def test_real_planner_learning_keeps_existing_low_speed_path(speed):
     sm['modelV2'].position.x = (np.array(ModelConstants.T_IDXS) * speed).tolist()
     sm['modelV2'].velocity.x = [speed] * 33
     sm['modelV2'].action.desiredAcceleration = .3
-    toggles.toadpilot_modern_longitudinal = learning
-    toggles.toadpilot_accel_boost = learning
+    toggles.ragepilot_modern_longitudinal = learning
+    toggles.ragepilot_accel_boost = learning
     pm = Mock()
     samples = []
     for _ in range(10):
@@ -414,15 +414,15 @@ def test_full_delay_learner_reaches_confident_estimate_from_delayed_signal():
 
 
 def test_real_toyota_controller_applies_hill_only_when_eligible():
-  from openpilot.selfdrive.frogpilot.tests.test_toadpilot_high_torque_controller import TestToadPilotHighTorqueControllerSequence
-  fixture = TestToadPilotHighTorqueControllerSequence('runTest')
+  from openpilot.selfdrive.frogpilot.tests.test_ragepilot_high_torque_controller import TestRagePilotHighTorqueControllerSequence
+  fixture = TestRagePilotHighTorqueControllerSequence('runTest')
   fixture.setUp()
   try:
     fixture.CP.openpilotLongitudinalControl = True
     fixture.CC.longActive = True
     fixture.CC.actuators.accel = .3
     fixture.CC.orientationNED = [0., 0., 0.]
-    fixture.toggles.toadpilot_hill_compensation = True
+    fixture.toggles.ragepilot_hill_compensation = True
     fixture.update()
     fixture.CC.orientationNED = [0., .1, 0.]
     for _ in range(30):
@@ -434,7 +434,7 @@ def test_real_toyota_controller_applies_hill_only_when_eligible():
       assert update.call_args.kwargs['feedforward'] > fixture.controller.prev_accel
       assert fixture.controller.params.ACCEL_MIN <= output.accel <= fixture.controller.params.ACCEL_MAX
       for blocker in ('disabled', 'stopping', 'gas', 'brake', 'missing'):
-        fixture.toggles.toadpilot_hill_compensation = blocker != 'disabled'
+        fixture.toggles.ragepilot_hill_compensation = blocker != 'disabled'
         fixture.CC.actuators.longControlState = 'stopping' if blocker == 'stopping' else 'pid'
         fixture.car_state.gasPressed = blocker == 'gas'
         fixture.car_state.brakePressed = blocker == 'brake'

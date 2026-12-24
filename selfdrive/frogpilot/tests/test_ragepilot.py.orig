@@ -6,12 +6,12 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from openpilot.common.params import Params, UnknownKeyName
-from openpilot.selfdrive.frogpilot.toadpilot import (DEFAULT_TOADPILOT_CONFIG, TOADPILOT_CONFIG_KEY,
-                                                     TOADPILOT_PROFILES, ToadPilotConfig,
-                                                     ToadPilotHighAuthorityObserver, ToadPilotLateralAssist,
-                                                     config_from_toggles, decode_toadpilot_config,
-                                                     normalize_toadpilot_config, read_toadpilot_config,
-                                                     write_toadpilot_config)
+from openpilot.selfdrive.frogpilot.ragepilot import (DEFAULT_RAGEPILOT_CONFIG, RAGEPILOT_CONFIG_KEY,
+                                                     RAGEPILOT_PROFILES, ToadPilotConfig,
+                                                     RagePilotHighAuthorityObserver, RagePilotLateralAssist,
+                                                     config_from_toggles, decode_ragepilot_config,
+                                                     normalize_ragepilot_config, read_ragepilot_config,
+                                                     write_ragepilot_config)
 
 
 def run_assist(assist, config, **overrides):
@@ -30,7 +30,7 @@ def run_assist(assist, config, **overrides):
 
 class TestToadPilotConfig(unittest.TestCase):
   def test_new_install_defaults_enable_guarded_assists(self):
-    self.assertEqual(DEFAULT_TOADPILOT_CONFIG, ToadPilotConfig(
+    self.assertEqual(DEFAULT_RAGEPILOT_CONFIG, ToadPilotConfig(
       enabled=True,
       profile="adaptive",
       auto_tune=True,
@@ -41,7 +41,7 @@ class TestToadPilotConfig(unittest.TestCase):
     ))
 
   def test_normalizes_valid_config(self):
-    config = normalize_toadpilot_config({
+    config = normalize_ragepilot_config({
       "version": 2,
       "enabled": True,
       "profile": "full",
@@ -64,7 +64,7 @@ class TestToadPilotConfig(unittest.TestCase):
 
   def test_partial_update_preserves_base(self):
     base = ToadPilotConfig(enabled=True, profile="adaptive", auto_tune=False, telemetry=False)
-    config = normalize_toadpilot_config({"profile": "full"}, base=base, partial=True)
+    config = normalize_ragepilot_config({"profile": "full"}, base=base, partial=True)
 
     self.assertEqual(config, replace(base, profile="full"))
 
@@ -81,12 +81,12 @@ class TestToadPilotConfig(unittest.TestCase):
 
     for config in invalid_configs:
       with self.subTest(config=config), self.assertRaises(ValueError):
-        normalize_toadpilot_config(config)
+        normalize_ragepilot_config(config)
 
   def test_invalid_encoded_config_falls_back_to_safe_default(self):
     for raw_config in (b"not-json", b'{"enabled":true,"profile":"unknown"}'):
       with self.subTest(raw_config=raw_config):
-        config = decode_toadpilot_config(raw_config)
+        config = decode_ragepilot_config(raw_config)
         self.assertFalse(config.enabled)
         self.assertEqual(config.profile, "observe")
         self.assertFalse(config.lane_centering_assist)
@@ -102,7 +102,7 @@ class TestToadPilotConfig(unittest.TestCase):
       "telemetry": False,
     }
 
-    config = decode_toadpilot_config(json.dumps(legacy))
+    config = decode_ragepilot_config(json.dumps(legacy))
 
     self.assertEqual(config.version, 2)
     self.assertTrue(config.enabled)
@@ -123,14 +123,14 @@ class TestToadPilotConfig(unittest.TestCase):
       "telemetry": False,
     }
 
-    self.assertEqual(decode_toadpilot_config(json.dumps(explicit)), ToadPilotConfig(**explicit))
+    self.assertEqual(decode_ragepilot_config(json.dumps(explicit)), ToadPilotConfig(**explicit))
 
   def test_malformed_shared_toggles_fall_back_safely(self):
     toggles = SimpleNamespace(
-      toadpilot_enabled="false",
-      toadpilot_profile=[],
-      toadpilot_auto_tune="false",
-      toadpilot_curve_assist_in_experimental=1,
+      ragepilot_enabled="false",
+      ragepilot_profile=[],
+      ragepilot_auto_tune="false",
+      ragepilot_curve_assist_in_experimental=1,
     )
     config = config_from_toggles(toggles)
     self.assertFalse(config.enabled)
@@ -141,8 +141,8 @@ class TestToadPilotConfig(unittest.TestCase):
 
   def test_incomplete_shared_toggle_snapshot_fails_closed_atomically(self):
     config = config_from_toggles(SimpleNamespace(
-      toadpilot_enabled=True,
-      toadpilot_profile="adaptive",
+      ragepilot_enabled=True,
+      ragepilot_profile="adaptive",
     ))
 
     self.assertFalse(config.enabled)
@@ -154,46 +154,46 @@ class TestToadPilotConfig(unittest.TestCase):
 
     with TemporaryDirectory() as params_path:
       params = Params(params_path)
-      written = write_toadpilot_config(expected, params)
+      written = write_ragepilot_config(expected, params)
 
       self.assertEqual(written, expected)
-      self.assertIsNotNone(params.get(TOADPILOT_CONFIG_KEY))
-      self.assertEqual(read_toadpilot_config(params), expected)
+      self.assertIsNotNone(params.get(RAGEPILOT_CONFIG_KEY))
+      self.assertEqual(read_ragepilot_config(params), expected)
 
-      params.remove(TOADPILOT_CONFIG_KEY)
-      self.assertEqual(read_toadpilot_config(params), DEFAULT_TOADPILOT_CONFIG)
+      params.remove(RAGEPILOT_CONFIG_KEY)
+      self.assertEqual(read_ragepilot_config(params), DEFAULT_RAGEPILOT_CONFIG)
 
   def test_internal_params_allowlist_rejects_malformed_and_unknown_keys(self):
     with TemporaryDirectory() as params_path:
       params = Params(params_path)
-      self.assertEqual(params.check_key(TOADPILOT_CONFIG_KEY), TOADPILOT_CONFIG_KEY.encode())
+      self.assertEqual(params.check_key(RAGEPILOT_CONFIG_KEY), RAGEPILOT_CONFIG_KEY.encode())
 
-      for key in (b"\xff", b"ToadPilotConfig\x00", "ToadPilotConfig\x00", "ToadPilotUnknown"):
+      for key in (b"\xff", b"ToadPilotConfig\x00", "ToadPilotConfig\x00", "RagePilotUnknown"):
         with self.subTest(key=key), self.assertRaises(UnknownKeyName):
           params.check_key(key)
 
 
-class TestToadPilotLateralAssist(unittest.TestCase):
+class TestRagePilotLateralAssist(unittest.TestCase):
   def test_disabled_and_observe_profiles_never_add_assist(self):
     disabled = ToadPilotConfig(enabled=False, profile="full")
     observe = ToadPilotConfig(enabled=True, profile="observe")
 
     for config in (disabled, observe):
-      assist = ToadPilotLateralAssist()
+      assist = RagePilotLateralAssist()
       outputs = [run_assist(assist, config) for _ in range(100)]
       self.assertEqual(outputs, [0.0] * len(outputs))
 
   def test_adaptive_and_full_are_bounded_and_full_is_stronger(self):
-    adaptive_assist = ToadPilotLateralAssist()
-    full_assist = ToadPilotLateralAssist()
+    adaptive_assist = RagePilotLateralAssist()
+    full_assist = RagePilotLateralAssist()
     adaptive_config = ToadPilotConfig(enabled=True, profile="adaptive")
     full_config = ToadPilotConfig(enabled=True, profile="full")
 
     adaptive_outputs = [run_assist(adaptive_assist, adaptive_config) for _ in range(400)]
     full_outputs = [run_assist(full_assist, full_config) for _ in range(400)]
 
-    adaptive_bound = TOADPILOT_PROFILES["adaptive"].entry_assist + TOADPILOT_PROFILES["adaptive"].tracking_assist
-    full_bound = TOADPILOT_PROFILES["full"].entry_assist + TOADPILOT_PROFILES["full"].tracking_assist
+    adaptive_bound = RAGEPILOT_PROFILES["adaptive"].entry_assist + RAGEPILOT_PROFILES["adaptive"].tracking_assist
+    full_bound = RAGEPILOT_PROFILES["full"].entry_assist + RAGEPILOT_PROFILES["full"].tracking_assist
     self.assertTrue(all(0.0 <= output <= adaptive_bound for output in adaptive_outputs))
     self.assertTrue(all(0.0 <= output <= full_bound for output in full_outputs))
     self.assertGreater(adaptive_outputs[-1], 0.0)
@@ -210,14 +210,14 @@ class TestToadPilotLateralAssist(unittest.TestCase):
 
     for inputs in gated_inputs:
       with self.subTest(inputs=inputs):
-        self.assertEqual(run_assist(ToadPilotLateralAssist(), config, **inputs), 0.0)
+        self.assertEqual(run_assist(RagePilotLateralAssist(), config, **inputs), 0.0)
 
   def test_experimental_mode_requires_explicit_opt_in(self):
     default_config = ToadPilotConfig(enabled=True, profile="adaptive")
     opted_in_config = replace(default_config, curve_assist_in_experimental=True)
 
-    self.assertEqual(run_assist(ToadPilotLateralAssist(), default_config, experimental_mode=True), 0.0)
-    self.assertGreater(run_assist(ToadPilotLateralAssist(), opted_in_config, experimental_mode=True), 0.0)
+    self.assertEqual(run_assist(RagePilotLateralAssist(), default_config, experimental_mode=True), 0.0)
+    self.assertGreater(run_assist(RagePilotLateralAssist(), opted_in_config, experimental_mode=True), 0.0)
 
   def test_warmed_assist_drops_immediately_on_hard_gates(self):
     full = ToadPilotConfig(enabled=True, profile="full")
@@ -232,14 +232,14 @@ class TestToadPilotLateralAssist(unittest.TestCase):
 
     for gated_config, inputs in cases:
       with self.subTest(config=gated_config, inputs=inputs):
-        assist = ToadPilotLateralAssist()
+        assist = RagePilotLateralAssist()
         self.assertGreater([run_assist(assist, full) for _ in range(100)][-1], 0.0)
         self.assertEqual(run_assist(assist, gated_config, **inputs), 0.0)
         self.assertEqual(assist.residual, 0.0)
 
   def test_direction_reversal_never_carries_old_direction(self):
     config = ToadPilotConfig(enabled=True, profile="full")
-    assist = ToadPilotLateralAssist()
+    assist = RagePilotLateralAssist()
     self.assertGreater([run_assist(assist, config) for _ in range(100)][-1], 0.0)
 
     reversed_output = run_assist(
@@ -253,11 +253,11 @@ class TestToadPilotLateralAssist(unittest.TestCase):
   def test_profile_change_clips_existing_residual(self):
     full = ToadPilotConfig(enabled=True, profile="full")
     adaptive = replace(full, profile="adaptive")
-    assist = ToadPilotLateralAssist()
+    assist = RagePilotLateralAssist()
     [run_assist(assist, full) for _ in range(400)]
 
     output = run_assist(assist, adaptive)
-    adaptive_bound = TOADPILOT_PROFILES["adaptive"].entry_assist + TOADPILOT_PROFILES["adaptive"].tracking_assist
+    adaptive_bound = RAGEPILOT_PROFILES["adaptive"].entry_assist + RAGEPILOT_PROFILES["adaptive"].tracking_assist
     self.assertLessEqual(abs(output), adaptive_bound)
 
   def test_disabled_telemetry_does_not_write(self):
@@ -265,15 +265,15 @@ class TestToadPilotLateralAssist(unittest.TestCase):
       def put_nonblocking(self, *args, **kwargs):
         raise AssertionError("telemetry write should be gated")
 
-    assist = ToadPilotLateralAssist()
+    assist = RagePilotLateralAssist()
     assist.status_params = FailOnWrite()
     assist.publish_status(ToadPilotConfig(enabled=False, telemetry=True), active=False)
     assist.publish_status(ToadPilotConfig(enabled=True, telemetry=False), active=True)
 
 
-class TestToadPilotHighAuthorityObserver(unittest.TestCase):
+class TestRagePilotHighAuthorityObserver(unittest.TestCase):
   def test_observer_splits_directions_and_bins_without_applying_tune(self):
-    observer = ToadPilotHighAuthorityObserver()
+    observer = RagePilotHighAuthorityObserver()
     self.assertTrue(observer.add_sample(0.55, 1.10))
     self.assertTrue(observer.add_sample(-0.70, -1.40))
     self.assertTrue(observer.add_sample(0.90, 1.80))

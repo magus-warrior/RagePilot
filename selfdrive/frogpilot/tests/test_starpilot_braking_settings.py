@@ -16,8 +16,8 @@ from openpilot.selfdrive.toad_modeld.starpilot_long.adapter import StarPilotPlan
 
 def settings(toggles, profile, intensity=1.):
   toggles.custom_personalities = True
-  toggles.toadpilot_starpilot_response = True
-  toggles.toadpilot_enabled = True
+  toggles.ragepilot_starpilot_response = True
+  toggles.ragepilot_enabled = True
   toggles.car_model = 'TOYOTA_CAMRY_TSS2'
   toggles.acceleration_profile = 2
   toggles.deceleration_profile = profile
@@ -137,7 +137,7 @@ def test_starpilot_preserves_enabled_human_following(tmp_path, traffic):
   lead = NS(vLead=20.)
   results = []
   for response_enabled in (False, True):
-    toggles.toadpilot_starpilot_response = response_enabled
+    toggles.ragepilot_starpilot_response = response_enabled
     following = FrogPilotFollowing(NS(tracking_lead=True, lead_one=lead))
     following.traffic_mode_blend = float(traffic)
     following.update(-.1, sm['controlsState'], sm['frogpilotCarState'], 70., 25., toggles)

@@ -1,4 +1,4 @@
-"""Lateral-delay learner adapted to ToadPilot's calibrated localizer messages."""
+"""Lateral-delay learner adapted to RagePilot's calibrated localizer messages."""
 import hashlib
 import json
 import math
@@ -12,7 +12,7 @@ from openpilot.common.realtime import config_realtime_process
 from openpilot.selfdrive.toad_modeld.lag_estimator import LateralLagEstimator, BLOCK_NUM
 
 CACHE = Path('/data/toadpilot/live_delay/cache.json')
-STATUS = Path('/dev/shm/toadpilot_lateral_delay.json')
+STATUS = Path('/dev/shm/ragepilot_lateral_delay.json')
 
 
 def cache_key(cp_bytes, model):

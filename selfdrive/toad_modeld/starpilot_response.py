@@ -17,7 +17,7 @@ from openpilot.selfdrive.toad_modeld.artifact import is_modern_model
 
 
 LONGITUDINAL_PLANNER_PREFERENCE = Path('/data/toadpilot/longitudinal-planner')
-LONGITUDINAL_PLANNER_ENV = 'TOADPILOT_LONGITUDINAL_PLANNER'
+LONGITUDINAL_PLANNER_ENV = 'RAGEPILOT_LONGITUDINAL_PLANNER'
 
 
 def latch_longitudinal_planner_preference(path=LONGITUDINAL_PLANNER_PREFERENCE):
@@ -72,8 +72,8 @@ class ThrottlePermission:
 
 
 def response_enabled(toggles):
-  return (getattr(toggles, 'toadpilot_enabled', False) is True and
-          getattr(toggles, 'toadpilot_starpilot_response', False) is True and
+  return (getattr(toggles, 'ragepilot_enabled', False) is True and
+          getattr(toggles, 'ragepilot_starpilot_response', False) is True and
           getattr(toggles, 'car_model', None) == 'TOYOTA_CAMRY_TSS2' and is_modern_model(toggles))
 
 

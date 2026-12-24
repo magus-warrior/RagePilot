@@ -34,7 +34,7 @@ def test_gap_recovery(tmp_path, monkeypatch, case):
       if case == 'pedal': sm['carState'].gasPressed = True
       if case == 'curve': model.action.desiredCurvature = .005
       if case == 'traffic': sm['frogpilotCarState'].trafficMode = True
-      if case == 'disabled': flags.toadpilot_responsive_takeoff = False
+      if case == 'disabled': flags.ragepilot_responsive_takeoff = False
       if case == 'closing':
         for lead in (radar.leadOne, radar.leadTwo):
           lead.vLead, lead.vRel = 15., -1.

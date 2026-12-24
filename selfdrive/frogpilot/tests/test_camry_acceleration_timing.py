@@ -24,7 +24,7 @@ def test_acceleration_taper_uses_effective_speed_in_current_frame(monkeypatch, t
   p.update_navigation_trial, p.publish_navigation_status, p.set_lead_status = Mock(), Mock(), Mock(return_value=False)
   monkeypatch.setattr(planner, 'response_enabled', lambda toggles: True)
   flags = NS(acceleration_profile=2, deceleration_profile=0, map_acceleration=False, map_deceleration=False,
-             human_acceleration=True, toadpilot_responsive_takeoff=True, adjacent_paths=False, adjacent_path_metrics=False,
+             human_acceleration=True, ragepilot_responsive_takeoff=True, adjacent_paths=False, adjacent_path_metrics=False,
              blind_spot_path=False, lane_detection=False, pause_lateral_below_speed=0., pause_lateral_below_signal=False)
   car = NS(vEgo=20., aEgo=0., leftBlinker=False, rightBlinker=False, standstill=False)
   fp_car = NS(ecoGear=False, sportGear=False, forceCoast=False)

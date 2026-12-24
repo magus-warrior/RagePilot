@@ -73,7 +73,7 @@ def main(shadow=False, max_frames=0, model_id=None, check_camera_timing=False):
     model_id = frogpilot_toggles.model
   configure_runtime(model_id)
   from openpilot.selfdrive.toad_modeld.runner import ModelState
-  cloudlog.warning("ToadPilot modeld init: %s", model_id)
+  cloudlog.warning("RagePilot modeld init: %s", model_id)
 
   sentry.set_tag("daemon", PROCESS_NAME)
   cloudlog.bind(daemon=PROCESS_NAME)
@@ -196,7 +196,7 @@ def main(shadow=False, max_frames=0, model_id=None, check_camera_timing=False):
                                         meta_extra.timestamp_sof, meta_extra.timestamp_eof, time.monotonic_ns())
     sm.update(0)
     steer_delay = delay_selector.update(
-      getattr(frogpilot_toggles, 'toadpilot_live_steering_delay', False) is True, sm['liveDelay'],
+      getattr(frogpilot_toggles, 'ragepilot_live_steering_delay', False) is True, sm['liveDelay'],
       sm.valid['liveDelay'] and sm.alive['liveDelay'], time.monotonic() - sm.logMonoTime['liveDelay'] * 1e-9)
     desire = DH.desire
     is_rhd = sm["driverMonitoringState"].isRHD
@@ -241,7 +241,7 @@ def main(shadow=False, max_frames=0, model_id=None, check_camera_timing=False):
       shadow_drops += vipc_dropped_frames
       shadow_camera_rejections += int(not camera_valid)
 
-    timing_required = check_camera_timing or getattr(frogpilot_toggles, 'toadpilot_camera_timing_checks', False)
+    timing_required = check_camera_timing or getattr(frogpilot_toggles, 'ragepilot_camera_timing_checks', False)
     inputs_valid = live_calib_seen and (not timing_required or camera_valid)
     if model_output is not None and not dropped_frame:
       modelv2_send = messaging.new_message('modelV2')

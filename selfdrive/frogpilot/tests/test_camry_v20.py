@@ -113,7 +113,7 @@ def test_pickup_tapers_inside_existing_limits(tmp_path, case):
 def test_hold_waits_for_three_clear_frames_after_stop_cue(tmp_path, monkeypatch, case):
   p, sm, toggles = freeway_case(tmp_path)
   toggles.conditional_experimental_mode = True
-  toggles.toadpilot_modern_longitudinal = False
+  toggles.ragepilot_modern_longitudinal = False
   cs, controls, action = sm['carState'], sm['controlsState'], sm['modelV2'].action
   cs.vEgo, cs.standstill = 0., True
   sm['radarState'].leadOne.status = False

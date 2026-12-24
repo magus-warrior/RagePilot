@@ -9,7 +9,7 @@ from openpilot.selfdrive.frogpilot.tests.test_camry_freeway_following import fre
 
 def pickup_inputs(tmp_path):
   p, sm, flags = freeway_case(tmp_path)
-  flags.toadpilot_responsive_takeoff, flags.toadpilot_takeoff_style = True, 'planner'
+  flags.ragepilot_responsive_takeoff, flags.ragepilot_takeoff_style = True, 'planner'
   flags.acceleration_profile, flags.human_acceleration, flags.map_acceleration = 2, True, False
   cs, plan, radar = sm['carState'], sm['frogpilotPlan'], sm['radarState']
   cs.vEgo, cs.aEgo, cs.standstill = 5., 1.65, False
@@ -55,7 +55,7 @@ def test_pickup_eligibility(tmp_path, reason):
   if reason == 'experimental': ctrl.experimentalMode = True
   if reason == 'near_target': target = plan.vCruise = 9.
   if reason == 'map': flags.map_acceleration = True
-  if reason == 'off': flags.toadpilot_responsive_takeoff = False
+  if reason == 'off': flags.ragepilot_responsive_takeoff = False
   if reason == 'nan': radar.leadOne.dRel = float('nan')
   if reason == 'weak_radar': radar.leadOne.modelProb = .91
   if reason == 'slow': speed = 2.

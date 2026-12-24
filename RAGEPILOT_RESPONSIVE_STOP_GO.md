@@ -62,7 +62,7 @@ documents fail with both new features off. They become effective only through
 the existing exact Camry TSS2 torque/openpilot-longitudinal capability gate.
 They are independent of the lateral profile, including Observe.
 
-Fleet Manager's ToadPilot Driving tab replaces the old stop-and-go toggle and
+Fleet Manager's RagePilot Driving tab replaces the old stop-and-go toggle and
 separate start-ramp slider with the two new toggles. The old configuration key
 and ramp API remain available. The ramp API reports the configured effective
 value for supported vehicles and no longer marks it retired. The saved boost

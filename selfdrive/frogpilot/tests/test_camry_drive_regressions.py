@@ -146,7 +146,7 @@ def test_acceleration_taper_only_in_clear_aggressive_cruise(monkeypatch, case):
   p.update_navigation_trial, p.publish_navigation_status, p.set_lead_status = Mock(), Mock(), Mock(return_value=False)
   monkeypatch.setattr(planner, 'response_enabled', lambda toggles: True)
   flags = NS(acceleration_profile=2, deceleration_profile=0, map_acceleration=False, map_deceleration=False,
-             human_acceleration=True, toadpilot_responsive_takeoff=True, adjacent_paths=False, adjacent_path_metrics=False,
+             human_acceleration=True, ragepilot_responsive_takeoff=True, adjacent_paths=False, adjacent_path_metrics=False,
              blind_spot_path=False, lane_detection=False, pause_lateral_below_speed=0., pause_lateral_below_signal=False)
   car = NS(vEgo=20., aEgo=0., leftBlinker=case=='blinker', rightBlinker=False, standstill=False, canValid=True,
            gearShifter='drive', gasPressed=case=='pedal', brakePressed=False, brakeHoldActive=False, parkingBrake=False)
@@ -168,7 +168,7 @@ def test_standstill_release_at_publication(tmp_path, monkeypatch, case):
   from openpilot.selfdrive.controls.lib import longitudinal_planner as lp
   p, sm, toggles = freeway_case(tmp_path)
   toggles.conditional_experimental_mode = case != 'disabled'
-  toggles.toadpilot_modern_longitudinal = False
+  toggles.ragepilot_modern_longitudinal = False
   cs, controls = sm['carState'], sm['controlsState']
   cs.vEgo, cs.standstill = 0., True
   sm['radarState'].leadOne.status = False

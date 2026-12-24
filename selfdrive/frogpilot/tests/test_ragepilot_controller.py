@@ -5,14 +5,14 @@ import pytest
 
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque
 from openpilot.selfdrive.frogpilot.tests.test_camry_lane_reference import lane as lane_model
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
 from openpilot.tools.ragepilot_controller import DriftLaneReference, RagePilotController, ResponseFilter, WheelResponse, ease_approach, ease_buildup
 
 
 def fixture():
   tune = NS(kp=1., latAccelFactor=2.35, latAccelOffset=0., friction=.12, steeringAngleDeadzoneDeg=0.)
-  cp = NS(carName='toyota', carFingerprint=TOADPILOT_FINGERPRINT, lateralTuning=NS(which=lambda: 'torque', torque=tune),
+  cp = NS(carName='toyota', carFingerprint=RAGEPILOT_FINGERPRINT, lateralTuning=NS(which=lambda: 'torque', torque=tune),
           steerLimitTimer=.4, steerActuatorDelay=.12)
   cs = NS(steeringPressed=False, steeringTorque=0., steeringTorqueEps=0., steeringRateDeg=0., canValid=True, gearShifter='drive',
           leftBlinker=False, rightBlinker=False, standstill=False, steerFaultTemporary=False, steerFaultPermanent=False,

@@ -8,7 +8,7 @@ Selected model: South Carolina v11
 
 1. Fork version and missing October 31 update
 
-The fork identifies as FrogPilot v0.9.7 in common/version.h. The current branch is ToadPilot. It does not contain FrogPilot's October 31, 2026 commit 7d6345f; it is based on the earlier v0.9.7 codebase with custom ToadPilot additions.
+The fork identifies as FrogPilot v0.9.7 in common/version.h. The current branch is RagePilot. It does not contain FrogPilot's October 31, 2026 commit 7d6345f; it is based on the earlier v0.9.7 codebase with custom RagePilot additions.
 
 Relevant missing upstream changes include:
 
@@ -31,7 +31,7 @@ The path is:
 1. South Carolina v11 emits a 33-point plan.
 2. selfdrive/toad_modeld/action.py converts the plan into curvature, acceleration, and a stop prediction.
 3. selfdrive/toad_modeld/fill_model_msg.py publishes the plan and derived action.
-4. Steering passes through controlsd.py, ToadPilot smoothing/centering gates, curvature-rate limiting, lateral control, Toyota CAN conversion, and Panda safety.
+4. Steering passes through controlsd.py, RagePilot smoothing/centering gates, curvature-rate limiting, lateral control, Toyota CAN conversion, and Panda safety.
 5. Longitudinal output passes through MPC, optional modern longitudinal coordination, LongControl PID/state logic, the Toyota controller, and Panda safety.
 
 Modern longitudinal coordination is enabled on the device, so South Carolina acceleration and stop predictions participate in Experimental Mode. They do not bypass MPC or LongControl.

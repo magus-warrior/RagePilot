@@ -264,7 +264,7 @@ def test_opening_sport_limit_requires_two_consistent_radar_frames(case):
   fp = SimpleNamespace(v_cruise=37., frogpilot_following=SimpleNamespace(following_lead=False))
   accel = FrogPilotAcceleration(fp)
   flags = SimpleNamespace(acceleration_profile=2, deceleration_profile=0, map_acceleration=False,
-                          human_acceleration=True, map_deceleration=False, toadpilot_responsive_takeoff=True)
+                          human_acceleration=True, map_deceleration=False, ragepilot_responsive_takeoff=True)
   fc = SimpleNamespace(ecoGear=False, sportGear=False, forceCoast=False)
   lead = SimpleNamespace(status=True, radar=True, radarTrackId=23, dRel=55., yRel=0., vLead=30.,
                          vRel=2., aLeadK=.4, modelProb=.99)

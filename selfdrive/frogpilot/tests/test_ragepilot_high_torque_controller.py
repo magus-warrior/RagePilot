@@ -10,15 +10,15 @@ from panda import Panda
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.car import apply_meas_steer_torque_limits, gen_empty_fingerprint
-from openpilot.selfdrive.car.toyota.carcontroller import (TOADPILOT_HIGH_TORQUE_MAPPING_START,
-                                                         TOADPILOT_HIGH_TORQUE_ARM_TRACKING_RATIO,
-                                                         TOADPILOT_HIGH_TORQUE_FAULT_COOLDOWN_FRAMES,
-                                                         TOADPILOT_HIGH_TORQUE_FULL_HEADROOM_RATE,
-                                                         TOADPILOT_HIGH_TORQUE_MAX_STEERING_RATE,
-                                                         TOADPILOT_HIGH_TORQUE_RAPID_RISE_DELTA,
-                                                         TOADPILOT_HIGH_TORQUE_RAPID_RISE_MIN_RATE,
-                                                         TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES,
-                                                         TOADPILOT_STOP_RELEASE_WINDUP_LIMIT,
+from openpilot.selfdrive.car.toyota.carcontroller import (RAGEPILOT_HIGH_TORQUE_MAPPING_START,
+                                                         RAGEPILOT_HIGH_TORQUE_ARM_TRACKING_RATIO,
+                                                         RAGEPILOT_HIGH_TORQUE_FAULT_COOLDOWN_FRAMES,
+                                                         RAGEPILOT_HIGH_TORQUE_FULL_HEADROOM_RATE,
+                                                         RAGEPILOT_HIGH_TORQUE_MAX_STEERING_RATE,
+                                                         RAGEPILOT_HIGH_TORQUE_RAPID_RISE_DELTA,
+                                                         RAGEPILOT_HIGH_TORQUE_RAPID_RISE_MIN_RATE,
+                                                         RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES,
+                                                         RAGEPILOT_STOP_RELEASE_WINDUP_LIMIT,
                                                          CarController,
                                                          actual_curvature_from_angular_velocity,
                                                          configured_high_torque_cap,
@@ -30,11 +30,11 @@ from openpilot.selfdrive.car.toyota.carcontroller import (TOADPILOT_HIGH_TORQUE_
                                                          steer_torque_target,
                                                          update_high_torque_authority)
 from openpilot.selfdrive.car.toyota.interface import CarInterface
-from openpilot.selfdrive.car.toyota.values import (CAR, DBC, Ecu, TOADPILOT_HIGH_TORQUE_MAX,
+from openpilot.selfdrive.car.toyota.values import (CAR, DBC, Ecu, RAGEPILOT_HIGH_TORQUE_MAX,
                                                    TOYOTA_STEER_COMMAND_SCALE,
                                                    CarControllerParams)
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_EPS_FIRMWARE
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_EPS_FIRMWARE
 
 
 def controller_params(*, fingerprint=CAR.TOYOTA_CAMRY_TSS2, torque=True, flagged=True):
@@ -50,11 +50,11 @@ def controller_params(*, fingerprint=CAR.TOYOTA_CAMRY_TSS2, torque=True, flagged
   return CarControllerParams(CP)
 
 
-class TestToadPilotHighTorqueController(unittest.TestCase):
+class TestRagePilotHighTorqueController(unittest.TestCase):
   def test_authority_requires_flag_exact_camry_and_torque_control(self):
     enabled = controller_params()
-    self.assertTrue(enabled.TOADPILOT_HIGH_TORQUE)
-    self.assertEqual(enabled.STEER_MAX, TOADPILOT_HIGH_TORQUE_MAX)
+    self.assertTrue(enabled.RAGEPILOT_HIGH_TORQUE)
+    self.assertEqual(enabled.STEER_MAX, RAGEPILOT_HIGH_TORQUE_MAX)
 
     for params in (
       controller_params(flagged=False),
@@ -62,7 +62,7 @@ class TestToadPilotHighTorqueController(unittest.TestCase):
       controller_params(torque=False),
     ):
       with self.subTest(params=params):
-        self.assertFalse(params.TOADPILOT_HIGH_TORQUE)
+        self.assertFalse(params.RAGEPILOT_HIGH_TORQUE)
         self.assertEqual(params.STEER_MAX, TOYOTA_STEER_COMMAND_SCALE)
 
   def test_normal_mapping_is_identical_below_stock_saturation(self):
@@ -83,8 +83,8 @@ class TestToadPilotHighTorqueController(unittest.TestCase):
         self.assertEqual(steer_torque_target(requested, params, False), stock_target)
         self.assertEqual(steer_torque_target(requested, params, True), expected)
 
-    mapping_start_target = int(round(TOADPILOT_HIGH_TORQUE_MAPPING_START * TOYOTA_STEER_COMMAND_SCALE))
-    self.assertEqual(steer_torque_target(TOADPILOT_HIGH_TORQUE_MAPPING_START, params, True), mapping_start_target)
+    mapping_start_target = int(round(RAGEPILOT_HIGH_TORQUE_MAPPING_START * TOYOTA_STEER_COMMAND_SCALE))
+    self.assertEqual(steer_torque_target(RAGEPILOT_HIGH_TORQUE_MAPPING_START, params, True), mapping_start_target)
 
     stock = controller_params(flagged=False)
     self.assertEqual(steer_torque_target(1.0, stock, True), 1500)
@@ -95,11 +95,11 @@ class TestToadPilotHighTorqueController(unittest.TestCase):
     self.assertEqual(steer_torque_target(1.0, params, True, 1.0), 1700)
     self.assertEqual(steer_torque_target(1.0, params, True, 0.5), 1600)
     self.assertEqual(steer_torque_target(1.0, params, True, 0.0), 1500)
-    self.assertEqual(high_torque_headroom_scale(TOADPILOT_HIGH_TORQUE_FULL_HEADROOM_RATE, 0.0), 1.0)
+    self.assertEqual(high_torque_headroom_scale(RAGEPILOT_HIGH_TORQUE_FULL_HEADROOM_RATE, 0.0), 1.0)
     self.assertEqual(high_torque_headroom_scale(65.0, 0.0), 0.5)
-    self.assertEqual(high_torque_headroom_scale(TOADPILOT_HIGH_TORQUE_MAX_STEERING_RATE, 0.0), 0.0)
-    self.assertEqual(high_torque_headroom_scale(TOADPILOT_HIGH_TORQUE_RAPID_RISE_MIN_RATE,
-                                                TOADPILOT_HIGH_TORQUE_RAPID_RISE_DELTA), 0.0)
+    self.assertEqual(high_torque_headroom_scale(RAGEPILOT_HIGH_TORQUE_MAX_STEERING_RATE, 0.0), 0.0)
+    self.assertEqual(high_torque_headroom_scale(RAGEPILOT_HIGH_TORQUE_RAPID_RISE_MIN_RATE,
+                                                RAGEPILOT_HIGH_TORQUE_RAPID_RISE_DELTA), 0.0)
 
   def test_selected_cap_is_bounded_and_malformed_values_fail_to_stock(self):
     params = controller_params()
@@ -122,7 +122,7 @@ class TestToadPilotHighTorqueController(unittest.TestCase):
   def test_saturation_arming_is_continuous_with_release_hysteresis(self):
     direction = frames = 0
     armed = False
-    for _ in range(TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES - 1):
+    for _ in range(RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES - 1):
       direction, frames, armed = update_high_torque_authority(1.0, True, True, direction, frames, armed)
       self.assertFalse(armed)
 
@@ -138,7 +138,7 @@ class TestToadPilotHighTorqueController(unittest.TestCase):
         self.assertEqual(update_high_torque_authority(requested, active, enabled, direction, frames, armed), (0, 0, False))
 
   def test_tracking_gate_requires_speed_curve_strength_direction_and_shortfall(self):
-    ratio = TOADPILOT_HIGH_TORQUE_ARM_TRACKING_RATIO
+    ratio = RAGEPILOT_HIGH_TORQUE_ARM_TRACKING_RATIO
     self.assertTrue(high_torque_tracking_shortfall(0.08, 0.05, 5.0, ratio))
     self.assertTrue(high_torque_tracking_shortfall(-0.08, -0.05, 5.0, ratio))
 
@@ -166,7 +166,7 @@ class TestToadPilotHighTorqueController(unittest.TestCase):
       "desired_curvature": 0.02,
       "actual_curvature": 0.01,
       "v_ego": 10.0,
-      "actual_ratio": TOADPILOT_HIGH_TORQUE_ARM_TRACKING_RATIO,
+      "actual_ratio": RAGEPILOT_HIGH_TORQUE_ARM_TRACKING_RATIO,
     }
     self.assertTrue(high_torque_runtime_allowed(**allowed))
 
@@ -177,7 +177,7 @@ class TestToadPilotHighTorqueController(unittest.TestCase):
       "braking": {"brake_pressed": True},
       "stopping": {"stopping": True},
       "lane_change": {"lane_change_active": True},
-      "preemptive_rate_boundary": {"steering_rate_deg": TOADPILOT_HIGH_TORQUE_MAX_STEERING_RATE},
+      "preemptive_rate_boundary": {"steering_rate_deg": RAGEPILOT_HIGH_TORQUE_MAX_STEERING_RATE},
       "nonfinite_rate": {"steering_rate_deg": float("nan")},
       "wrong_torque_direction": {"requested_steer": 1.0},
       "wrong_response_direction": {"actual_curvature": -0.01},
@@ -208,16 +208,16 @@ class TestToadPilotHighTorqueController(unittest.TestCase):
     self.assertLessEqual(command, measured + params.STEER_ERROR_MAX)
 
 
-class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
+class TestRagePilotHighTorqueControllerSequence(unittest.TestCase):
   def setUp(self):
     self.params_dir = TemporaryDirectory()
     params = Params(self.params_dir.name)
     eps_fw = car.CarParams.CarFw.new_message()
     eps_fw.ecu = Ecu.eps
-    eps_fw.fwVersion = TOADPILOT_EPS_FIRMWARE
-    with patch("openpilot.selfdrive.car.toyota.interface.read_toadpilot_steering_response_latch",
+    eps_fw.fwVersion = RAGEPILOT_EPS_FIRMWARE
+    with patch("openpilot.selfdrive.car.toyota.interface.read_ragepilot_steering_response_latch",
                return_value=True), \
-         patch("openpilot.selfdrive.car.toyota.interface.toadpilot_steering_response_panda_matched",
+         patch("openpilot.selfdrive.car.toyota.interface.ragepilot_steering_response_panda_matched",
                return_value=True):
       self.CP = CarInterface.get_params(
         CAR.TOYOTA_CAMRY_TSS2, gen_empty_fingerprint(), [eps_fw], False, False, params, False,
@@ -257,8 +257,8 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
       lock_doors=False,
       unlock_doors=False,
       reverse_cruise_increase=False,
-      toadpilot_improved_stop_and_go=True,
-      toadpilot_experimental_max_torque=1700,
+      ragepilot_improved_stop_and_go=True,
+      ragepilot_experimental_max_torque=1700,
     )
 
   def tearDown(self):
@@ -271,7 +271,7 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     return self.controller.update(self.CC.as_reader(), self.CS, 0, self.toggles)[0]
 
   def test_real_update_extends_only_after_handshake_and_resets_for_fault_rate(self):
-    for _ in range(TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES - 1):
+    for _ in range(RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES - 1):
       output = self.update()
       self.assertFalse(self.controller.high_torque_armed)
       self.assertLessEqual(abs(output.steerOutputCan), TOYOTA_STEER_COMMAND_SCALE)
@@ -288,22 +288,22 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     # Toyota's existing request-bit fault avoidance begins at this rate. The
     # extension target must disarm immediately and stay disarmed through cuts.
     self.car_state.steeringRateDeg = 100.0
-    for _ in range(TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES):
+    for _ in range(RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES):
       output = self.update()
       self.assertFalse(self.controller.high_torque_armed)
       self.assertEqual(self.controller.high_torque_saturation_frames, 0)
     self.assertLessEqual(abs(output.steerOutputCan), TOYOTA_STEER_COMMAND_SCALE)
 
   def test_selected_cap_is_frozen_and_extra_command_uses_slow_rise(self):
-    self.toggles.toadpilot_experimental_max_torque = 1550
+    self.toggles.ragepilot_experimental_max_torque = 1550
     outputs = []
     for frame in range(180):
       if frame == 1:
         # A live toggle refresh cannot raise authority after initialization.
-        self.toggles.toadpilot_experimental_max_torque = 1700
+        self.toggles.ragepilot_experimental_max_torque = 1700
       outputs.append(self.update())
 
-    self.assertEqual(self.controller.toadpilot_experimental_max_torque, 1550)
+    self.assertEqual(self.controller.ragepilot_experimental_max_torque, 1550)
     self.assertEqual(max(abs(output.steerOutputCan) for output in outputs), 1550)
     extra_outputs = [output for output in outputs if abs(output.steerOutputCan) > TOYOTA_STEER_COMMAND_SCALE]
     extra = [abs(output.steerOutputCan) for output in extra_outputs]
@@ -312,11 +312,11 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.assertEqual(abs(extra_outputs[0].toadPilotHighTorqueTargetCan), 1550)
 
   def test_full_ceiling_unwinds_at_the_unchanged_rate_after_a_runtime_blocker(self):
-    self.controller.last_steer = -TOADPILOT_HIGH_TORQUE_MAX
+    self.controller.last_steer = -RAGEPILOT_HIGH_TORQUE_MAX
     self.controller.high_torque_saturation_direction = -1
-    self.controller.high_torque_saturation_frames = TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES
+    self.controller.high_torque_saturation_frames = RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES
     self.controller.high_torque_armed = True
-    self.car_state.steeringRateDeg = TOADPILOT_HIGH_TORQUE_MAX_STEERING_RATE
+    self.car_state.steeringRateDeg = RAGEPILOT_HIGH_TORQUE_MAX_STEERING_RATE
 
     # Target authority disarms immediately, but the physical command must honor
     # the unchanged 25-unit/frame Toyota/Panda unwind limit. This explicitly
@@ -344,14 +344,14 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
         self.car_state.brakePressed = False
         self.car_state.steeringPressed = False
         self.controller.high_torque_saturation_direction = -1
-        self.controller.high_torque_saturation_frames = TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES
+        self.controller.high_torque_saturation_frames = RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES
         self.controller.high_torque_armed = True
         block()
         self.update()
         self.assertFalse(self.controller.high_torque_armed)
 
   def test_rapid_rate_rise_pauses_only_extra_headroom_without_losing_arm(self):
-    for _ in range(TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES):
+    for _ in range(RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES):
       self.update()
     self.assertTrue(self.controller.high_torque_armed)
     for _ in range(10):
@@ -364,7 +364,7 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.assertEqual(output.toadPilotHighTorqueReason, "extra_paused_rate_rising")
     self.assertLessEqual(abs(output.toadPilotHighTorqueTargetCan), TOYOTA_STEER_COMMAND_SCALE)
 
-    for _ in range(TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES):
+    for _ in range(RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES):
       self.car_state.steeringRateDeg = 40.0
       output = self.update()
     self.assertTrue(self.controller.high_torque_armed)
@@ -372,7 +372,7 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.assertGreater(abs(output.toadPilotHighTorqueTargetCan), TOYOTA_STEER_COMMAND_SCALE)
 
   def test_temporary_eps_fault_pauses_extra_authority_then_requires_normal_rearm(self):
-    for _ in range(TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES):
+    for _ in range(RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES):
       self.update()
     self.assertTrue(self.controller.high_torque_armed)
 
@@ -383,21 +383,21 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.assertLessEqual(abs(output.toadPilotHighTorqueTargetCan), TOYOTA_STEER_COMMAND_SCALE)
 
     self.car_state.steerFaultTemporary = False
-    for frame in range(TOADPILOT_HIGH_TORQUE_FAULT_COOLDOWN_FRAMES):
+    for frame in range(RAGEPILOT_HIGH_TORQUE_FAULT_COOLDOWN_FRAMES):
       output = self.update()
       self.assertFalse(self.controller.high_torque_armed)
       self.assertLessEqual(abs(output.toadPilotHighTorqueTargetCan), TOYOTA_STEER_COMMAND_SCALE)
       self.assertEqual(output.toadPilotHighTorqueState, "eps_cooldown")
-      if frame == TOADPILOT_HIGH_TORQUE_FAULT_COOLDOWN_FRAMES - 1:
+      if frame == RAGEPILOT_HIGH_TORQUE_FAULT_COOLDOWN_FRAMES - 1:
         self.assertAlmostEqual(output.toadPilotFaultCooldown, 0.01)
 
-    for _ in range(TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES):
+    for _ in range(RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES):
       output = self.update()
     self.assertTrue(self.controller.high_torque_armed)
     self.assertGreater(abs(output.toadPilotHighTorqueTargetCan), TOYOTA_STEER_COMMAND_SCALE)
 
   def test_armed_partial_extension_reports_applied_reason_and_effective_scale(self):
-    for _ in range(TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES):
+    for _ in range(RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES):
       self.update()
     self.CC.actuators.steer = -0.95
     output = self.update()
@@ -407,9 +407,9 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.assertEqual(output.toadPilotHighTorqueHeadroomScale, 1.0)
 
   def test_final_status_matches_zeroed_lateral_command(self):
-    self.controller.last_steer = -TOADPILOT_HIGH_TORQUE_MAX
+    self.controller.last_steer = -RAGEPILOT_HIGH_TORQUE_MAX
     self.controller.high_torque_saturation_direction = -1
-    self.controller.high_torque_saturation_frames = TOADPILOT_HIGH_TORQUE_SATURATION_FRAMES
+    self.controller.high_torque_saturation_frames = RAGEPILOT_HIGH_TORQUE_SATURATION_FRAMES
     self.controller.high_torque_armed = True
     self.CC.latActive = False
 
@@ -425,7 +425,7 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.CC.latActive = False
     self.car_state.standstill = self.car_state.canValid = True
     self.car_state.vEgo = self.car_state.vEgoRaw = 0.
-    self.toggles.toadpilot_responsive_takeoff = True
+    self.toggles.ragepilot_responsive_takeoff = True
     self.controller.previous_long_control_state = car.CarControl.Actuators.LongControlState.stopping
     self.controller.prev_accel = -2.
     self.CC.actuators.accel = .18
@@ -463,7 +463,7 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
       (self.car_state, 'brakePressed', True), (self.car_state, 'gearShifter', 'reverse'),
       (self.car_state, 'canValid', False), (self.car_state, 'standstill', False),
       (self.car_state, 'brakeHoldActive', True), (self.car_state, 'parkingBrake', True),
-      (self.toggles, 'toadpilot_responsive_takeoff', False), (self.toggles, 'toadpilot_improved_stop_and_go', False),
+      (self.toggles, 'ragepilot_responsive_takeoff', False), (self.toggles, 'ragepilot_improved_stop_and_go', False),
     ):
       with self.subTest(field=field, value=value):
         self.prepare_lead_release()
@@ -515,7 +515,7 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
       (self.car_state, 'canValid', False), (self.car_state, 'gearShifter', 'park'),
       (self.car_state, 'standstill', False), (self.car_state, 'vEgo', .1),
       (self.CC, 'longActive', False), (self.CC.actuators, 'accel', 0.),
-      (self.toggles, 'toadpilot_responsive_takeoff', False), (self.toggles, 'toadpilot_improved_stop_and_go', False),
+      (self.toggles, 'ragepilot_responsive_takeoff', False), (self.toggles, 'ragepilot_improved_stop_and_go', False),
     ):
       with self.subTest(field=field):
         original = getattr(owner, field)
@@ -535,7 +535,7 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.CC.longActive = True
     self.car_state.vEgo = 0.0
     self.car_state.vEgoRaw = 0.0
-    self.toggles.toadpilot_responsive_takeoff = True
+    self.toggles.ragepilot_responsive_takeoff = True
     self.CC.actuators.longControlState = car.CarControl.Actuators.LongControlState.stopping
     self.CC.actuators.accel = -1.0
     self.update()
@@ -547,7 +547,7 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.controller.frame = 3
     self.CC.actuators.accel = 0.12
     output = self.update()
-    self.assertAlmostEqual(self.controller.prev_accel, -1.0 + TOADPILOT_STOP_RELEASE_WINDUP_LIMIT)
+    self.assertAlmostEqual(self.controller.prev_accel, -1.0 + RAGEPILOT_STOP_RELEASE_WINDUP_LIMIT)
     self.assertTrue(output.toadPilotStopGoReleaseActive)
     self.assertAlmostEqual(output.toadPilotLongAccelTarget, 0.12)
 
@@ -564,7 +564,7 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     self.controller.frame = 0
 
     output = self.update()
-    self.assertAlmostEqual(self.controller.prev_accel, -1.0 + TOADPILOT_STOP_RELEASE_WINDUP_LIMIT)
+    self.assertAlmostEqual(self.controller.prev_accel, -1.0 + RAGEPILOT_STOP_RELEASE_WINDUP_LIMIT)
     self.assertTrue(output.toadPilotStopGoReleaseActive)
     self.assertAlmostEqual(output.toadPilotLongAccelTarget, 0.6)
     self.assertGreater(output.accel, -1.0)
@@ -572,7 +572,7 @@ class TestToadPilotHighTorqueControllerSequence(unittest.TestCase):
     # The faster release may reach zero, but it must not carry any part of the
     # larger step into positive acceleration.
     self.controller.prev_accel = -0.05
-    self.controller.toadpilot_stop_go_release_active = True
+    self.controller.ragepilot_stop_go_release_active = True
     self.controller.frame = 3
     output = self.update()
     self.assertEqual(self.controller.prev_accel, 0.0)

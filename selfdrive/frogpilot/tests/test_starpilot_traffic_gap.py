@@ -136,7 +136,7 @@ def test_traffic_rolling_gap_fades_before_a_strong_lead_brake(tmp_path):
 def traffic_creep_standstill(tmp_path):
   planner, sm, toggles = approaching_lead(tmp_path, blend=1., speed=0., lead_speed=.35, gap=4.4, lead_accel=.15)
   toggles.vEgoStopping = .25
-  toggles.toadpilot_improved_stop_and_go = True
+  toggles.ragepilot_improved_stop_and_go = True
   sm['carState'].standstill = sm['carState'].canValid = True
   sm['carState'].gearShifter = 'drive'
   sm['carControl'].longActive = True

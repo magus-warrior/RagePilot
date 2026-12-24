@@ -15,10 +15,10 @@ from openpilot.selfdrive.controls.lib.vehicle_model import ACCELERATION_DUE_TO_G
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.toad_modeld.delay import DelaySelector
 from openpilot.selfdrive.toad_modeld.starpilot_response import SteeringResponse, response_enabled
-from openpilot.selfdrive.frogpilot.toadpilot import (TOADPILOT_FINGERPRINT, TOADPILOT_FRICTION_MAX_RATIO,
-                                                     TOADPILOT_FRICTION_MIN_RATIO, TOADPILOT_LAT_ACCEL_FACTOR_MAX_RATIO,
-                                                     TOADPILOT_LAT_ACCEL_FACTOR_MIN_RATIO, TOADPILOT_LAT_ACCEL_OFFSET_MAX,
-                                                     ToadPilotLateralAssist, config_from_toggles)
+from openpilot.selfdrive.frogpilot.ragepilot import (RAGEPILOT_FINGERPRINT, RAGEPILOT_FRICTION_MAX_RATIO,
+                                                     RAGEPILOT_FRICTION_MIN_RATIO, RAGEPILOT_LAT_ACCEL_FACTOR_MAX_RATIO,
+                                                     RAGEPILOT_LAT_ACCEL_FACTOR_MIN_RATIO, RAGEPILOT_LAT_ACCEL_OFFSET_MAX,
+                                                     RagePilotLateralAssist, config_from_toggles)
 
 # At higher speeds (25+mph) we can assume:
 # Lateral acceleration achieved by a specific car correlates to
@@ -38,13 +38,13 @@ LOW_SPEED_Y_NN = [12, 3, 1, 0]
 LAT_PLAN_MIN_IDX = 5
 
 # Compatible pieces of upstream openpilot's 0.11.1 torque response. Keep these
-# local to TOADPILOT until the branch can take the complete lateral-controller
+# local to RAGEPILOT until the branch can take the complete lateral-controller
 # and opendbc units migration.
-TOADPILOT_LAT_ACCEL_REQUEST_BUFFER_SECONDS = 1.0
-TOADPILOT_JERK_LOOKAHEAD_SECONDS = 0.19
-TOADPILOT_JERK_FILTER_CUTOFF_HZ = 1.2
-TOADPILOT_JERK_FRICTION_GAIN = 0.3
-TOADPILOT_FRICTION_THRESHOLD = 0.2
+RAGEPILOT_LAT_ACCEL_REQUEST_BUFFER_SECONDS = 1.0
+RAGEPILOT_JERK_LOOKAHEAD_SECONDS = 0.19
+RAGEPILOT_JERK_FILTER_CUTOFF_HZ = 1.2
+RAGEPILOT_JERK_FRICTION_GAIN = 0.3
+RAGEPILOT_FRICTION_THRESHOLD = 0.2
 
 
 class DelayedLateralResponse:
@@ -57,7 +57,7 @@ class DelayedLateralResponse:
       self.dt = DT_CTRL
     if not math.isfinite(self.dt) or self.dt <= 0.0:
       self.dt = DT_CTRL
-    self.buffer_len = max(3, int(TOADPILOT_LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt))
+    self.buffer_len = max(3, int(RAGEPILOT_LAT_ACCEL_REQUEST_BUFFER_SECONDS / self.dt))
     try:
       lateral_delay = float(lateral_delay)
     except (TypeError, ValueError):
@@ -65,12 +65,12 @@ class DelayedLateralResponse:
     if not math.isfinite(lateral_delay):
       lateral_delay = 0.0
     self.delay_frames = int(np.clip(lateral_delay / self.dt + 1, 1, self.buffer_len))
-    self.lookahead_frames = int(TOADPILOT_JERK_LOOKAHEAD_SECONDS / self.dt)
+    self.lookahead_frames = int(RAGEPILOT_JERK_LOOKAHEAD_SECONDS / self.dt)
     self.lat_accel_requests = deque(maxlen=self.buffer_len)
     self.curvature_requests = deque(maxlen=self.buffer_len)
     self.jerk_filter = FirstOrderFilter(
       0.0,
-      1.0 / (2.0 * np.pi * TOADPILOT_JERK_FILTER_CUTOFF_HZ),
+      1.0 / (2.0 * np.pi * RAGEPILOT_JERK_FILTER_CUTOFF_HZ),
       self.dt,
     )
     self.reset()
@@ -128,11 +128,11 @@ def kp_independent_low_speed_error(base_error, shaped_error, kp):
   return float(base_error + (shaped_error - base_error) / kp)
 
 
-def use_toadpilot_upstream_response(config, capable, use_nnff, use_nnff_lite, response_ready):
+def use_ragepilot_upstream_response(config, capable, use_nnff, use_nnff_lite, response_ready):
   # The partial upstream 0.11.1 torque-response port is disabled after on-road
   # validation showed degraded curve tracking on the Camry. Keep the isolated
   # implementation available for offline comparison without activating it in
-  # any TOADPILOT profile.
+  # any RAGEPILOT profile.
   return False
 
 
@@ -190,12 +190,12 @@ class LatControlTorque(LatControl):
     self.use_steering_angle = self.torque_params.useSteeringAngle
     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
 
-    # TOADPILOT shapes demand inside the normalized stock controller cap. The
+    # RAGEPILOT shapes demand inside the normalized stock controller cap. The
     # separate reboot-latched Camry authority experiment, when present, is
     # applied downstream only after this controller remains saturated.
-    self.toadpilot_capable = (CP.carName == "toyota" and CP.carFingerprint == TOADPILOT_FINGERPRINT and
+    self.ragepilot_capable = (CP.carName == "toyota" and CP.carFingerprint == RAGEPILOT_FINGERPRINT and
                               CP.lateralTuning.which() == "torque")
-    self.toadpilot_assist = ToadPilotLateralAssist()
+    self.ragepilot_assist = RagePilotLateralAssist()
     self.stock_lat_accel_factor = float(self.torque_params.latAccelFactor)
     self.stock_lat_accel_offset = float(self.torque_params.latAccelOffset)
     self.stock_friction = float(self.torque_params.friction)
@@ -255,12 +255,12 @@ class LatControlTorque(LatControl):
 
   def reset(self):
     super().reset()
-    self.toadpilot_assist.reset()
+    self.ragepilot_assist.reset()
 
-  def _apply_toadpilot_tune(self, config):
-    use_stock_tune = (self.toadpilot_capable and config.enabled and config.profile != "observe" and
+  def _apply_ragepilot_tune(self, config):
+    use_stock_tune = (self.ragepilot_capable and config.enabled and config.profile != "observe" and
                       not config.auto_tune)
-    use_live_tune = (self.toadpilot_capable and config.enabled and config.profile != "observe" and
+    use_live_tune = (self.ragepilot_capable and config.enabled and config.profile != "observe" and
                      config.auto_tune)
     if use_stock_tune:
       self.torque_params.latAccelFactor = self.stock_lat_accel_factor
@@ -269,31 +269,31 @@ class LatControlTorque(LatControl):
     elif use_live_tune:
       self.torque_params.latAccelFactor = self._bounded_live_value(
         self.live_lat_accel_factor, self.stock_lat_accel_factor,
-        self.stock_lat_accel_factor * TOADPILOT_LAT_ACCEL_FACTOR_MIN_RATIO,
-        self.stock_lat_accel_factor * TOADPILOT_LAT_ACCEL_FACTOR_MAX_RATIO,
+        self.stock_lat_accel_factor * RAGEPILOT_LAT_ACCEL_FACTOR_MIN_RATIO,
+        self.stock_lat_accel_factor * RAGEPILOT_LAT_ACCEL_FACTOR_MAX_RATIO,
       )
       self.torque_params.latAccelOffset = self._bounded_live_value(
         self.live_lat_accel_offset, self.stock_lat_accel_offset,
-        -TOADPILOT_LAT_ACCEL_OFFSET_MAX, TOADPILOT_LAT_ACCEL_OFFSET_MAX,
+        -RAGEPILOT_LAT_ACCEL_OFFSET_MAX, RAGEPILOT_LAT_ACCEL_OFFSET_MAX,
       )
       self.torque_params.friction = self._bounded_live_value(
-        self.live_friction, self.stock_friction, self.stock_friction * TOADPILOT_FRICTION_MIN_RATIO,
-        self.stock_friction * TOADPILOT_FRICTION_MAX_RATIO,
+        self.live_friction, self.stock_friction, self.stock_friction * RAGEPILOT_FRICTION_MIN_RATIO,
+        self.stock_friction * RAGEPILOT_FRICTION_MAX_RATIO,
       )
     else:
       self.torque_params.latAccelFactor = self.live_lat_accel_factor
       self.torque_params.latAccelOffset = self.live_lat_accel_offset
       self.torque_params.friction = self.live_friction
 
-  def _toadpilot_tune_status(self, config, using_nnff):
-    auto_tune_requested = (self.toadpilot_capable and config.enabled and config.profile != "observe" and
+  def _ragepilot_tune_status(self, config, using_nnff):
+    auto_tune_requested = (self.ragepilot_capable and config.enabled and config.profile != "observe" and
                            config.auto_tune)
     auto_tune_effective = auto_tune_requested and not using_nnff
     if auto_tune_effective:
       linear_tune_source = "live_filtered"
     elif auto_tune_requested:
       linear_tune_source = "suspended_by_nnff"
-    elif self.toadpilot_capable and config.enabled and config.profile != "observe":
+    elif self.ragepilot_capable and config.enabled and config.profile != "observe":
       linear_tune_source = "stock"
     else:
       linear_tune_source = "branch_baseline"
@@ -323,7 +323,7 @@ class LatControlTorque(LatControl):
     return float(np.clip(value, min(lower, upper), max(lower, upper)))
 
   def update_live_torque_params(self, latAccelFactor, latAccelOffset, friction, frogpilot_toggles=None):
-    if self.toadpilot_capable:
+    if self.ragepilot_capable:
       self.live_lat_accel_factor = self._bounded_live_value(latAccelFactor, self.stock_lat_accel_factor, -math.inf, math.inf)
       self.live_lat_accel_offset = self._bounded_live_value(latAccelOffset, self.stock_lat_accel_offset, -math.inf, math.inf)
       self.live_friction = self._bounded_live_value(friction, self.stock_friction, -math.inf, math.inf)
@@ -331,20 +331,20 @@ class LatControlTorque(LatControl):
       self.live_lat_accel_factor = float(latAccelFactor)
       self.live_lat_accel_offset = float(latAccelOffset)
       self.live_friction = float(friction)
-    self._apply_toadpilot_tune(config_from_toggles(frogpilot_toggles))
+    self._apply_ragepilot_tune(config_from_toggles(frogpilot_toggles))
 
   def update_live_delay(self, estimate, valid, age, toggles):
     self.starpilot_delay.update(
-      response_enabled(toggles) and getattr(toggles, 'toadpilot_live_steering_delay', False) is True,
+      response_enabled(toggles) and getattr(toggles, 'ragepilot_live_steering_delay', False) is True,
       estimate, valid, age, dt=DT_CTRL)
 
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, llk, model_data=None,
-             frogpilot_toggles=None, experimental_mode=False, toadpilot_centering_status=None,
-             toadpilot_longitudinal_stopping=False):
+             frogpilot_toggles=None, experimental_mode=False, ragepilot_centering_status=None,
+             ragepilot_longitudinal_stopping=False):
     pid_log = log.ControlsState.LateralTorqueState.new_message()
     nn_log = None
-    toadpilot_config = config_from_toggles(frogpilot_toggles)
-    centering_status = toadpilot_centering_status or {
+    ragepilot_config = config_from_toggles(frogpilot_toggles)
+    centering_status = ragepilot_centering_status or {
       "lane_centering_active": False,
       "lane_centering_gate_reason": "unavailable",
       "lane_offset_m": None,
@@ -358,9 +358,9 @@ class LatControlTorque(LatControl):
       "straight_line_raw_curvature": 0.0,
       "straight_line_smoothed_curvature": 0.0,
     }
-    self._apply_toadpilot_tune(toadpilot_config)
+    self._apply_ragepilot_tune(ragepilot_config)
 
-    starpilot_active = (self.toadpilot_capable and response_enabled(frogpilot_toggles) and
+    starpilot_active = (self.ragepilot_capable and response_enabled(frogpilot_toggles) and
                         not self.use_nnff and not self.use_nnff_lite)
     if starpilot_active:
       measured_curvature = -VM.calc_curvature(math.radians(CS.steeringAngleDeg - params.angleOffsetDeg), CS.vEgo, params.roll)
@@ -375,7 +375,7 @@ class LatControlTorque(LatControl):
         steer_max=self.steer_max, limited=steer_limited_by_safety, override=CS.steeringPressed,
         driver_torque=CS.steeringTorque if CS.steeringPressed else 0.)
       self.pid.reset()
-      self.toadpilot_assist.reset(desired_curvature)
+      self.ragepilot_assist.reset(desired_curvature)
       controller = self.starpilot_response.pid
       pid_log.active = bool(active and response['valid'])
       pid_log.error = controller.p / max(controller.k_p, 1e-3)
@@ -385,9 +385,9 @@ class LatControlTorque(LatControl):
       pid_log.desiredLateralAccel = response['setpoint']
       pid_log.saturated = self._check_saturation(
         self.steer_max - abs(output) < 1e-3, CS, steer_limited_by_safety, curvature_limited)
-      if self.toadpilot_assist.status_due(toadpilot_config):
-        self.toadpilot_assist.publish_status(
-          toadpilot_config, active=pid_log.active, experimental_mode=bool(experimental_mode),
+      if self.ragepilot_assist.status_due(ragepilot_config):
+        self.ragepilot_assist.publish_status(
+          ragepilot_config, active=pid_log.active, experimental_mode=bool(experimental_mode),
           requested_steer=output, feedforward_source='starpilot_linear',
           active_lat_accel_factor=float(self.torque_params.latAccelFactor),
           active_lat_accel_offset=float(self.torque_params.latAccelOffset),
@@ -407,18 +407,18 @@ class LatControlTorque(LatControl):
     expected_lateral_accel, expected_curvature, upstream_desired_lateral_jerk, response_ready = \
       self.delayed_lateral_response.update(future_desired_lateral_accel, desired_curvature)
     model_good = torque_model_data_good(model_data)
-    upstream_response_active = use_toadpilot_upstream_response(
-      toadpilot_config, self.toadpilot_capable, self.use_nnff, self.use_nnff_lite, response_ready,
+    upstream_response_active = use_ragepilot_upstream_response(
+      ragepilot_config, self.ragepilot_capable, self.use_nnff, self.use_nnff_lite, response_ready,
     )
 
     if not active:
-      self.toadpilot_assist.reset(desired_curvature)
+      self.ragepilot_assist.reset(desired_curvature)
       output_torque = 0.0
       pid_log.active = False
-      if self.toadpilot_capable and self.toadpilot_assist.status_due(toadpilot_config):
-        tune_status = self._toadpilot_tune_status(toadpilot_config, self.use_nnff)
-        self.toadpilot_assist.publish_status(
-          toadpilot_config,
+      if self.ragepilot_capable and self.ragepilot_assist.status_due(ragepilot_config):
+        tune_status = self._ragepilot_tune_status(ragepilot_config, self.use_nnff)
+        self.ragepilot_assist.publish_status(
+          ragepilot_config,
           active=False,
           experimental_mode=bool(experimental_mode),
           requested_steer=0.0,
@@ -556,7 +556,7 @@ class LatControlTorque(LatControl):
         if self.use_nnff_lite:
           friction_input = self.lat_accel_friction_factor * error + self.lat_jerk_friction_factor * lookahead_lateral_jerk
         else:
-          friction_input = error + (TOADPILOT_JERK_FRICTION_GAIN * upstream_desired_lateral_jerk if upstream_response_active else 0.0)
+          friction_input = error + (RAGEPILOT_JERK_FRICTION_GAIN * upstream_desired_lateral_jerk if upstream_response_active else 0.0)
         if upstream_response_active:
           # Upstream #36619 lowered the friction transition to 0.2 and made its
           # input delay-independent by adding filtered desired jerk. Apply only
@@ -567,7 +567,7 @@ class LatControlTorque(LatControl):
             self.torque_params, 0.0, lateral_accel_deadzone,
             friction_compensation=False, gravity_adjusted=True,
           )
-          ff += get_friction(friction_input, lateral_accel_deadzone, TOADPILOT_FRICTION_THRESHOLD,
+          ff += get_friction(friction_input, lateral_accel_deadzone, RAGEPILOT_FRICTION_THRESHOLD,
                              self.torque_params, friction_compensation=True)
         else:
           ff = self.torque_from_lateral_accel(LatControlInputs(gravity_adjusted_lateral_accel, roll_compensation, CS.vEgo, CS.aEgo), self.torque_params,
@@ -575,18 +575,18 @@ class LatControlTorque(LatControl):
                                               gravity_adjusted=True)
 
       ff_before_assist = ff
-      if self.toadpilot_capable:
-        if toadpilot_config.enabled:
-          ff += self.toadpilot_assist.update(
-            toadpilot_config, desired_curvature, desired_lateral_accel, actual_lateral_accel,
+      if self.ragepilot_capable:
+        if ragepilot_config.enabled:
+          ff += self.ragepilot_assist.update(
+            ragepilot_config, desired_curvature, desired_lateral_accel, actual_lateral_accel,
             CS.steeringPressed, CS.steeringRateDeg, steer_limited_by_safety, experimental_mode,
             v_ego=CS.vEgo, a_ego=CS.aEgo, brake_pressed=CS.brakePressed,
-            longitudinal_stopping=toadpilot_longitudinal_stopping,
+            longitudinal_stopping=ragepilot_longitudinal_stopping,
           )
         else:
-          self.toadpilot_assist.reset(desired_curvature)
+          self.ragepilot_assist.reset(desired_curvature)
       else:
-        self.toadpilot_assist.reset(desired_curvature)
+        self.ragepilot_assist.reset(desired_curvature)
 
       freeze_integrator = steer_limited_by_safety or CS.steeringPressed or CS.vEgo < 5
       self.pid._k_p = frogpilot_toggles.steer_kp
@@ -606,10 +606,10 @@ class LatControlTorque(LatControl):
       pid_log.saturated = self._check_saturation(
         self.steer_max - abs(output_torque) < 1e-3, CS, steer_limited_by_safety, curvature_limited,
       )
-      if self.toadpilot_capable and self.toadpilot_assist.status_due(toadpilot_config):
-        tune_status = self._toadpilot_tune_status(toadpilot_config, using_nnff)
-        self.toadpilot_assist.publish_status(
-          toadpilot_config,
+      if self.ragepilot_capable and self.ragepilot_assist.status_due(ragepilot_config):
+        tune_status = self._ragepilot_tune_status(ragepilot_config, using_nnff)
+        self.ragepilot_assist.publish_status(
+          ragepilot_config,
           active=True,
           experimental_mode=bool(experimental_mode),
           desired_lateral_accel=round(float(desired_lateral_accel), 6),

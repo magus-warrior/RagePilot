@@ -25,7 +25,7 @@ from openpilot.selfdrive.frogpilot.controls.lib.frogpilot_vcruise import FrogPil
 from openpilot.selfdrive.frogpilot.controls.lib.navigation_trial_recorder import NavigationTrialRecorder
 from openpilot.selfdrive.frogpilot.frogpilot_utilities import calculate_lane_width, calculate_road_curvature
 from openpilot.selfdrive.frogpilot.frogpilot_variables import CRUISING_SPEED, PLANNER_TIME, THRESHOLD, params, params_memory
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_CONFIG_VERSION, TOADPILOT_NAVIGATION_STATUS_KEY
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_CONFIG_VERSION, RAGEPILOT_NAVIGATION_STATUS_KEY
 
 
 def safe_rounded_float(value, digits=3):
@@ -110,10 +110,10 @@ class FrogPilotPlanner:
       model_probability=getattr(self.lead_one, "prob", 0.0),
       probability_threshold=getattr(frogpilot_toggles, "lead_detection_probability", 0.5),
     )
-    if controlsState.enabled and getattr(frogpilot_toggles, "toadpilot_automatic_traffic_mode", False):
+    if controlsState.enabled and getattr(frogpilot_toggles, "ragepilot_automatic_traffic_mode", False):
       self.auto_traffic_mode.set_thresholds(
-        max_speed_mph=getattr(frogpilot_toggles, "toadpilot_traffic_mode_max_speed_mph", 30),
-        entry_time=getattr(frogpilot_toggles, "toadpilot_traffic_mode_entry_time", 1.0),
+        max_speed_mph=getattr(frogpilot_toggles, "ragepilot_traffic_mode_max_speed_mph", 30),
+        entry_time=getattr(frogpilot_toggles, "ragepilot_traffic_mode_entry_time", 1.0),
       )
       self.auto_traffic_status = self.auto_traffic_mode.update(
         v_ego=v_ego,
@@ -246,7 +246,7 @@ class FrogPilotPlanner:
                               frogpilot_toggles, navigation_age_s, navigation_valid, navigation_service_alive,
                               navigation_service_valid, navigation_updated, navigation_gps_ok,
                               navigation_localizer_valid, now):
-    if not getattr(frogpilot_toggles, "toadpilot_telemetry", False):
+    if not getattr(frogpilot_toggles, "ragepilot_telemetry", False):
       return
 
     finite_navigation_age = (isinstance(navigation_age_s, (int, float)) and
@@ -266,7 +266,7 @@ class FrogPilotPlanner:
     }
 
     constraint = self.frogpilot_vcruise.map_stop_constraint
-    map_stop_enabled = bool(getattr(frogpilot_toggles, "toadpilot_map_stop_assist", False))
+    map_stop_enabled = bool(getattr(frogpilot_toggles, "ragepilot_map_stop_assist", False))
     if condition_type == "stop_sign" and not map_stop_enabled:
       controller = {"state": "observer_only", "active": False, "forcing_stop": False}
     elif condition_type == "stop_sign" and constraint is not None:
@@ -338,12 +338,12 @@ class FrogPilotPlanner:
       provenance={
         "build": self.navigation_trial_build,
         "config": {
-          "config_version": TOADPILOT_CONFIG_VERSION,
-          "toadpilot_enabled": bool(getattr(frogpilot_toggles, "toadpilot_enabled", False)),
-          "profile": str(getattr(frogpilot_toggles, "toadpilot_profile", "unknown")),
+          "config_version": RAGEPILOT_CONFIG_VERSION,
+          "ragepilot_enabled": bool(getattr(frogpilot_toggles, "ragepilot_enabled", False)),
+          "profile": str(getattr(frogpilot_toggles, "ragepilot_profile", "unknown")),
           "map_stop_assist_enabled": map_stop_enabled,
-          "automatic_traffic_mode_enabled": bool(getattr(frogpilot_toggles, "toadpilot_automatic_traffic_mode", False)),
-          "telemetry_enabled": bool(getattr(frogpilot_toggles, "toadpilot_telemetry", False)),
+          "automatic_traffic_mode_enabled": bool(getattr(frogpilot_toggles, "ragepilot_automatic_traffic_mode", False)),
+          "telemetry_enabled": bool(getattr(frogpilot_toggles, "ragepilot_telemetry", False)),
         },
         "settings": {
           "traffic_follow_s": self.frogpilot_following.t_follow,
@@ -373,9 +373,9 @@ class FrogPilotPlanner:
 
   def publish_navigation_status(self, carState, frogpilotCarState, frogpilotNavigation, frogpilot_toggles,
                                 navigation_age_s, navigation_valid, now):
-    if not getattr(frogpilot_toggles, "toadpilot_telemetry", False):
+    if not getattr(frogpilot_toggles, "ragepilot_telemetry", False):
       if not self.navigation_status_removed:
-        params_memory.remove(TOADPILOT_NAVIGATION_STATUS_KEY)
+        params_memory.remove(RAGEPILOT_NAVIGATION_STATUS_KEY)
         self.navigation_status_removed = True
       return
     self.navigation_status_removed = False
@@ -415,14 +415,14 @@ class FrogPilotPlanner:
       "schema_version": 1,
       "published_at_unix": round(time.time(), 3),
       "summary_source": "frogpilot_planner_live",
-      "auto_traffic_enabled": bool(getattr(frogpilot_toggles, "toadpilot_automatic_traffic_mode", False)),
+      "auto_traffic_enabled": bool(getattr(frogpilot_toggles, "ragepilot_automatic_traffic_mode", False)),
       "auto_traffic_active": bool(self.auto_traffic_status.active),
       "auto_traffic_reason": self.auto_traffic_status.reason,
       "auto_traffic_confidence": safe_rounded_float(self.auto_traffic_status.confidence),
       "auto_traffic_stop_launch_cycles": int(self.auto_traffic_status.stop_launch_cycles),
       "traffic_mode_effective": bool(frogpilotCarState.trafficMode),
       "traffic_mode_override": int(getattr(frogpilotCarState, "trafficModeOverride", 0)),
-      "map_stop_enabled": bool(getattr(frogpilot_toggles, "toadpilot_map_stop_assist", False)),
+      "map_stop_enabled": bool(getattr(frogpilot_toggles, "ragepilot_map_stop_assist", False)),
       "map_stop_active": bool(map_stop_active),
       "map_stop_state": map_stop_state,
       "map_stop_reason": map_stop_reason,
@@ -454,7 +454,7 @@ class FrogPilotPlanner:
       })
     try:
       encoded_payload = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
-      params_memory.put_nonblocking(TOADPILOT_NAVIGATION_STATUS_KEY, encoded_payload)
+      params_memory.put_nonblocking(RAGEPILOT_NAVIGATION_STATUS_KEY, encoded_payload)
     except (OSError, OverflowError, TypeError, ValueError):
       self.navigation_status_publish_failures += 1
       return

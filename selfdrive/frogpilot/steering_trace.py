@@ -9,7 +9,7 @@ import zstandard
 
 from cereal import messaging
 from openpilot.common.params import Params
-from openpilot.selfdrive.frogpilot.toadpilot import read_toadpilot_config
+from openpilot.selfdrive.frogpilot.ragepilot import read_ragepilot_config
 
 # Keep the producer timestamp, validity and age for every service separately.
 # The sendcan published now normally appears in the next carOutput.
@@ -96,7 +96,7 @@ class SteeringTrace:
     self.last_flush = now
     if not self.rows:
       return
-    if not read_toadpilot_config(self.params).telemetry or shutil.disk_usage(self.root.parent).free < 2 * self.max_bytes:
+    if not read_ragepilot_config(self.params).telemetry or shutil.disk_usage(self.root.parent).free < 2 * self.max_bytes:
       self.rows.clear()
       return
     # A partial final frame after power loss leaves earlier seconds decodable.

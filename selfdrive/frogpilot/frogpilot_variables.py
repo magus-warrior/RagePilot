@@ -19,8 +19,8 @@ from panda import ALTERNATIVE_EXPERIENCE
 from openpilot.selfdrive.toad_modeld.artifact import MODELS as MODERN_MODELS
 from openpilot.selfdrive.frogpilot.controls.lib.start_accel_ramp import (START_ACCEL_RAMP_DEFAULT, START_ACCEL_RAMP_PARAM,
                                                                         parse_start_accel_ramp)
-from openpilot.selfdrive.frogpilot.toadpilot import (DEFAULT_TOADPILOT_CONFIG_JSON, TOADPILOT_FINGERPRINT,
-                                                     TOADPILOT_TORQUE_CACHE_VERSION, read_toadpilot_config)
+from openpilot.selfdrive.frogpilot.ragepilot import (DEFAULT_RAGEPILOT_CONFIG_JSON, RAGEPILOT_FINGERPRINT,
+                                                     RAGEPILOT_TORQUE_CACHE_VERSION, read_ragepilot_config)
 
 params = Params()
 params_default = Params("/dev/shm/params_default")
@@ -340,7 +340,7 @@ frogpilot_default_params: list[tuple[str, str | bytes, int]] = [
   ("TacoTune", "0", 2),
   ("TetheringEnabled", "0", 0),
   ("ToyotaDoors", "1", 0),
-  ("ToadPilotConfig", DEFAULT_TOADPILOT_CONFIG_JSON, 0),
+  ("ToadPilotConfig", DEFAULT_RAGEPILOT_CONFIG_JSON, 0),
   ("TrafficFollow", "0.5", 2),
   ("TrafficJerkAcceleration", "50", 3),
   ("TrafficJerkDanger", "100", 3),
@@ -468,7 +468,7 @@ class FrogPilotVariables:
         with log.Event.from_bytes(msg_bytes) as event:
           if event.which() == "liveTorqueParameters":
             live = event.liveTorqueParameters
-            toggle.liveValid = int(live.version) == TOADPILOT_TORQUE_CACHE_VERSION and bool(live.liveValid)
+            toggle.liveValid = int(live.version) == RAGEPILOT_TORQUE_CACHE_VERSION and bool(live.liveValid)
       except Exception:
         pass
 
@@ -694,7 +694,7 @@ class FrogPilotVariables:
     toggle.pause_longitudinal_via_lkas = openpilot_longitudinal and lkas_button_control == self.button_functions["PAUSE_LONGITUDINAL"]
     toggle.personality_profile_via_lkas = openpilot_longitudinal and lkas_button_control == self.button_functions["PERSONALITY_PROFILE"]
     toggle.traffic_mode_via_lkas = openpilot_longitudinal and lkas_button_control == self.button_functions["TRAFFIC_MODE"]
-    toggle.cycle_posted_speed_via_lkas = (openpilot_longitudinal and car_model == TOADPILOT_FINGERPRINT
+    toggle.cycle_posted_speed_via_lkas = (openpilot_longitudinal and car_model == RAGEPILOT_FINGERPRINT
                                         and lkas_button_control == self.button_functions["CYCLE_POSTED_SPEED"])
 
     toggle.lock_doors_timer = params.get_int("LockDoorsTimer") if car_make == "toyota" and tuning_level >= level["LockDoorsTimer"] else default.get_int("LockDoorsTimer")
@@ -712,7 +712,7 @@ class FrogPilotVariables:
     toggle.taco_tune = longitudinal_tuning and (params.get_bool("TacoTune") if tuning_level >= level["TacoTune"] else default.get_bool("TacoTune"))
     start_accel_ramp_params = params if tuning_level >= level[START_ACCEL_RAMP_PARAM] else default
     stored_start_accel_ramp = parse_start_accel_ramp(start_accel_ramp_params.get(START_ACCEL_RAMP_PARAM))
-    toggle.start_accel_ramp = stored_start_accel_ramp if openpilot_longitudinal and car_make == "toyota" and car_model == TOADPILOT_FINGERPRINT else 0.0
+    toggle.start_accel_ramp = stored_start_accel_ramp if openpilot_longitudinal and car_make == "toyota" and car_model == RAGEPILOT_FINGERPRINT else 0.0
 
     toggle.available_models = params.get("AvailableModels", encoding="utf-8") or ""
     toggle.available_model_names = params.get("AvailableModelNames", encoding="utf-8") or ""
@@ -858,37 +858,37 @@ class FrogPilotVariables:
     toggle.lock_doors = toyota_doors and (params.get_bool("LockDoors") if tuning_level >= level["LockDoors"] else default.get_bool("LockDoors"))
     toggle.unlock_doors = toyota_doors and (params.get_bool("UnlockDoors") if tuning_level >= level["UnlockDoors"] else default.get_bool("UnlockDoors"))
 
-    toadpilot_config = read_toadpilot_config(params if tuning_level >= level["ToadPilotConfig"] else default)
-    toggle.toadpilot_supported = car_make == "toyota" and car_model == TOADPILOT_FINGERPRINT and is_torque_car
-    toggle.toadpilot_enabled = toggle.toadpilot_supported and toadpilot_config.enabled
-    toggle.toadpilot_profile = toadpilot_config.profile
-    toggle.toadpilot_auto_tune = toadpilot_config.auto_tune
-    toggle.toadpilot_lane_centering_assist = toadpilot_config.lane_centering_assist
-    toggle.toadpilot_smooth_lane_transitions = toadpilot_config.smooth_lane_transitions
-    toggle.toadpilot_straight_line_smoothing = toadpilot_config.straight_line_smoothing
-    toggle.toadpilot_experimental_max_torque = toadpilot_config.experimental_max_torque
-    toggle.toadpilot_responsive_takeoff = toggle.toadpilot_enabled and openpilot_longitudinal and toadpilot_config.responsive_takeoff
-    toggle.toadpilot_smooth_braking = toggle.toadpilot_enabled and openpilot_longitudinal and toadpilot_config.smooth_braking
-    toggle.toadpilot_live_steering_delay = toggle.toadpilot_enabled and toadpilot_config.live_steering_delay
-    toggle.toadpilot_modern_longitudinal = toggle.toadpilot_enabled and openpilot_longitudinal and toadpilot_config.modern_longitudinal
-    toggle.toadpilot_pickup_strength = toadpilot_config.pickup_strength
-    toggle.toadpilot_matched_lead_prediction = toadpilot_config.matched_lead_prediction
-    toggle.toadpilot_accel_boost = toggle.toadpilot_enabled and openpilot_longitudinal and toadpilot_config.accel_boost
-    toggle.toadpilot_hill_compensation = toggle.toadpilot_enabled and openpilot_longitudinal and toadpilot_config.hill_compensation
-    toggle.toadpilot_camera_timing_checks = toggle.toadpilot_enabled and toadpilot_config.camera_timing_checks
-    toggle.toadpilot_starpilot_response = toggle.toadpilot_enabled and toadpilot_config.starpilot_response
-    toggle.toadpilot_takeoff_style = toadpilot_config.takeoff_style
-    toggle.toadpilot_smooth_stop_finish = toggle.toadpilot_enabled and openpilot_longitudinal and toadpilot_config.smooth_stop_finish
-    toggle.toadpilot_improved_stop_and_go = toggle.toadpilot_responsive_takeoff
+    ragepilot_config = read_ragepilot_config(params if tuning_level >= level["ToadPilotConfig"] else default)
+    toggle.ragepilot_supported = car_make == "toyota" and car_model == RAGEPILOT_FINGERPRINT and is_torque_car
+    toggle.ragepilot_enabled = toggle.ragepilot_supported and ragepilot_config.enabled
+    toggle.ragepilot_profile = ragepilot_config.profile
+    toggle.ragepilot_auto_tune = ragepilot_config.auto_tune
+    toggle.ragepilot_lane_centering_assist = ragepilot_config.lane_centering_assist
+    toggle.ragepilot_smooth_lane_transitions = ragepilot_config.smooth_lane_transitions
+    toggle.ragepilot_straight_line_smoothing = ragepilot_config.straight_line_smoothing
+    toggle.ragepilot_experimental_max_torque = ragepilot_config.experimental_max_torque
+    toggle.ragepilot_responsive_takeoff = toggle.ragepilot_enabled and openpilot_longitudinal and ragepilot_config.responsive_takeoff
+    toggle.ragepilot_smooth_braking = toggle.ragepilot_enabled and openpilot_longitudinal and ragepilot_config.smooth_braking
+    toggle.ragepilot_live_steering_delay = toggle.ragepilot_enabled and ragepilot_config.live_steering_delay
+    toggle.ragepilot_modern_longitudinal = toggle.ragepilot_enabled and openpilot_longitudinal and ragepilot_config.modern_longitudinal
+    toggle.ragepilot_pickup_strength = ragepilot_config.pickup_strength
+    toggle.ragepilot_matched_lead_prediction = ragepilot_config.matched_lead_prediction
+    toggle.ragepilot_accel_boost = toggle.ragepilot_enabled and openpilot_longitudinal and ragepilot_config.accel_boost
+    toggle.ragepilot_hill_compensation = toggle.ragepilot_enabled and openpilot_longitudinal and ragepilot_config.hill_compensation
+    toggle.ragepilot_camera_timing_checks = toggle.ragepilot_enabled and ragepilot_config.camera_timing_checks
+    toggle.ragepilot_starpilot_response = toggle.ragepilot_enabled and ragepilot_config.starpilot_response
+    toggle.ragepilot_takeoff_style = ragepilot_config.takeoff_style
+    toggle.ragepilot_smooth_stop_finish = toggle.ragepilot_enabled and openpilot_longitudinal and ragepilot_config.smooth_stop_finish
+    toggle.ragepilot_improved_stop_and_go = toggle.ragepilot_responsive_takeoff
     # The independently configured launch boost remains available alongside
     # responsive brake release. Its existing stop/brake gates remain in LongControl.
-    toggle.toadpilot_automatic_traffic_mode = toggle.toadpilot_enabled and openpilot_longitudinal and toadpilot_config.automatic_traffic_mode
-    toggle.toadpilot_traffic_mode_entry_time = toadpilot_config.traffic_mode_entry_time
-    toggle.toadpilot_traffic_mode_max_speed_mph = toadpilot_config.traffic_mode_max_speed_mph
-    toggle.toadpilot_map_stop_assist = toggle.toadpilot_enabled and openpilot_longitudinal and toadpilot_config.map_stop_assist
-    toggle.toadpilot_curve_assist_in_experimental = toadpilot_config.curve_assist_in_experimental
-    toggle.toadpilot_smart_saturation_warning = toadpilot_config.smart_saturation_warning
-    toggle.toadpilot_telemetry = toggle.toadpilot_enabled and toadpilot_config.telemetry
+    toggle.ragepilot_automatic_traffic_mode = toggle.ragepilot_enabled and openpilot_longitudinal and ragepilot_config.automatic_traffic_mode
+    toggle.ragepilot_traffic_mode_entry_time = ragepilot_config.traffic_mode_entry_time
+    toggle.ragepilot_traffic_mode_max_speed_mph = ragepilot_config.traffic_mode_max_speed_mph
+    toggle.ragepilot_map_stop_assist = toggle.ragepilot_enabled and openpilot_longitudinal and ragepilot_config.map_stop_assist
+    toggle.ragepilot_curve_assist_in_experimental = ragepilot_config.curve_assist_in_experimental
+    toggle.ragepilot_smart_saturation_warning = ragepilot_config.smart_saturation_warning
+    toggle.ragepilot_telemetry = toggle.ragepilot_enabled and ragepilot_config.telemetry
 
     toggle.volt_sng = car_model == "CHEVROLET_VOLT" and (params.get_bool("VoltSNG") if tuning_level >= level["VoltSNG"] else default.get_bool("VoltSNG"))
 

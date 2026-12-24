@@ -4,7 +4,7 @@ import json
 import time
 from pathlib import Path
 
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 
 
 class DelaySelector:
@@ -17,7 +17,7 @@ class DelaySelector:
     delay = car_params.steerActuatorDelay
     # The FrogPilot Camry torque port and the delay publisher both add 0.2 s
     # before any model smoothing or camera-frame timing is accounted for.
-    if (car_params.carName == 'toyota' and car_params.carFingerprint == TOADPILOT_FINGERPRINT and
+    if (car_params.carName == 'toyota' and car_params.carFingerprint == RAGEPILOT_FINGERPRINT and
         car_params.steerControlType != 'angle' and car_params.lateralTuning.which() == 'torque'):
       delay += 0.2
     return cls(delay)
@@ -39,7 +39,7 @@ class DelaySelector:
     return self.current
 
 
-def read_status(path=Path('/dev/shm/toadpilot_lateral_delay.json')):
+def read_status(path=Path('/dev/shm/ragepilot_lateral_delay.json')):
   try:
     data = json.loads(path.read_text())
     if (not isinstance(data, dict) or data.get('valid') is not True or

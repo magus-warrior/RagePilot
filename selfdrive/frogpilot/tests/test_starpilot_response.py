@@ -7,7 +7,7 @@ import pytest
 
 from cereal import car
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
-from openpilot.selfdrive.frogpilot.toadpilot import ToadPilotConfig, decode_toadpilot_config
+from openpilot.selfdrive.frogpilot.ragepilot import ToadPilotConfig, decode_ragepilot_config
 from openpilot.selfdrive.toad_modeld.delay import DelaySelector
 from openpilot.selfdrive.toad_modeld.starpilot_response import (LONGITUDINAL_PLANNER_ENV, SteeringResponse, ThrottlePermission,
                                                               latch_longitudinal_planner_preference)
@@ -47,7 +47,7 @@ def test_v11_settings_migrate_without_activating_or_losing_existing_takeoff():
   old.pop('pickup_strength')
   old.pop('matched_lead_prediction')
   old['version'] = 11
-  config = decode_toadpilot_config(json.dumps(old))
+  config = decode_ragepilot_config(json.dumps(old))
   assert config.version == 13 and not config.starpilot_response
   assert config.takeoff_style == 'existing'
   for name, value in old.items():
@@ -153,7 +153,7 @@ def test_real_longcontrol_keeps_existing_launch_as_backup_and_honors_new_stops(s
           carFingerprint='TOYOTA_CAMRY_TSS2', openpilotLongitudinalControl=True,
           longitudinalTuning=NS(kpBP=[0.], kpV=[0.], kiBP=[0.], kiV=[0.], kf=1.))
   toggles = NS(vEgoStarting=.25, stoppingDecelRate=.3, human_acceleration=False,
-               start_accel_ramp=1., toadpilot_enabled=True, toadpilot_takeoff_style=style)
+               start_accel_ramp=1., ragepilot_enabled=True, ragepilot_takeoff_style=style)
   state = NS(vEgo=0., aEgo=0., brakePressed=False, cruiseState=NS(standstill=True))
   control = LongControl(cp)
   control.update(True, state, 0., True, (-3., 2.), toggles)
@@ -171,12 +171,12 @@ def test_real_linear_camry_controller_uses_new_loop_and_learned_bias(tmp_path):
   from openpilot.selfdrive.car.toyota.values import CAR
   from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
   from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
-  from openpilot.selfdrive.frogpilot.tests.test_toadpilot_upstream_torque_ports import LinearTorqueInterface
+  from openpilot.selfdrive.frogpilot.tests.test_ragepilot_upstream_torque_ports import LinearTorqueInterface
   cp = CarInterface.get_params(CAR.TOYOTA_CAMRY_TSS2, gen_empty_fingerprint(), [], False, False, Params(str(tmp_path)), False)
   control = LatControlTorque(cp, LinearTorqueInterface())
-  control.toadpilot_assist.status_due = lambda _: False
+  control.ragepilot_assist.status_due = lambda _: False
   values = asdict(ToadPilotConfig(starpilot_response=True, profile='observe'))
-  toggles = NS(**{'toadpilot_' + name: value for name, value in values.items()}, car_model='TOYOTA_CAMRY_TSS2',
+  toggles = NS(**{'ragepilot_' + name: value for name, value in values.items()}, car_model='TOYOTA_CAMRY_TSS2',
                model='toad-rdf4', model_version='v15')
   state = NS(vEgo=27., aEgo=0., steeringAngleDeg=0., steeringPressed=False)
   params = NS(angleOffsetDeg=0., roll=0.)

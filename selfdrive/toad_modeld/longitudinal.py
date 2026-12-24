@@ -17,7 +17,7 @@ def coordination_enabled(toggles, experimental, v_ego):
   # Preserve the existing blended planner through stop/go and hybrid launch.
   # The override learner cannot contribute below this speed anyway.
   return (experimental and is_modern_model(toggles) and
-          getattr(toggles, 'toadpilot_modern_longitudinal', False) is True and
+          getattr(toggles, 'ragepilot_modern_longitudinal', False) is True and
           math.isfinite(v_ego) and v_ego >= ACCEL_LEARNING_MIN_SPEED)
 
 

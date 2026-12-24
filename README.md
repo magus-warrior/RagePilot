@@ -79,8 +79,8 @@ This is supervised research software. The driver remains responsible for steerin
 
 ## Getting started
 
-1. Use [magus-warrior/ToadPilot, branch RagePilot](https://github.com/magus-warrior/ToadPilot/tree/RagePilot). The checkout, API and stored settings retain the ToadPilot name for compatibility.
-2. Start with a working, compatible device and a backup. Follow the [manual setup guide](docs/TOADPILOT_SETUP.md). Model files, matching runtimes and the parked diagnostic service require separate setup.
+1. Use [magus-warrior/ToadPilot, branch RagePilot](https://github.com/magus-warrior/ToadPilot/tree/RagePilot). Some stored settings, device folders and compiled parts still use an older internal name so existing installs keep working.
+2. Start with a working, compatible device and a backup. Follow the [manual setup guide](docs/RAGEPILOT_SETUP.md). Model files, matching runtimes and the parked diagnostic service require separate setup.
 3. Confirm the detected vehicle and installed model. Open **Driving controls → Steering → Lane confidence** to review the 60–90% threshold. Saved settings carry over on update.
 
 ## Models

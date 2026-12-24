@@ -9,7 +9,7 @@ from bisect import bisect_right
 
 from openpilot.selfdrive.car import apply_meas_steer_torque_limits
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 from openpilot.selfdrive.toad_modeld.wide_lane import WideLaneChoice, WideLaneEvidence
 from openpilot.selfdrive.toad_modeld.single_line_clearance import HALF_BODY_M, TYPICAL_WIDTH_M, LaneWidth, LineClearance, apparent_widening, check_boundary
 
@@ -623,11 +623,11 @@ class PathRecovery:
 
 def recovery_enabled(car_params, controller, toggles):
   """Select the Camry correction independently of the driving model."""
-  return (PATH_RECOVERY_ENABLED and car_params.carName == 'toyota' and car_params.carFingerprint == TOADPILOT_FINGERPRINT
+  return (PATH_RECOVERY_ENABLED and car_params.carName == 'toyota' and car_params.carFingerprint == RAGEPILOT_FINGERPRINT
           and car_params.lateralTuning.which() == 'torque'
-          and getattr(toggles, 'car_model', None) == TOADPILOT_FINGERPRINT
-          and getattr(toggles, 'toadpilot_enabled', False) is True
-          and getattr(toggles, 'toadpilot_starpilot_response', False) is True
+          and getattr(toggles, 'car_model', None) == RAGEPILOT_FINGERPRINT
+          and getattr(toggles, 'ragepilot_enabled', False) is True
+          and getattr(toggles, 'ragepilot_starpilot_response', False) is True
           and not getattr(controller, 'use_nnff', False) and not getattr(controller, 'use_nnff_lite', False))
 
 

@@ -14,9 +14,9 @@ from openpilot.selfdrive.toad_modeld.starpilot_long import planner as planner_so
 
 def controls_setup(tmp_path, *, speed=15., force=True):
   solver, sm, toggles = setup_case(tmp_path/'car', model='toad-rdf6',speed=speed)
-  values=dict(toadpilot_enabled=True, toadpilot_starpilot_response=True, vEgoStarting=.25,
+  values=dict(ragepilot_enabled=True, ragepilot_starpilot_response=True, vEgoStarting=.25,
               stoppingDecelRate=.3, human_acceleration=True, start_accel_ramp=0.,
-              toadpilot_takeoff_style='planner', toadpilot_improved_stop_and_go=True,
+              ragepilot_takeoff_style='planner', ragepilot_improved_stop_and_go=True,
               experimental_mode_via_press=True, conditional_experimental_mode=True,
               conditional_model_stop_time=9., conditional_limit=0., conditional_limit_lead=0.,
               conditional_signal=0., conditional_signal_lane_detection=False, lane_detection_width=2.5,

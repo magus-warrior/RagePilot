@@ -270,7 +270,7 @@ class TestStartAccelRampControl(unittest.TestCase):
       stoppingDecelRate=0.3,
       human_acceleration=False,
       start_accel_ramp=0.5,
-      toadpilot_improved_stop_and_go=True,
+      ragepilot_improved_stop_and_go=True,
     )
     CS = SimpleNamespace(
       vEgo=0.0,
@@ -312,7 +312,7 @@ class TestStartAccelRampControl(unittest.TestCase):
       stoppingDecelRate=0.3,
       human_acceleration=False,
       start_accel_ramp=0.0,
-      toadpilot_improved_stop_and_go=True,
+      ragepilot_improved_stop_and_go=True,
     )
     CS = SimpleNamespace(vEgo=0.0, aEgo=0.0, brakePressed=False,
                          cruiseState=SimpleNamespace(standstill=True))
@@ -342,7 +342,7 @@ class TestStartAccelRampControl(unittest.TestCase):
       stoppingDecelRate=0.3,
       human_acceleration=False,
       start_accel_ramp=0.5,
-      toadpilot_improved_stop_and_go=True,
+      ragepilot_improved_stop_and_go=True,
     )
     CS = SimpleNamespace(vEgo=0.0, aEgo=0.0, brakePressed=False,
                          cruiseState=SimpleNamespace(standstill=True))
@@ -374,7 +374,7 @@ class TestStartAccelRampControl(unittest.TestCase):
       stoppingDecelRate=0.3,
       human_acceleration=False,
       start_accel_ramp=0.5,
-      toadpilot_improved_stop_and_go=True,
+      ragepilot_improved_stop_and_go=True,
     )
 
     for active, should_stop, brake_pressed, expected_event in (
@@ -418,7 +418,7 @@ class TestStartAccelRampControl(unittest.TestCase):
       longitudinalTuning=SimpleNamespace(kpBP=[0.0], kpV=[0.0], kiBP=[0.0], kiV=[0.0], kf=0.0),
     )
     toggles = SimpleNamespace(vEgoStarting=0.25, stoppingDecelRate=0.3, human_acceleration=False,
-                              start_accel_ramp=0.4, toadpilot_improved_stop_and_go=True)
+                              start_accel_ramp=0.4, ragepilot_improved_stop_and_go=True)
     CS = SimpleNamespace(vEgo=0.0, aEgo=0.0, brakePressed=False,
                          cruiseState=SimpleNamespace(standstill=True))
     control = LongControl(CP)
@@ -448,7 +448,7 @@ class TestStartAccelRampControl(unittest.TestCase):
       longitudinalTuning=SimpleNamespace(kpBP=[0.0], kpV=[0.0], kiBP=[0.0], kiV=[0.0], kf=0.0),
     )
     toggles = SimpleNamespace(vEgoStarting=0.25, stoppingDecelRate=0.3, human_acceleration=False,
-                              start_accel_ramp=0.4, toadpilot_improved_stop_and_go=True)
+                              start_accel_ramp=0.4, ragepilot_improved_stop_and_go=True)
     CS = SimpleNamespace(vEgo=0.0, aEgo=0.0, brakePressed=False,
                          cruiseState=SimpleNamespace(standstill=True))
     control = LongControl(CP)
@@ -476,7 +476,7 @@ class TestStartAccelRampControl(unittest.TestCase):
       longitudinalTuning=SimpleNamespace(kpBP=[0.0], kpV=[0.0], kiBP=[0.0], kiV=[0.0], kf=0.0),
     )
     toggles = SimpleNamespace(vEgoStarting=0.25, stoppingDecelRate=0.3, human_acceleration=False,
-                              start_accel_ramp=0.4, toadpilot_improved_stop_and_go=True)
+                              start_accel_ramp=0.4, ragepilot_improved_stop_and_go=True)
     CS = SimpleNamespace(vEgo=0.0, aEgo=0.0, brakePressed=False,
                          cruiseState=SimpleNamespace(standstill=True))
     control = LongControl(CP)
@@ -510,7 +510,7 @@ class TestStartAccelRampControl(unittest.TestCase):
       stoppingDecelRate=0.3,
       human_acceleration=False,
       start_accel_ramp=0.5,
-      toadpilot_improved_stop_and_go=False,
+      ragepilot_improved_stop_and_go=False,
     )
     CS = SimpleNamespace(vEgo=0.0, aEgo=0.0, brakePressed=False,
                          cruiseState=SimpleNamespace(standstill=True))
@@ -523,7 +523,7 @@ class TestStartAccelRampControl(unittest.TestCase):
     self.assertLessEqual(output, 0.0)
     self.assertFalse(control.start_accel_ramp.started)
 
-    del toggles.toadpilot_improved_stop_and_go
+    del toggles.ragepilot_improved_stop_and_go
     control = LongControl(CP)
     control.update(True, CS, 0.0, True, (-3.0, 2.0), toggles)
     output = control.update(True, CS, 0.3, False, (-3.0, 2.0), toggles)

@@ -116,10 +116,10 @@ def test_lead_frame_switch_and_measured_mode(tmp_path):
   planner.tracking_filter.x = 1.
   step(planner, sm, toggles, count=1)
   assert planner.mpc.lead_xv_0[-1, 1] == pytest.approx(11.)
-  toggles.toadpilot_matched_lead_prediction = False
+  toggles.ragepilot_matched_lead_prediction = False
   step(planner, sm, toggles, count=1)
   assert planner.mpc.lead_xv_0[-1, 1] == pytest.approx(6.)
-  toggles.toadpilot_matched_lead_prediction = True
+  toggles.ragepilot_matched_lead_prediction = True
   for offset in (-500_000_000, -1, 1):
     radar.mdMonoTime = sm.logMonoTime['modelV2'] + offset
     assert not planner.core.matched_leads(planner.state, True)

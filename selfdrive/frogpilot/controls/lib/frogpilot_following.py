@@ -9,7 +9,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (
 )
 
 from openpilot.selfdrive.frogpilot.frogpilot_variables import CITY_SPEED_LIMIT
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 
 TRAFFIC_MODE_BP = [0., CITY_SPEED_LIMIT]
 TRAFFIC_MODE_BLEND_TIME = 2.0
@@ -67,7 +67,7 @@ class FrogPilotFollowing:
       traffic_danger_jerk = float(np.interp(v_ego, TRAFFIC_MODE_BP, frogpilot_toggles.traffic_mode_jerk_danger))
       traffic_t_follow = float(np.interp(v_ego, TRAFFIC_MODE_BP, frogpilot_toggles.traffic_mode_follow))
 
-      if getattr(frogpilot_toggles, 'car_model', None) == TOADPILOT_FINGERPRINT:
+      if getattr(frogpilot_toggles, 'car_model', None) == RAGEPILOT_FINGERPRINT:
         traffic_t_follow = camry_traffic_follow(v_ego, traffic_t_follow, normal_t_follow)
 
       blend_step = DT_MDL / TRAFFIC_MODE_BLEND_TIME
@@ -96,7 +96,7 @@ class FrogPilotFollowing:
       lead = self.frogpilot_planner.lead_one
       self.update_follow_values(lead_distance, v_ego, lead.vLead, frogpilot_toggles)
       distance = desired_follow_distance(v_ego, lead.vLead, self.t_follow)
-      if (getattr(frogpilot_toggles, 'car_model', None) == TOADPILOT_FINGERPRINT
+      if (getattr(frogpilot_toggles, 'car_model', None) == RAGEPILOT_FINGERPRINT
           and controlsState.personality == log.LongitudinalPersonality.aggressive
           and not getattr(controlsState, 'experimentalMode', False)):
         # Tracking is filtered and can outlive the observation. Do not
@@ -122,7 +122,7 @@ class FrogPilotFollowing:
       self.speed_jerk /= standstill_offset
       # Do not shorten the Camry's chosen gap during a brief lead pull-away.
       # The lead can slow again before the follower has finished accelerating.
-      if getattr(frogpilot_toggles, 'car_model', None) != TOADPILOT_FINGERPRINT:
+      if getattr(frogpilot_toggles, 'car_model', None) != RAGEPILOT_FINGERPRINT:
         self.t_follow /= acceleration_offset
 
     # Offset by FrogAi for FrogPilot for a more natural approach to a slower lead
@@ -133,6 +133,6 @@ class FrogPilotFollowing:
       # The MPC already accounts for closing speed in its stopping distance.
       # Shortening the Camry's chosen headway here defers braking until the
       # gap is small, then restores the full headway just as speeds match.
-      if frogpilot_toggles.human_following and getattr(frogpilot_toggles, 'car_model', None) != TOADPILOT_FINGERPRINT:
+      if frogpilot_toggles.human_following and getattr(frogpilot_toggles, 'car_model', None) != RAGEPILOT_FINGERPRINT:
         self.t_follow /= braking_offset
       self.slower_lead = braking_offset / far_lead_offset > 1

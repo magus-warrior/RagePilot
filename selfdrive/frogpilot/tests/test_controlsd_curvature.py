@@ -18,31 +18,31 @@ from openpilot.selfdrive.controls.lib.vehicle_model import ACCELERATION_DUE_TO_G
 
 class ConcreteLatControl(LatControl):
   def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, llk,
-             model_data=None, frogpilot_toggles=None, experimental_mode=False, toadpilot_centering_status=None,
-             toadpilot_longitudinal_stopping=False):
+             model_data=None, frogpilot_toggles=None, experimental_mode=False, ragepilot_centering_status=None,
+             ragepilot_longitudinal_stopping=False):
     raise NotImplementedError
 
 
 class TestControlsCurvatureReset(unittest.TestCase):
-  def test_inactive_control_tracks_measured_curvature_not_toadpilot_request(self):
+  def test_inactive_control_tracks_measured_curvature_not_ragepilot_request(self):
     measured_curvature = 0.004
-    toadpilot_requested_curvature = -0.006
+    ragepilot_requested_curvature = -0.006
 
     target = get_lateral_target_curvature(
-      False, measured_curvature, toadpilot_requested_curvature,
+      False, measured_curvature, ragepilot_requested_curvature,
     )
 
     self.assertEqual(target, measured_curvature)
 
-  def test_active_control_preserves_toadpilot_requested_curvature(self):
+  def test_active_control_preserves_ragepilot_requested_curvature(self):
     measured_curvature = 0.004
-    toadpilot_requested_curvature = -0.006
+    ragepilot_requested_curvature = -0.006
 
     target = get_lateral_target_curvature(
-      True, measured_curvature, toadpilot_requested_curvature,
+      True, measured_curvature, ragepilot_requested_curvature,
     )
 
-    self.assertEqual(target, toadpilot_requested_curvature)
+    self.assertEqual(target, ragepilot_requested_curvature)
 
   def test_engagement_starts_rate_limited_from_measured_curvature(self):
     v_ego = 20.0

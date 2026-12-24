@@ -12,7 +12,7 @@ from openpilot.selfdrive.frogpilot import steering_trace as trace
 @pytest.fixture
 def recorder(tmp_path, monkeypatch):
   monkeypatch.setattr(trace, 'Params', lambda: State(get=lambda *a, **kw: 'test-revision'))
-  monkeypatch.setattr(trace, 'read_toadpilot_config', lambda _: State(telemetry=True))
+  monkeypatch.setattr(trace, 'read_ragepilot_config', lambda _: State(telemetry=True))
   monkeypatch.setattr(messaging, 'sub_sock', lambda k: k)
   return trace.SteeringTrace(tmp_path, 'test-boot')
 
@@ -108,7 +108,7 @@ def test_rotation_uses_sequence_across_boot_and_preserves_other_files(recorder):
 
 @pytest.mark.parametrize('disabled,free', [(True, 100_000_000), (False, 50)])
 def test_skip_telemetry_or_low_space(recorder, monkeypatch, disabled, free):
-  monkeypatch.setattr(trace, 'read_toadpilot_config', lambda _: State(telemetry=not disabled))
+  monkeypatch.setattr(trace, 'read_ragepilot_config', lambda _: State(telemetry=not disabled))
   monkeypatch.setattr(trace.shutil, 'disk_usage', lambda _: State(free=free))
   recorder.rows.append([1, 'can', True, 1., []])
   recorder.flush(3)

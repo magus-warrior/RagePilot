@@ -12,26 +12,26 @@ from openpilot.common.numpy_fast import clip, interp
 from openpilot.common.params import Params
 
 
-TOADPILOT_CONFIG_KEY = "ToadPilotConfig"
-TOADPILOT_STATUS_KEY = "ToadPilotStatus"
-TOADPILOT_STEERING_STATUS_KEY = "ToadPilotSteeringStatus"
-TOADPILOT_STOP_GO_STATUS_KEY = "ToadPilotStopGoStatus"
-TOADPILOT_STOP_GO_LAST_ROUTE_KEY = "ToadPilotStopGoLastRoute"
-TOADPILOT_NAVIGATION_STATUS_KEY = "ToadPilotNavigationStatus"
-TOADPILOT_TUNE_STATUS_KEY = "ToadPilotTuneStatus"
-TOADPILOT_TORQUE_STATUS_KEY = "ToadPilotTorqueStatus"
-TOADPILOT_TORQUE_CHECKPOINT_KEY = "ToadPilotTorqueCheckpoint"
-TOADPILOT_TORQUE_LAST_ROUTE_KEY = "ToadPilotTorqueLastRoute"
-TOADPILOT_TORQUE_TRIAL_DIR = "/data/toadpilot/torque_trials"
-TOADPILOT_NAVIGATION_TRIAL_DIR = "/data/toadpilot/navigation_trials"
-TOADPILOT_RESET_TUNE_KEY = "ToadPilotResetTune"
-TOADPILOT_STEERING_RESPONSE_REQUEST_KEY = "ToadPilotSteeringResponseRequest"
-TOADPILOT_STEERING_RESPONSE_PROFILE = "camry_tss2_eps8965b33630_torque_1700_r15_d25_e350_rt450_v1"
-TOADPILOT_STEERING_RESPONSE_BUILD = "DEV-tp1700v1-DEBUG"
-TOADPILOT_STEERING_RESPONSE_LATCH_ENV = "TOADPILOT_STEERING_RESPONSE_LATCHED_PROFILE"
-TOADPILOT_LEGACY_STEERING_RESPONSE_PROFILES = frozenset({"camry_tss2_response_research_v1"})
-TOADPILOT_EPS_FIRMWARE = b"8965B33630\x00\x00\x00\x00\x00\x00"
-TOADPILOT_STEERING_RESPONSE_PANDA_SIGNATURES = frozenset({
+RAGEPILOT_CONFIG_KEY = "ToadPilotConfig"
+RAGEPILOT_STATUS_KEY = "ToadPilotStatus"
+RAGEPILOT_STEERING_STATUS_KEY = "ToadPilotSteeringStatus"
+RAGEPILOT_STOP_GO_STATUS_KEY = "ToadPilotStopGoStatus"
+RAGEPILOT_STOP_GO_LAST_ROUTE_KEY = "ToadPilotStopGoLastRoute"
+RAGEPILOT_NAVIGATION_STATUS_KEY = "ToadPilotNavigationStatus"
+RAGEPILOT_TUNE_STATUS_KEY = "ToadPilotTuneStatus"
+RAGEPILOT_TORQUE_STATUS_KEY = "ToadPilotTorqueStatus"
+RAGEPILOT_TORQUE_CHECKPOINT_KEY = "ToadPilotTorqueCheckpoint"
+RAGEPILOT_TORQUE_LAST_ROUTE_KEY = "ToadPilotTorqueLastRoute"
+RAGEPILOT_TORQUE_TRIAL_DIR = "/data/toadpilot/torque_trials"
+RAGEPILOT_NAVIGATION_TRIAL_DIR = "/data/toadpilot/navigation_trials"
+RAGEPILOT_RESET_TUNE_KEY = "ToadPilotResetTune"
+RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY = "ToadPilotSteeringResponseRequest"
+RAGEPILOT_STEERING_RESPONSE_PROFILE = "camry_tss2_eps8965b33630_torque_1700_r15_d25_e350_rt450_v1"
+RAGEPILOT_STEERING_RESPONSE_BUILD = "DEV-tp1700v1-DEBUG"
+RAGEPILOT_STEERING_RESPONSE_LATCH_ENV = "RAGEPILOT_STEERING_RESPONSE_LATCHED_PROFILE"
+RAGEPILOT_LEGACY_STEERING_RESPONSE_PROFILES = frozenset({"camry_tss2_response_research_v1"})
+RAGEPILOT_EPS_FIRMWARE = b"8965B33630\x00\x00\x00\x00\x00\x00"
+RAGEPILOT_STEERING_RESPONSE_PANDA_SIGNATURES = frozenset({
   # DEV-tp1700v1-DEBUG, exact isolated F4/Uno and H7 builds.
   bytes.fromhex(
     "7c9842a14e0e17bd4e96372455a8be585d8b83a873b32f7db0fe1b3b4722053c"
@@ -46,59 +46,59 @@ TOADPILOT_STEERING_RESPONSE_PANDA_SIGNATURES = frozenset({
     "b7df50f5d2d7939da49b51bbca13f9fbe372f88c4b47bf105f79c34776c07a14"
   ),
 })
-TOADPILOT_FINGERPRINT = "TOYOTA_CAMRY_TSS2"
-TOADPILOT_LAT_ACCEL_OFFSET_MAX = 0.5
-TOADPILOT_LAT_ACCEL_FACTOR_MIN_RATIO = 0.7
-TOADPILOT_LAT_ACCEL_FACTOR_MAX_RATIO = 1.3
-TOADPILOT_FRICTION_MIN_RATIO = 0.5
-TOADPILOT_FRICTION_MAX_RATIO = 1.5
-TOADPILOT_TUNE_SCHEMA_VERSION = 1
-TOADPILOT_TORQUE_CACHE_VERSION = 2
-TOADPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION = 2
-TOADPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION = 1
-TOADPILOT_LANE_PROB_MIN = 0.65
-TOADPILOT_LANE_STD_MAX = 0.35
-TOADPILOT_LANE_WIDTH_MIN = 2.6
-TOADPILOT_LANE_WIDTH_MAX = 4.6
-TOADPILOT_LANE_OFFSET_MAX_M = 1.2
-TOADPILOT_LANE_CENTER_ENTER_M = 0.10
-TOADPILOT_LANE_CENTER_RELEASE_M = 0.05
-TOADPILOT_LANE_PATH_BIAS_MAX_M = 0.20
-TOADPILOT_LANE_CENTER_CONFIRM_SAMPLES = 8  # new 20 Hz model frames, about 0.4 seconds
-TOADPILOT_LANE_SOFT_FADE_MAX_UPDATES = 25  # 100 Hz control updates, at most 0.25 seconds
-TOADPILOT_LANE_CENTER_MIN_SPEED = 5.0
-TOADPILOT_LANE_CENTER_FULL_SPEED = 12.0
-TOADPILOT_LANE_CENTER_CAP_MIN_SPEED = 15.0
-TOADPILOT_ASSIST_MAX_DECEL = -0.75
-TOADPILOT_CURVE_ASSIST_MIN_SPEED = 12.0
+RAGEPILOT_FINGERPRINT = "TOYOTA_CAMRY_TSS2"
+RAGEPILOT_LAT_ACCEL_OFFSET_MAX = 0.5
+RAGEPILOT_LAT_ACCEL_FACTOR_MIN_RATIO = 0.7
+RAGEPILOT_LAT_ACCEL_FACTOR_MAX_RATIO = 1.3
+RAGEPILOT_FRICTION_MIN_RATIO = 0.5
+RAGEPILOT_FRICTION_MAX_RATIO = 1.5
+RAGEPILOT_TUNE_SCHEMA_VERSION = 1
+RAGEPILOT_TORQUE_CACHE_VERSION = 2
+RAGEPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION = 2
+RAGEPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION = 1
+RAGEPILOT_LANE_PROB_MIN = 0.65
+RAGEPILOT_LANE_STD_MAX = 0.35
+RAGEPILOT_LANE_WIDTH_MIN = 2.6
+RAGEPILOT_LANE_WIDTH_MAX = 4.6
+RAGEPILOT_LANE_OFFSET_MAX_M = 1.2
+RAGEPILOT_LANE_CENTER_ENTER_M = 0.10
+RAGEPILOT_LANE_CENTER_RELEASE_M = 0.05
+RAGEPILOT_LANE_PATH_BIAS_MAX_M = 0.20
+RAGEPILOT_LANE_CENTER_CONFIRM_SAMPLES = 8  # new 20 Hz model frames, about 0.4 seconds
+RAGEPILOT_LANE_SOFT_FADE_MAX_UPDATES = 25  # 100 Hz control updates, at most 0.25 seconds
+RAGEPILOT_LANE_CENTER_MIN_SPEED = 5.0
+RAGEPILOT_LANE_CENTER_FULL_SPEED = 12.0
+RAGEPILOT_LANE_CENTER_CAP_MIN_SPEED = 15.0
+RAGEPILOT_ASSIST_MAX_DECEL = -0.75
+RAGEPILOT_CURVE_ASSIST_MIN_SPEED = 12.0
 # Curve assist is meant to cover the mild-to-moderate bends where the stock
 # torque loop can be late on entry.  The previous 0.25..2.00 m/s^2 ramp made
 # the assist effectively zero on ordinary road curves (the logged Camry event
 # peaked near 0.33 m/s^2).  Keep a deadband for straight-road noise, but reach
 # full profile authority before high lateral acceleration where the base loop
 # and downstream saturation handling should remain in charge.
-TOADPILOT_CURVE_ASSIST_START_ACCEL = 0.10
-TOADPILOT_CURVE_ASSIST_FULL_ACCEL = 0.75
-TOADPILOT_STRAIGHT_SMOOTH_ENTER_ACCEL = 0.08
-TOADPILOT_STRAIGHT_SMOOTH_RELEASE_ACCEL = 0.12
-TOADPILOT_STRAIGHT_SMOOTH_ALPHA = 0.08
-TOADPILOT_EXPERIMENTAL_TORQUE_MIN = 1500
-TOADPILOT_EXPERIMENTAL_TORQUE_MAX = 1700
-TOADPILOT_EXPERIMENTAL_TORQUE_STEP = 25
-TOADPILOT_EXPERIMENTAL_TORQUE_DEFAULT = TOADPILOT_EXPERIMENTAL_TORQUE_MIN
-TOADPILOT_TORQUE_TRACE_PRE_SAMPLES = 50
-TOADPILOT_TORQUE_TRACE_MAX_SAMPLES = 240
-TOADPILOT_TORQUE_TRACE_PREFIX_SAMPLES = 100
-TOADPILOT_TORQUE_TRACE_TAIL_SECONDS = 0.5
-TOADPILOT_LANE_CENTER_MAX_BASE_ACCEL = 0.65
-TOADPILOT_HIGH_AUTHORITY_BINS = (
+RAGEPILOT_CURVE_ASSIST_START_ACCEL = 0.10
+RAGEPILOT_CURVE_ASSIST_FULL_ACCEL = 0.75
+RAGEPILOT_STRAIGHT_SMOOTH_ENTER_ACCEL = 0.08
+RAGEPILOT_STRAIGHT_SMOOTH_RELEASE_ACCEL = 0.12
+RAGEPILOT_STRAIGHT_SMOOTH_ALPHA = 0.08
+RAGEPILOT_EXPERIMENTAL_TORQUE_MIN = 1500
+RAGEPILOT_EXPERIMENTAL_TORQUE_MAX = 1700
+RAGEPILOT_EXPERIMENTAL_TORQUE_STEP = 25
+RAGEPILOT_EXPERIMENTAL_TORQUE_DEFAULT = RAGEPILOT_EXPERIMENTAL_TORQUE_MIN
+RAGEPILOT_TORQUE_TRACE_PRE_SAMPLES = 50
+RAGEPILOT_TORQUE_TRACE_MAX_SAMPLES = 240
+RAGEPILOT_TORQUE_TRACE_PREFIX_SAMPLES = 100
+RAGEPILOT_TORQUE_TRACE_TAIL_SECONDS = 0.5
+RAGEPILOT_LANE_CENTER_MAX_BASE_ACCEL = 0.65
+RAGEPILOT_HIGH_AUTHORITY_BINS = (
   ("0.50-0.65", 0.50, 0.65),
   ("0.65-0.80", 0.65, 0.80),
   ("0.80-1.00", 0.80, math.nextafter(1.0, math.inf)),
 )
-TOADPILOT_CONFIG_VERSION = 13
+RAGEPILOT_CONFIG_VERSION = 13
 
-TOADPILOT_PROFILES = {
+RAGEPILOT_PROFILES = {
   # Observe keeps the stock controller output unchanged while diagnostics run.
   "observe": SimpleNamespace(entry_assist=0.0, tracking_assist=0.0, rise_alpha=0.0, fall_alpha=0.20,
                              centering_gain=0.0, centering_max_accel=0.0,
@@ -118,14 +118,14 @@ TOADPILOT_PROFILES = {
 
 @dataclass(frozen=True)
 class ToadPilotConfig:
-  version: int = TOADPILOT_CONFIG_VERSION
+  version: int = RAGEPILOT_CONFIG_VERSION
   enabled: bool = True
   profile: str = "adaptive"
   auto_tune: bool = True
   lane_centering_assist: bool = True
   smooth_lane_transitions: bool = True
   straight_line_smoothing: bool = True
-  experimental_max_torque: int = TOADPILOT_EXPERIMENTAL_TORQUE_DEFAULT
+  experimental_max_torque: int = RAGEPILOT_EXPERIMENTAL_TORQUE_DEFAULT
   improved_stop_and_go: bool = True
   responsive_takeoff: bool = True
   smooth_stop_finish: bool = True
@@ -148,13 +148,13 @@ class ToadPilotConfig:
   telemetry: bool = True
 
 
-DEFAULT_TOADPILOT_CONFIG = ToadPilotConfig()
-FAILSAFE_TOADPILOT_CONFIG = ToadPilotConfig(enabled=False, profile="observe", lane_centering_assist=False,
+DEFAULT_RAGEPILOT_CONFIG = ToadPilotConfig()
+FAILSAFE_RAGEPILOT_CONFIG = ToadPilotConfig(enabled=False, profile="observe", lane_centering_assist=False,
                                             smooth_lane_transitions=False, straight_line_smoothing=False,
                                             improved_stop_and_go=False, automatic_traffic_mode=False,
                                             map_stop_assist=False, responsive_takeoff=False, smooth_stop_finish=False, smooth_braking=False)
-DEFAULT_TOADPILOT_CONFIG_JSON = json.dumps(asdict(DEFAULT_TOADPILOT_CONFIG), sort_keys=True, separators=(",", ":"))
-_CONFIG_FIELDS = set(asdict(DEFAULT_TOADPILOT_CONFIG))
+DEFAULT_RAGEPILOT_CONFIG_JSON = json.dumps(asdict(DEFAULT_RAGEPILOT_CONFIG), sort_keys=True, separators=(",", ":"))
+_CONFIG_FIELDS = set(asdict(DEFAULT_RAGEPILOT_CONFIG))
 _V1_CONFIG_FIELDS = {
   "version", "enabled", "profile", "auto_tune", "curve_assist_in_experimental",
   "smart_saturation_warning", "telemetry",
@@ -172,23 +172,23 @@ _V10_CONFIG_FIELDS = _V9_CONFIG_FIELDS | {"smooth_braking"}
 _V11_CONFIG_FIELDS = _V10_CONFIG_FIELDS | {"live_steering_delay", "modern_longitudinal", "accel_boost", "hill_compensation", "camera_timing_checks"}
 
 
-def normalize_toadpilot_config(data, base=None, partial=False):
+def normalize_ragepilot_config(data, base=None, partial=False):
   if not isinstance(data, dict):
-    raise ValueError("TOADPILOT configuration must be a JSON object.")
+    raise ValueError("RAGEPILOT configuration must be a JSON object.")
 
   unknown = set(data) - _CONFIG_FIELDS
   if unknown:
-    raise ValueError(f"Unknown TOADPILOT setting(s): {', '.join(sorted(unknown))}")
+    raise ValueError(f"Unknown RAGEPILOT setting(s): {', '.join(sorted(unknown))}")
 
-  normalized = asdict(base or DEFAULT_TOADPILOT_CONFIG)
+  normalized = asdict(base or DEFAULT_RAGEPILOT_CONFIG)
   if not partial:
-    normalized = asdict(DEFAULT_TOADPILOT_CONFIG)
+    normalized = asdict(DEFAULT_RAGEPILOT_CONFIG)
   normalized.update(data)
 
-  if type(normalized["version"]) is not int or normalized["version"] != TOADPILOT_CONFIG_VERSION:
-    raise ValueError(f"Unsupported TOADPILOT configuration version: {normalized['version']}")
-  if type(normalized["profile"]) is not str or normalized["profile"] not in TOADPILOT_PROFILES:
-    raise ValueError(f"Unknown TOADPILOT profile: {normalized['profile']}")
+  if type(normalized["version"]) is not int or normalized["version"] != RAGEPILOT_CONFIG_VERSION:
+    raise ValueError(f"Unsupported RAGEPILOT configuration version: {normalized['version']}")
+  if type(normalized["profile"]) is not str or normalized["profile"] not in RAGEPILOT_PROFILES:
+    raise ValueError(f"Unknown RAGEPILOT profile: {normalized['profile']}")
   if type(normalized["takeoff_style"]) is not str or normalized["takeoff_style"] not in ("existing", "planner"):
     raise ValueError("Takeoff style must be existing or planner.")
 
@@ -200,34 +200,34 @@ def normalize_toadpilot_config(data, base=None, partial=False):
                 "live_steering_delay", "modern_longitudinal", "accel_boost", "hill_compensation", "camera_timing_checks", "starpilot_response",
                 "curve_assist_in_experimental", "smart_saturation_warning", "telemetry"):
     if type(normalized[field]) is not bool:
-      raise ValueError(f"TOADPILOT setting '{field}' must be a boolean.")
+      raise ValueError(f"RAGEPILOT setting '{field}' must be a boolean.")
 
   entry_time = normalized["traffic_mode_entry_time"]
   if (isinstance(entry_time, bool) or not isinstance(entry_time, (int, float)) or
       not math.isfinite(entry_time) or not 0.5 <= entry_time <= 30.0):
-    raise ValueError("TOADPILOT Traffic Mode entry time must be from 0.5 to 30 seconds.")
+    raise ValueError("RAGEPILOT Traffic Mode entry time must be from 0.5 to 30 seconds.")
   normalized["traffic_mode_entry_time"] = float(entry_time)
 
   max_speed = normalized["traffic_mode_max_speed_mph"]
   if type(max_speed) is not int or not 5 <= max_speed <= 60:
-    raise ValueError("TOADPILOT Traffic Mode maximum speed must be from 5 to 60 mph.")
+    raise ValueError("RAGEPILOT Traffic Mode maximum speed must be from 5 to 60 mph.")
 
   experimental_max_torque = normalized["experimental_max_torque"]
   if (type(experimental_max_torque) is not int or
-      not TOADPILOT_EXPERIMENTAL_TORQUE_MIN <= experimental_max_torque <= TOADPILOT_EXPERIMENTAL_TORQUE_MAX or
-      (experimental_max_torque - TOADPILOT_EXPERIMENTAL_TORQUE_MIN) % TOADPILOT_EXPERIMENTAL_TORQUE_STEP != 0):
+      not RAGEPILOT_EXPERIMENTAL_TORQUE_MIN <= experimental_max_torque <= RAGEPILOT_EXPERIMENTAL_TORQUE_MAX or
+      (experimental_max_torque - RAGEPILOT_EXPERIMENTAL_TORQUE_MIN) % RAGEPILOT_EXPERIMENTAL_TORQUE_STEP != 0):
     raise ValueError(
-      f"TOADPILOT experimental maximum torque must be an integer from "
-      f"{TOADPILOT_EXPERIMENTAL_TORQUE_MIN} to {TOADPILOT_EXPERIMENTAL_TORQUE_MAX} "
-      f"in {TOADPILOT_EXPERIMENTAL_TORQUE_STEP}-unit steps."
+      f"RAGEPILOT experimental maximum torque must be an integer from "
+      f"{RAGEPILOT_EXPERIMENTAL_TORQUE_MIN} to {RAGEPILOT_EXPERIMENTAL_TORQUE_MAX} "
+      f"in {RAGEPILOT_EXPERIMENTAL_TORQUE_STEP}-unit steps."
     )
 
   return ToadPilotConfig(**normalized)
 
 
-def decode_toadpilot_config(raw):
+def decode_ragepilot_config(raw):
   if raw is None:
-    return DEFAULT_TOADPILOT_CONFIG
+    return DEFAULT_RAGEPILOT_CONFIG
   try:
     if isinstance(raw, bytes):
       raw = raw.decode("utf-8")
@@ -236,104 +236,104 @@ def decode_toadpilot_config(raw):
       source_version = data["version"]
       if data["version"] == 1:
         if set(data) != _V1_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 1 configuration.")
+          raise ValueError("Malformed RAGEPILOT version 1 configuration.")
         data = {
           **data,
-          "version": TOADPILOT_CONFIG_VERSION,
+          "version": RAGEPILOT_CONFIG_VERSION,
           "enabled": True,
           "profile": "adaptive",
           "lane_centering_assist": True,
           "smooth_lane_transitions": True,
           "straight_line_smoothing": True,
-          "experimental_max_torque": TOADPILOT_EXPERIMENTAL_TORQUE_DEFAULT,
+          "experimental_max_torque": RAGEPILOT_EXPERIMENTAL_TORQUE_DEFAULT,
           "improved_stop_and_go": True,
           "automatic_traffic_mode": True,
           "map_stop_assist": True,
         }
       elif data["version"] == 2:
         if set(data) != _V2_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 2 configuration.")
+          raise ValueError("Malformed RAGEPILOT version 2 configuration.")
         data = {
           **data,
-          "version": TOADPILOT_CONFIG_VERSION,
+          "version": RAGEPILOT_CONFIG_VERSION,
           "smooth_lane_transitions": True,
           "straight_line_smoothing": True,
-          "experimental_max_torque": TOADPILOT_EXPERIMENTAL_TORQUE_DEFAULT,
+          "experimental_max_torque": RAGEPILOT_EXPERIMENTAL_TORQUE_DEFAULT,
           "improved_stop_and_go": True,
           "automatic_traffic_mode": True,
           "map_stop_assist": True,
         }
       elif data["version"] == 3:
         if set(data) != _V3_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 3 configuration.")
+          raise ValueError("Malformed RAGEPILOT version 3 configuration.")
         data = {
           **data,
-          "version": TOADPILOT_CONFIG_VERSION,
+          "version": RAGEPILOT_CONFIG_VERSION,
           "straight_line_smoothing": True,
-          "experimental_max_torque": TOADPILOT_EXPERIMENTAL_TORQUE_DEFAULT,
+          "experimental_max_torque": RAGEPILOT_EXPERIMENTAL_TORQUE_DEFAULT,
           "improved_stop_and_go": True,
           "automatic_traffic_mode": True,
           "map_stop_assist": True,
         }
       elif data["version"] == 4:
         if set(data) != _V4_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 4 configuration.")
+          raise ValueError("Malformed RAGEPILOT version 4 configuration.")
         data = {
           **data,
-          "version": TOADPILOT_CONFIG_VERSION,
+          "version": RAGEPILOT_CONFIG_VERSION,
           "straight_line_smoothing": True,
-          "experimental_max_torque": TOADPILOT_EXPERIMENTAL_TORQUE_DEFAULT,
+          "experimental_max_torque": RAGEPILOT_EXPERIMENTAL_TORQUE_DEFAULT,
           "automatic_traffic_mode": True,
           "map_stop_assist": True,
         }
       elif data["version"] == 5:
         if set(data) != _V5_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 5 configuration.")
+          raise ValueError("Malformed RAGEPILOT version 5 configuration.")
         data = {
           **data,
-          "version": TOADPILOT_CONFIG_VERSION,
-          "experimental_max_torque": TOADPILOT_EXPERIMENTAL_TORQUE_DEFAULT,
+          "version": RAGEPILOT_CONFIG_VERSION,
+          "experimental_max_torque": RAGEPILOT_EXPERIMENTAL_TORQUE_DEFAULT,
           "automatic_traffic_mode": True,
           "map_stop_assist": True,
         }
       elif data["version"] == 6:
         if set(data) != _V6_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 6 configuration.")
+          raise ValueError("Malformed RAGEPILOT version 6 configuration.")
         data = {
           **data,
-          "version": TOADPILOT_CONFIG_VERSION,
+          "version": RAGEPILOT_CONFIG_VERSION,
           "automatic_traffic_mode": True,
           "map_stop_assist": True,
         }
       elif data["version"] == 7:
         if set(data) != _V7_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 7 configuration.")
+          raise ValueError("Malformed RAGEPILOT version 7 configuration.")
         data = {
           **data,
-          "version": TOADPILOT_CONFIG_VERSION,
+          "version": RAGEPILOT_CONFIG_VERSION,
           "traffic_mode_entry_time": 1.0,
           "traffic_mode_max_speed_mph": 30,
         }
       elif data["version"] == 8:
         if set(data) != _V8_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 8 configuration.")
-        data = {**data, "version": TOADPILOT_CONFIG_VERSION}
+          raise ValueError("Malformed RAGEPILOT version 8 configuration.")
+        data = {**data, "version": RAGEPILOT_CONFIG_VERSION}
       elif source_version == 9:
         if set(data) != _V9_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 9 configuration.")
-        data = {**data, "version": TOADPILOT_CONFIG_VERSION}
+          raise ValueError("Malformed RAGEPILOT version 9 configuration.")
+        data = {**data, "version": RAGEPILOT_CONFIG_VERSION}
       elif source_version == 10:
         if set(data) != _V10_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 10 configuration.")
-        data = {**data, "version": TOADPILOT_CONFIG_VERSION}
+          raise ValueError("Malformed RAGEPILOT version 10 configuration.")
+        data = {**data, "version": RAGEPILOT_CONFIG_VERSION}
       elif source_version == 11:
         if set(data) != _V11_CONFIG_FIELDS:
-          raise ValueError("Malformed TOADPILOT version 11 configuration.")
-        data = {**data, "version": TOADPILOT_CONFIG_VERSION}
+          raise ValueError("Malformed RAGEPILOT version 11 configuration.")
+        data = {**data, "version": RAGEPILOT_CONFIG_VERSION}
       if source_version == 12 and set(data) != _V11_CONFIG_FIELDS | {"starpilot_response", "takeoff_style"}:
-        raise ValueError("Malformed TOADPILOT version 12 configuration.")
+        raise ValueError("Malformed RAGEPILOT version 12 configuration.")
       if 1 <= source_version <= 12:
-        data.update(version=TOADPILOT_CONFIG_VERSION, matched_lead_prediction=True, pickup_strength="brisk")
+        data.update(version=RAGEPILOT_CONFIG_VERSION, matched_lead_prediction=True, pickup_strength="brisk")
       if 1 <= source_version <= 11:
         data = {**data, "starpilot_response": False, "takeoff_style": "existing"}
       if 1 <= source_version <= 10:
@@ -349,39 +349,39 @@ def decode_toadpilot_config(raw):
       if 1 <= source_version <= 8:
         data = {**data, "responsive_takeoff": True, "smooth_stop_finish": True}
     if not isinstance(data, dict) or set(data) != _CONFIG_FIELDS:
-      raise ValueError("Malformed TOADPILOT configuration.")
-    return normalize_toadpilot_config(data)
+      raise ValueError("Malformed RAGEPILOT configuration.")
+    return normalize_ragepilot_config(data)
   except (TypeError, ValueError, json.JSONDecodeError):
-    return FAILSAFE_TOADPILOT_CONFIG
+    return FAILSAFE_RAGEPILOT_CONFIG
 
 
-def read_toadpilot_config(params=None):
+def read_ragepilot_config(params=None):
   params = params or Params()
-  return decode_toadpilot_config(params.get(TOADPILOT_CONFIG_KEY))
+  return decode_ragepilot_config(params.get(RAGEPILOT_CONFIG_KEY))
 
 
-def write_toadpilot_config(config, params=None):
+def write_ragepilot_config(config, params=None):
   params = params or Params()
   if isinstance(config, dict):
-    config = normalize_toadpilot_config(config)
-  params.put(TOADPILOT_CONFIG_KEY, json.dumps(asdict(config), sort_keys=True, separators=(",", ":")))
+    config = normalize_ragepilot_config(config)
+  params.put(RAGEPILOT_CONFIG_KEY, json.dumps(asdict(config), sort_keys=True, separators=(",", ":")))
   return config
 
 
-def read_toadpilot_steering_response_request(params=None):
+def read_ragepilot_steering_response_request(params=None):
   """Read the persistent, reboot-required research request.
 
   This is deliberately separate from ``ToadPilotConfig`` and the live
   FrogPilot toggle snapshot. Saving the request must never make a controller
   or Panda envelope effective in a running process.
   """
-  return read_toadpilot_steering_response_profile(params) == TOADPILOT_STEERING_RESPONSE_PROFILE
+  return read_ragepilot_steering_response_profile(params) == RAGEPILOT_STEERING_RESPONSE_PROFILE
 
 
-def read_toadpilot_steering_response_profile(params=None):
+def read_ragepilot_steering_response_profile(params=None):
   """Return the stored immutable profile identifier, if it is valid UTF-8."""
   params = params or Params()
-  raw = params.get(TOADPILOT_STEERING_RESPONSE_REQUEST_KEY)
+  raw = params.get(RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY)
   if isinstance(raw, bytes):
     try:
       raw = raw.decode("utf-8")
@@ -390,7 +390,7 @@ def read_toadpilot_steering_response_profile(params=None):
   return raw if isinstance(raw, str) and raw else None
 
 
-def latch_toadpilot_steering_response_request(params=None, environ=None):
+def latch_ragepilot_steering_response_request(params=None, environ=None):
   """Latch an exact persistent request for this manager lifetime.
 
   Fleet writes never update this environment value. Managed processes inherit
@@ -398,22 +398,22 @@ def latch_toadpilot_steering_response_request(params=None, environ=None):
   independent from live FrogPilot toggle refreshes.
   """
   environ = os.environ if environ is None else environ
-  environ.pop(TOADPILOT_STEERING_RESPONSE_LATCH_ENV, None)
-  if read_toadpilot_steering_response_request(params):
-    environ[TOADPILOT_STEERING_RESPONSE_LATCH_ENV] = TOADPILOT_STEERING_RESPONSE_PROFILE
-    return TOADPILOT_STEERING_RESPONSE_PROFILE
+  environ.pop(RAGEPILOT_STEERING_RESPONSE_LATCH_ENV, None)
+  if read_ragepilot_steering_response_request(params):
+    environ[RAGEPILOT_STEERING_RESPONSE_LATCH_ENV] = RAGEPILOT_STEERING_RESPONSE_PROFILE
+    return RAGEPILOT_STEERING_RESPONSE_PROFILE
   return None
 
 
-def read_toadpilot_steering_response_latch(environ=None):
+def read_ragepilot_steering_response_latch(environ=None):
   environ = os.environ if environ is None else environ
   # Bind the acknowledgement to one immutable research profile. A future
   # controller/Panda bundle must use a new profile identifier, so an old saved
   # request can never become effective merely because the software was updated.
-  return environ.get(TOADPILOT_STEERING_RESPONSE_LATCH_ENV) == TOADPILOT_STEERING_RESPONSE_PROFILE
+  return environ.get(RAGEPILOT_STEERING_RESPONSE_LATCH_ENV) == RAGEPILOT_STEERING_RESPONSE_PROFILE
 
 
-def toadpilot_steering_response_panda_matched(params=None):
+def ragepilot_steering_response_panda_matched(params=None):
   """Require the exact Panda image paired with this immutable profile.
 
   The Camry experiment intentionally supports one internal Panda. This strict
@@ -422,56 +422,56 @@ def toadpilot_steering_response_panda_matched(params=None):
   """
   params = params or Params()
   signatures = params.get("PandaSignatures")
-  return type(signatures) is bytes and signatures in TOADPILOT_STEERING_RESPONSE_PANDA_SIGNATURES
+  return type(signatures) is bytes and signatures in RAGEPILOT_STEERING_RESPONSE_PANDA_SIGNATURES
 
 
-def write_toadpilot_steering_response_request(requested, params=None):
+def write_ragepilot_steering_response_request(requested, params=None):
   if type(requested) is not bool:
     raise ValueError("Experimental Camry steering response request must be a boolean.")
   params = params or Params()
   if requested:
-    params.put(TOADPILOT_STEERING_RESPONSE_REQUEST_KEY, TOADPILOT_STEERING_RESPONSE_PROFILE)
+    params.put(RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY, RAGEPILOT_STEERING_RESPONSE_PROFILE)
   else:
-    params.remove(TOADPILOT_STEERING_RESPONSE_REQUEST_KEY)
+    params.remove(RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY)
   return requested
 
 
 def config_from_toggles(toggles):
   try:
-    return normalize_toadpilot_config({
-      "version": TOADPILOT_CONFIG_VERSION,
-      "enabled": getattr(toggles, "toadpilot_enabled"),
-      "profile": getattr(toggles, "toadpilot_profile"),
-      "auto_tune": getattr(toggles, "toadpilot_auto_tune"),
-      "lane_centering_assist": getattr(toggles, "toadpilot_lane_centering_assist"),
-      "smooth_lane_transitions": getattr(toggles, "toadpilot_smooth_lane_transitions"),
-      "straight_line_smoothing": getattr(toggles, "toadpilot_straight_line_smoothing"),
-      "experimental_max_torque": getattr(toggles, "toadpilot_experimental_max_torque"),
-      "improved_stop_and_go": getattr(toggles, "toadpilot_improved_stop_and_go"),
-      "responsive_takeoff": getattr(toggles, "toadpilot_responsive_takeoff", False),
-      "smooth_stop_finish": getattr(toggles, "toadpilot_smooth_stop_finish", False),
-      "smooth_braking": getattr(toggles, "toadpilot_smooth_braking", False),
-      "live_steering_delay": getattr(toggles, "toadpilot_live_steering_delay", False),
-      "modern_longitudinal": getattr(toggles, "toadpilot_modern_longitudinal", False),
-      "accel_boost": getattr(toggles, "toadpilot_accel_boost", False),
-      "pickup_strength": getattr(toggles, "toadpilot_pickup_strength", "brisk"),
-      "matched_lead_prediction": getattr(toggles, "toadpilot_matched_lead_prediction", True),
-      "hill_compensation": getattr(toggles, "toadpilot_hill_compensation", False),
-      "camera_timing_checks": getattr(toggles, "toadpilot_camera_timing_checks", False),
-      "starpilot_response": getattr(toggles, "toadpilot_starpilot_response", False),
-      "takeoff_style": getattr(toggles, "toadpilot_takeoff_style", "existing"),
-      "automatic_traffic_mode": getattr(toggles, "toadpilot_automatic_traffic_mode"),
+    return normalize_ragepilot_config({
+      "version": RAGEPILOT_CONFIG_VERSION,
+      "enabled": getattr(toggles, "ragepilot_enabled"),
+      "profile": getattr(toggles, "ragepilot_profile"),
+      "auto_tune": getattr(toggles, "ragepilot_auto_tune"),
+      "lane_centering_assist": getattr(toggles, "ragepilot_lane_centering_assist"),
+      "smooth_lane_transitions": getattr(toggles, "ragepilot_smooth_lane_transitions"),
+      "straight_line_smoothing": getattr(toggles, "ragepilot_straight_line_smoothing"),
+      "experimental_max_torque": getattr(toggles, "ragepilot_experimental_max_torque"),
+      "improved_stop_and_go": getattr(toggles, "ragepilot_improved_stop_and_go"),
+      "responsive_takeoff": getattr(toggles, "ragepilot_responsive_takeoff", False),
+      "smooth_stop_finish": getattr(toggles, "ragepilot_smooth_stop_finish", False),
+      "smooth_braking": getattr(toggles, "ragepilot_smooth_braking", False),
+      "live_steering_delay": getattr(toggles, "ragepilot_live_steering_delay", False),
+      "modern_longitudinal": getattr(toggles, "ragepilot_modern_longitudinal", False),
+      "accel_boost": getattr(toggles, "ragepilot_accel_boost", False),
+      "pickup_strength": getattr(toggles, "ragepilot_pickup_strength", "brisk"),
+      "matched_lead_prediction": getattr(toggles, "ragepilot_matched_lead_prediction", True),
+      "hill_compensation": getattr(toggles, "ragepilot_hill_compensation", False),
+      "camera_timing_checks": getattr(toggles, "ragepilot_camera_timing_checks", False),
+      "starpilot_response": getattr(toggles, "ragepilot_starpilot_response", False),
+      "takeoff_style": getattr(toggles, "ragepilot_takeoff_style", "existing"),
+      "automatic_traffic_mode": getattr(toggles, "ragepilot_automatic_traffic_mode"),
       # Shared toggle snapshots can briefly lag one schema during a process
       # restart. These two tuning-only additions have conservative defaults.
-      "traffic_mode_entry_time": getattr(toggles, "toadpilot_traffic_mode_entry_time", 1.0),
-      "traffic_mode_max_speed_mph": getattr(toggles, "toadpilot_traffic_mode_max_speed_mph", 30),
-      "map_stop_assist": getattr(toggles, "toadpilot_map_stop_assist"),
-      "curve_assist_in_experimental": getattr(toggles, "toadpilot_curve_assist_in_experimental"),
-      "smart_saturation_warning": getattr(toggles, "toadpilot_smart_saturation_warning"),
-      "telemetry": getattr(toggles, "toadpilot_telemetry"),
+      "traffic_mode_entry_time": getattr(toggles, "ragepilot_traffic_mode_entry_time", 1.0),
+      "traffic_mode_max_speed_mph": getattr(toggles, "ragepilot_traffic_mode_max_speed_mph", 30),
+      "map_stop_assist": getattr(toggles, "ragepilot_map_stop_assist"),
+      "curve_assist_in_experimental": getattr(toggles, "ragepilot_curve_assist_in_experimental"),
+      "smart_saturation_warning": getattr(toggles, "ragepilot_smart_saturation_warning"),
+      "telemetry": getattr(toggles, "ragepilot_telemetry"),
     })
   except (AttributeError, TypeError, ValueError):
-    return FAILSAFE_TOADPILOT_CONFIG
+    return FAILSAFE_RAGEPILOT_CONFIG
 
 
 def read_json_status(key, params=None):
@@ -484,11 +484,11 @@ def read_json_status(key, params=None):
     return {}
 
 
-class ToadPilotTorqueCommandTrace:
+class RagePilotTorqueCommandTrace:
   """Bounded 100 Hz trace preserving first entry and the most recent response."""
 
   def __init__(self):
-    self.prebuffer = deque(maxlen=TOADPILOT_TORQUE_TRACE_PRE_SAMPLES)
+    self.prebuffer = deque(maxlen=RAGEPILOT_TORQUE_TRACE_PRE_SAMPLES)
     self.trace = []
     self.active = False
     self.last_extended_t = None
@@ -496,8 +496,8 @@ class ToadPilotTorqueCommandTrace:
     self.windows = 0
 
   def _append(self, sample):
-    if len(self.trace) >= TOADPILOT_TORQUE_TRACE_MAX_SAMPLES:
-      del self.trace[TOADPILOT_TORQUE_TRACE_PREFIX_SAMPLES]
+    if len(self.trace) >= RAGEPILOT_TORQUE_TRACE_MAX_SAMPLES:
+      del self.trace[RAGEPILOT_TORQUE_TRACE_PREFIX_SAMPLES]
       self.dropped_samples += 1
     self.trace.append(sample)
 
@@ -511,7 +511,7 @@ class ToadPilotTorqueCommandTrace:
       return
 
     sample = {"t": round(t, 3), "output_can": int(round(output_can)), **values}
-    extended = abs(output_can) > TOADPILOT_EXPERIMENTAL_TORQUE_MIN
+    extended = abs(output_can) > RAGEPILOT_EXPERIMENTAL_TORQUE_MIN
     if extended and not self.active:
       for buffered in self.prebuffer:
         self._append(buffered)
@@ -524,7 +524,7 @@ class ToadPilotTorqueCommandTrace:
     if self.active:
       self._append(sample)
       if (not extended and self.last_extended_t is not None and
-          t > self.last_extended_t + TOADPILOT_TORQUE_TRACE_TAIL_SECONDS):
+          t > self.last_extended_t + RAGEPILOT_TORQUE_TRACE_TAIL_SECONDS):
         self.active = False
     else:
       self.prebuffer.append(sample)
@@ -538,7 +538,7 @@ class ToadPilotTorqueCommandTrace:
     }
 
 
-def valid_toadpilot_torque_summary(summary):
+def valid_ragepilot_torque_summary(summary):
   """Validate persistent torque-trial provenance before presenting it as evidence."""
   if not isinstance(summary, dict):
     return False
@@ -550,10 +550,10 @@ def valid_toadpilot_torque_summary(summary):
       isinstance(route_started_at, bool) or not isinstance(route_started_at, (int, float))):
     return False
 
-  if (summary.get("schema_version") != TOADPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION or
-      summary.get("fingerprint") != TOADPILOT_FINGERPRINT or
-      summary.get("steering_response_profile") != TOADPILOT_STEERING_RESPONSE_PROFILE or
-      summary.get("steering_response_build") != TOADPILOT_STEERING_RESPONSE_BUILD or
+  if (summary.get("schema_version") != RAGEPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION or
+      summary.get("fingerprint") != RAGEPILOT_FINGERPRINT or
+      summary.get("steering_response_profile") != RAGEPILOT_STEERING_RESPONSE_PROFILE or
+      summary.get("steering_response_build") != RAGEPILOT_STEERING_RESPONSE_BUILD or
       summary.get("command_semantics") != "controller_command_before_panda_or_eps" or
       summary.get("controller_authorized") is not True or
       type(extended_samples) is not int or extended_samples < 0 or
@@ -576,7 +576,7 @@ def valid_toadpilot_torque_summary(summary):
   return True
 
 
-def validated_toadpilot_command_trace(status, torque_summary):
+def validated_ragepilot_command_trace(status, torque_summary):
   """Return a bounded same-drive controlsd trace, or an empty mapping."""
   if not isinstance(status, dict) or not isinstance(torque_summary, dict):
     return {}
@@ -586,10 +586,10 @@ def validated_toadpilot_command_trace(status, torque_summary):
   dropped = status.get("command_trace_dropped_samples")
   windows = status.get("command_trace_windows")
   if (status.get("schema_version") != 1 or
-      status.get("fingerprint") != TOADPILOT_FINGERPRINT or
+      status.get("fingerprint") != RAGEPILOT_FINGERPRINT or
       status.get("command_semantics") != "controller_output_before_panda_or_eps" or
       status.get("authorized") is not True or
-      not isinstance(trace, list) or len(trace) > TOADPILOT_TORQUE_TRACE_MAX_SAMPLES or
+      not isinstance(trace, list) or len(trace) > RAGEPILOT_TORQUE_TRACE_MAX_SAMPLES or
       type(dropped) is not int or dropped < 0 or type(windows) is not int or windows < 0 or
       isinstance(published_at, bool) or not isinstance(published_at, (int, float)) or
       isinstance(route_started_at, bool) or not isinstance(route_started_at, (int, float)) or
@@ -623,9 +623,9 @@ def validated_toadpilot_command_trace(status, torque_summary):
 
   selected_max_torque = status.get("selected_max_torque")
   if (type(selected_max_torque) is not int or
-      not TOADPILOT_EXPERIMENTAL_TORQUE_MIN <= selected_max_torque <= TOADPILOT_EXPERIMENTAL_TORQUE_MAX or
-      (selected_max_torque - TOADPILOT_EXPERIMENTAL_TORQUE_MIN) % TOADPILOT_EXPERIMENTAL_TORQUE_STEP != 0):
-    selected_max_torque = torque_summary.get("selected_max_torque", TOADPILOT_EXPERIMENTAL_TORQUE_DEFAULT)
+      not RAGEPILOT_EXPERIMENTAL_TORQUE_MIN <= selected_max_torque <= RAGEPILOT_EXPERIMENTAL_TORQUE_MAX or
+      (selected_max_torque - RAGEPILOT_EXPERIMENTAL_TORQUE_MIN) % RAGEPILOT_EXPERIMENTAL_TORQUE_STEP != 0):
+    selected_max_torque = torque_summary.get("selected_max_torque", RAGEPILOT_EXPERIMENTAL_TORQUE_DEFAULT)
 
   return {
     "command_trace": trace,
@@ -638,9 +638,9 @@ def validated_toadpilot_command_trace(status, torque_summary):
   }
 
 
-def journal_toadpilot_torque_trial(summary, journal_dir=TOADPILOT_TORQUE_TRIAL_DIR):
+def journal_ragepilot_torque_trial(summary, journal_dir=RAGEPILOT_TORQUE_TRIAL_DIR):
   """Atomically retain one GPS-free diagnostic artifact per completed trial."""
-  if not valid_toadpilot_torque_summary(summary) or summary.get("route_complete") is not True:
+  if not valid_ragepilot_torque_summary(summary) or summary.get("route_complete") is not True:
     return None
   try:
     os.makedirs(journal_dir, mode=0o700, exist_ok=True)
@@ -668,13 +668,13 @@ def journal_toadpilot_torque_trial(summary, journal_dir=TOADPILOT_TORQUE_TRIAL_D
     return None
 
 
-def persist_toadpilot_torque_last_route(params=None, status_params=None, completed_at_unix=None,
-                                        journal_dir=TOADPILOT_TORQUE_TRIAL_DIR):
+def persist_ragepilot_torque_last_route(params=None, status_params=None, completed_at_unix=None,
+                                        journal_dir=RAGEPILOT_TORQUE_TRIAL_DIR):
   """Synchronously preserve the final validated onroad torque diagnostic."""
   params = params or Params()
   status_params = status_params or Params("/dev/shm/params")
-  summary = read_json_status(TOADPILOT_TORQUE_STATUS_KEY, status_params)
-  if not valid_toadpilot_torque_summary(summary):
+  summary = read_json_status(RAGEPILOT_TORQUE_STATUS_KEY, status_params)
+  if not valid_ragepilot_torque_summary(summary):
     return False
 
   route_has_diagnostic = (summary["extended_output_samples"] > 0 or
@@ -692,25 +692,25 @@ def persist_toadpilot_torque_last_route(params=None, status_params=None, complet
   final_summary["route_complete"] = True
   final_summary["completed_at_unix"] = round(float(completed_at), 3)
   final_summary["summary_source"] = "manager_offroad_transition"
-  steering_status = read_json_status(TOADPILOT_STEERING_STATUS_KEY, status_params)
-  final_summary.update(validated_toadpilot_command_trace(steering_status, final_summary))
-  if not valid_toadpilot_torque_summary(final_summary):
+  steering_status = read_json_status(RAGEPILOT_STEERING_STATUS_KEY, status_params)
+  final_summary.update(validated_ragepilot_command_trace(steering_status, final_summary))
+  if not valid_ragepilot_torque_summary(final_summary):
     return False
-  params.put(TOADPILOT_TORQUE_LAST_ROUTE_KEY,
+  params.put(RAGEPILOT_TORQUE_LAST_ROUTE_KEY,
              json.dumps(final_summary, sort_keys=True, separators=(",", ":")))
-  journal_toadpilot_torque_trial(final_summary, journal_dir)
+  journal_ragepilot_torque_trial(final_summary, journal_dir)
   return True
 
 
-def valid_toadpilot_stop_go_summary(summary):
+def valid_ragepilot_stop_go_summary(summary):
   if not isinstance(summary, dict):
     return False
   published_at = summary.get("published_at_unix")
   route_started_at = summary.get("route_started_at_unix")
   route_complete = summary.get("route_complete")
   event_sequence = summary.get("event_sequence")
-  if (summary.get("schema_version") != TOADPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION or
-      summary.get("fingerprint") != TOADPILOT_FINGERPRINT or
+  if (summary.get("schema_version") != RAGEPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION or
+      summary.get("fingerprint") != RAGEPILOT_FINGERPRINT or
       not isinstance(summary.get("route_id"), str) or not summary["route_id"].strip() or
       type(route_complete) is not bool or type(event_sequence) is not int or event_sequence < 0 or
       isinstance(published_at, bool) or not isinstance(published_at, (int, float)) or
@@ -726,12 +726,12 @@ def valid_toadpilot_stop_go_summary(summary):
   return completed_at is None and summary.get("summary_source") == "controlsd_live"
 
 
-def persist_toadpilot_stop_go_last_route(params=None, status_params=None, completed_at_unix=None):
+def persist_ragepilot_stop_go_last_route(params=None, status_params=None, completed_at_unix=None):
   """Preserve one compact stop/go summary when the device goes offroad."""
   params = params or Params()
   status_params = status_params or Params("/dev/shm/params")
-  summary = read_json_status(TOADPILOT_STOP_GO_STATUS_KEY, status_params)
-  if not valid_toadpilot_stop_go_summary(summary) or summary["event_sequence"] == 0:
+  summary = read_json_status(RAGEPILOT_STOP_GO_STATUS_KEY, status_params)
+  if not valid_ragepilot_stop_go_summary(summary) or summary["event_sequence"] == 0:
     return False
   completed_at = time.time() if completed_at_unix is None else completed_at_unix
   if (isinstance(completed_at, bool) or not isinstance(completed_at, (int, float)) or
@@ -743,9 +743,9 @@ def persist_toadpilot_stop_go_last_route(params=None, status_params=None, comple
     "completed_at_unix": round(float(completed_at), 3),
     "summary_source": "manager_offroad_transition",
   })
-  if not valid_toadpilot_stop_go_summary(final_summary):
+  if not valid_ragepilot_stop_go_summary(final_summary):
     return False
-  params.put(TOADPILOT_STOP_GO_LAST_ROUTE_KEY,
+  params.put(RAGEPILOT_STOP_GO_LAST_ROUTE_KEY,
              json.dumps(final_summary, sort_keys=True, separators=(",", ":")))
   return True
 
@@ -762,17 +762,17 @@ def _new_high_authority_stats():
   }
 
 
-class ToadPilotHighAuthorityObserver:
+class RagePilotHighAuthorityObserver:
   """Observe high steering authority without feeding samples into live tuning."""
 
-  def __init__(self, fingerprint=TOADPILOT_FINGERPRINT):
+  def __init__(self, fingerprint=RAGEPILOT_FINGERPRINT):
     self.fingerprint = fingerprint
     self.candidate_samples = 0
     self.accepted_samples = 0
     self.rejected_samples = 0
     self.direction_stats = {direction: _new_high_authority_stats() for direction in ("left", "right")}
     self.bin_stats = {
-      direction: {name: _new_high_authority_stats() for name, _, _ in TOADPILOT_HIGH_AUTHORITY_BINS}
+      direction: {name: _new_high_authority_stats() for name, _, _ in RAGEPILOT_HIGH_AUTHORITY_BINS}
       for direction in ("left", "right")
     }
 
@@ -825,7 +825,7 @@ class ToadPilotHighAuthorityObserver:
       return False
 
     abs_steer = abs(steer)
-    if abs_steer <= TOADPILOT_HIGH_AUTHORITY_BINS[0][1] or abs_steer >= TOADPILOT_HIGH_AUTHORITY_BINS[-1][2]:
+    if abs_steer <= RAGEPILOT_HIGH_AUTHORITY_BINS[0][1] or abs_steer >= RAGEPILOT_HIGH_AUTHORITY_BINS[-1][2]:
       return False
 
     self.candidate_samples += 1
@@ -834,7 +834,7 @@ class ToadPilotHighAuthorityObserver:
       self.rejected_samples += 1
       return False
 
-    bin_name = next(name for name, lower, upper in TOADPILOT_HIGH_AUTHORITY_BINS if lower <= abs_steer < upper)
+    bin_name = next(name for name, lower, upper in RAGEPILOT_HIGH_AUTHORITY_BINS if lower <= abs_steer < upper)
     direction = "left" if steer > 0.0 else "right"
     self._add(self.direction_stats[direction], abs_steer, abs_lateral_accel)
     self._add(self.bin_stats[direction][bin_name], abs_steer, abs_lateral_accel)
@@ -843,7 +843,7 @@ class ToadPilotHighAuthorityObserver:
 
   def snapshot(self, collecting=True):
     return {
-      "schema_version": TOADPILOT_TUNE_SCHEMA_VERSION,
+      "schema_version": RAGEPILOT_TUNE_SCHEMA_VERSION,
       "observe_only": True,
       "applied_to_tune": False,
       "collecting": bool(collecting),
@@ -864,7 +864,7 @@ class ToadPilotHighAuthorityObserver:
       "bins": {
         direction: {
           name: self._summary(self.bin_stats[direction][name])
-          for name, _, _ in TOADPILOT_HIGH_AUTHORITY_BINS
+          for name, _, _ in RAGEPILOT_HIGH_AUTHORITY_BINS
         }
         for direction in ("left", "right")
       },
@@ -872,7 +872,7 @@ class ToadPilotHighAuthorityObserver:
 
 
 @dataclass(frozen=True)
-class ToadPilotLaneContext:
+class RagePilotLaneContext:
   """Validated model context used by the lane-centering controller."""
 
   valid: bool = False
@@ -907,7 +907,7 @@ def _sample_xy(xy, distance):
   return float(interp(distance, xs, ys))
 
 
-def extract_toadpilot_lane_context(model_data, v_ego, camera_offset=0.04):
+def extract_ragepilot_lane_context(model_data, v_ego, camera_offset=0.04):
   """Extract a fail-closed lane midpoint and model-path agreement signal."""
 
   try:
@@ -918,21 +918,21 @@ def extract_toadpilot_lane_context(model_data, v_ego, camera_offset=0.04):
     speed = float(v_ego)
     camera_offset = float(camera_offset)
   except (AttributeError, TypeError, ValueError):
-    return ToadPilotLaneContext(reason="model_invalid")
+    return RagePilotLaneContext(reason="model_invalid")
 
   if frame_id < 0 or not math.isfinite(speed) or not math.isfinite(camera_offset):
-    return ToadPilotLaneContext(reason="model_invalid", frame_id=frame_id)
+    return RagePilotLaneContext(reason="model_invalid", frame_id=frame_id)
   if len(lane_lines) < 3 or len(lane_probs) < 3 or len(lane_stds) < 3:
-    return ToadPilotLaneContext(reason="lane_data_missing", frame_id=frame_id)
+    return RagePilotLaneContext(reason="lane_data_missing", frame_id=frame_id)
 
   confidence = min(lane_probs[1], lane_probs[2])
   max_std = max(lane_stds[1], lane_stds[2])
   if (not all(math.isfinite(value) and 0.0 <= value <= 1.0 for value in (lane_probs[1], lane_probs[2])) or
-      confidence < TOADPILOT_LANE_PROB_MIN):
-    return ToadPilotLaneContext(reason="lane_confidence_low", frame_id=frame_id, confidence=max(confidence, 0.0))
+      confidence < RAGEPILOT_LANE_PROB_MIN):
+    return RagePilotLaneContext(reason="lane_confidence_low", frame_id=frame_id, confidence=max(confidence, 0.0))
   if (not all(math.isfinite(value) and value >= 0.0 for value in (lane_stds[1], lane_stds[2])) or
-      max_std > TOADPILOT_LANE_STD_MAX):
-    return ToadPilotLaneContext(reason="lane_uncertainty_high", frame_id=frame_id, confidence=confidence)
+      max_std > RAGEPILOT_LANE_STD_MAX):
+    return RagePilotLaneContext(reason="lane_uncertainty_high", frame_id=frame_id, confidence=confidence)
 
   left = _finite_xy(lane_lines[1])
   right = _finite_xy(lane_lines[2])
@@ -941,7 +941,7 @@ def extract_toadpilot_lane_context(model_data, v_ego, camera_offset=0.04):
   except AttributeError:
     position = None
   if left is None or right is None or position is None:
-    return ToadPilotLaneContext(reason="lane_geometry_invalid", frame_id=frame_id, confidence=confidence)
+    return RagePilotLaneContext(reason="lane_geometry_invalid", frame_id=frame_id, confidence=confidence)
 
   near_distances = (0.0, 2.5, 5.0, 7.5, 10.0)
   lookahead = float(clip(max(speed, 0.0) * 0.8, 12.0, 30.0))
@@ -958,11 +958,11 @@ def extract_toadpilot_lane_context(model_data, v_ego, camera_offset=0.04):
     right_far = _sample_xy(right, lookahead)
     path_y = _sample_xy(position, lookahead)
   except (TypeError, ValueError):
-    return ToadPilotLaneContext(reason="lane_range_short", frame_id=frame_id, confidence=confidence,
+    return RagePilotLaneContext(reason="lane_range_short", frame_id=frame_id, confidence=confidence,
                                 lookahead_m=lookahead)
 
-  if any(width < TOADPILOT_LANE_WIDTH_MIN or width > TOADPILOT_LANE_WIDTH_MAX for width in (*widths, right_far - left_far)):
-    return ToadPilotLaneContext(reason="lane_width_invalid", frame_id=frame_id, confidence=confidence,
+  if any(width < RAGEPILOT_LANE_WIDTH_MIN or width > RAGEPILOT_LANE_WIDTH_MAX for width in (*widths, right_far - left_far)):
+    return RagePilotLaneContext(reason="lane_width_invalid", frame_id=frame_id, confidence=confidence,
                                 lookahead_m=lookahead)
 
   # A near-field linear fit is less sensitive to a noisy first lane point. Its
@@ -979,12 +979,12 @@ def extract_toadpilot_lane_context(model_data, v_ego, camera_offset=0.04):
   path_lane_bias = path_y - far_lane_center
   values = (lane_offset, path_lane_bias, path_y, widths[0], lookahead)
   if not all(math.isfinite(value) for value in values):
-    return ToadPilotLaneContext(reason="lane_geometry_invalid", frame_id=frame_id, confidence=confidence)
-  if abs(lane_offset) > TOADPILOT_LANE_OFFSET_MAX_M:
-    return ToadPilotLaneContext(reason="lane_offset_implausible", frame_id=frame_id, confidence=confidence,
+    return RagePilotLaneContext(reason="lane_geometry_invalid", frame_id=frame_id, confidence=confidence)
+  if abs(lane_offset) > RAGEPILOT_LANE_OFFSET_MAX_M:
+    return RagePilotLaneContext(reason="lane_offset_implausible", frame_id=frame_id, confidence=confidence,
                                 lookahead_m=lookahead)
 
-  return ToadPilotLaneContext(
+  return RagePilotLaneContext(
     valid=True,
     reason="valid",
     frame_id=frame_id,
@@ -997,7 +997,7 @@ def extract_toadpilot_lane_context(model_data, v_ego, camera_offset=0.04):
   )
 
 
-def toadpilot_steer_saturated(steer_limited, applied_steer):
+def ragepilot_steer_saturated(steer_limited, applied_steer):
   """Distinguish sustained high-authority limiting from normal Toyota rate limiting."""
   if not steer_limited:
     return False
@@ -1008,7 +1008,7 @@ def toadpilot_steer_saturated(steer_limited, applied_steer):
   return not math.isfinite(steer) or abs(steer) >= 0.80
 
 
-class ToadPilotStraightLineSmoother:
+class RagePilotStraightLineSmoother:
   """Damp tiny alternating model-curvature requests without delaying real curves."""
 
   def __init__(self):
@@ -1043,7 +1043,7 @@ class ToadPilotStraightLineSmoother:
       hard_gate_reason = "lateral_inactive"
     elif not math.isfinite(curvature) or not math.isfinite(speed):
       hard_gate_reason = "input_invalid"
-    elif speed < TOADPILOT_CURVE_ASSIST_MIN_SPEED:
+    elif speed < RAGEPILOT_CURVE_ASSIST_MIN_SPEED:
       hard_gate_reason = "speed_low"
     elif steering_pressed:
       hard_gate_reason = "driver_steering"
@@ -1062,8 +1062,8 @@ class ToadPilotStraightLineSmoother:
       return self.reset(curvature, hard_gate_reason)
 
     lateral_accel = abs(curvature) * speed ** 2
-    threshold = (TOADPILOT_STRAIGHT_SMOOTH_RELEASE_ACCEL if self.active
-                 else TOADPILOT_STRAIGHT_SMOOTH_ENTER_ACCEL)
+    threshold = (RAGEPILOT_STRAIGHT_SMOOTH_RELEASE_ACCEL if self.active
+                 else RAGEPILOT_STRAIGHT_SMOOTH_ENTER_ACCEL)
     if lateral_accel > threshold:
       return self.reset(curvature, "curve")
 
@@ -1071,7 +1071,7 @@ class ToadPilotStraightLineSmoother:
       self.filtered_curvature = curvature
       self.initialized = True
     else:
-      self.filtered_curvature += TOADPILOT_STRAIGHT_SMOOTH_ALPHA * (curvature - self.filtered_curvature)
+      self.filtered_curvature += RAGEPILOT_STRAIGHT_SMOOTH_ALPHA * (curvature - self.filtered_curvature)
     self.active = True
     self.reason = "active"
     return self.filtered_curvature
@@ -1085,7 +1085,7 @@ class ToadPilotStraightLineSmoother:
     }
 
 
-class ToadPilotLaneCentering:
+class RagePilotLaneCentering:
   """Small, confidence-gated curvature trim toward the detected lane center."""
 
   SOFT_CONTEXT_REASONS = frozenset({
@@ -1107,7 +1107,7 @@ class ToadPilotLaneCentering:
     self.soft_gate_clear_filter = False
     self.active = False
     self.gate_reason = "not_started"
-    self.last_context = ToadPilotLaneContext()
+    self.last_context = RagePilotLaneContext()
 
   def reset(self, reason="reset", clear_filter=False):
     self.correction_curvature = 0.0
@@ -1131,7 +1131,7 @@ class ToadPilotLaneCentering:
   def _soft_gate(self, config, reason, speed, clear_filter_on_end=False):
     """Monotonically remove an existing trim during brief soft-evidence gaps."""
     if (not config.smooth_lane_transitions or self.correction_curvature == 0.0 or
-        self.soft_gate_updates >= TOADPILOT_LANE_SOFT_FADE_MAX_UPDATES):
+        self.soft_gate_updates >= RAGEPILOT_LANE_SOFT_FADE_MAX_UPDATES):
       return self._hard_gate(reason, clear_filter=clear_filter_on_end or self.soft_gate_clear_filter)
 
     if self.soft_gate_updates == 0:
@@ -1140,11 +1140,11 @@ class ToadPilotLaneCentering:
     self.soft_gate_updates += 1
     self.active = False
     self.gate_reason = f"fading_{self.soft_gate_reason}"
-    profile = TOADPILOT_PROFILES[config.profile]
+    profile = RAGEPILOT_PROFILES[config.profile]
     self.correction_curvature += profile.centering_fall_alpha * (0.0 - self.correction_curvature)
-    curvature_cap = profile.centering_max_accel / max(speed ** 2, TOADPILOT_LANE_CENTER_CAP_MIN_SPEED ** 2)
+    curvature_cap = profile.centering_max_accel / max(speed ** 2, RAGEPILOT_LANE_CENTER_CAP_MIN_SPEED ** 2)
     self.correction_curvature = float(clip(self.correction_curvature, -curvature_cap, curvature_cap))
-    if (self.soft_gate_updates >= TOADPILOT_LANE_SOFT_FADE_MAX_UPDATES or
+    if (self.soft_gate_updates >= RAGEPILOT_LANE_SOFT_FADE_MAX_UPDATES or
         abs(self.correction_curvature) < 1e-9):
       return self._hard_gate(self.soft_gate_reason or reason, clear_filter=self.soft_gate_clear_filter)
     return self.correction_curvature
@@ -1153,7 +1153,7 @@ class ToadPilotLaneCentering:
              steering_pressed, steering_rate_deg, steer_limited, experimental_mode,
              lane_change_active, blinker_active, a_ego=0.0, brake_pressed=False,
              longitudinal_stopping=False):
-    self.last_context = context if isinstance(context, ToadPilotLaneContext) else ToadPilotLaneContext(reason="model_invalid")
+    self.last_context = context if isinstance(context, RagePilotLaneContext) else RagePilotLaneContext(reason="model_invalid")
     try:
       base_curvature = float(base_desired_curvature)
       speed = float(v_ego)
@@ -1174,13 +1174,13 @@ class ToadPilotLaneCentering:
     if (not math.isfinite(base_curvature) or not math.isfinite(speed) or
         not math.isfinite(longitudinal_accel) or not math.isfinite(steering_rate)):
       return base_curvature + self._hard_gate("input_invalid", clear_filter=True)
-    if speed < TOADPILOT_LANE_CENTER_MIN_SPEED:
+    if speed < RAGEPILOT_LANE_CENTER_MIN_SPEED:
       return base_curvature + self._hard_gate("speed_low", clear_filter=True)
     if brake_pressed:
       return base_curvature + self._hard_gate("brake_pressed", clear_filter=True)
     if longitudinal_stopping:
       return base_curvature + self._hard_gate("longitudinal_stopping", clear_filter=True)
-    if longitudinal_accel < TOADPILOT_ASSIST_MAX_DECEL:
+    if longitudinal_accel < RAGEPILOT_ASSIST_MAX_DECEL:
       return base_curvature + self._hard_gate("decelerating", clear_filter=True)
     if steering_pressed:
       return base_curvature + self._hard_gate("driver_steering", clear_filter=True)
@@ -1196,20 +1196,20 @@ class ToadPilotLaneCentering:
       if self.last_context.reason in self.SOFT_CONTEXT_REASONS:
         return base_curvature + self._soft_gate(config, self.last_context.reason, speed, clear_filter_on_end=True)
       return base_curvature + self._hard_gate(self.last_context.reason, clear_filter=True)
-    if (abs(self.last_context.lane_offset_m) >= TOADPILOT_LANE_CENTER_RELEASE_M and
+    if (abs(self.last_context.lane_offset_m) >= RAGEPILOT_LANE_CENTER_RELEASE_M and
         self.correction_curvature * self.last_context.lane_offset_m < 0.0):
       # Direction changes remain an immediate gate even when soft transition
       # smoothing is enabled. Never fade stale assistance through a reversal.
       return base_curvature + self._hard_gate("direction_reversal", clear_filter=True)
-    if abs(base_curvature * speed ** 2) > TOADPILOT_LANE_CENTER_MAX_BASE_ACCEL:
+    if abs(base_curvature * speed ** 2) > RAGEPILOT_LANE_CENTER_MAX_BASE_ACCEL:
       return base_curvature + self._hard_gate("curve_too_strong")
-    if abs(self.last_context.path_lane_bias_m) > TOADPILOT_LANE_PATH_BIAS_MAX_M:
+    if abs(self.last_context.path_lane_bias_m) > RAGEPILOT_LANE_PATH_BIAS_MAX_M:
       return base_curvature + self._hard_gate("planner_bias")
     base_lateral_accel = base_curvature * speed ** 2
     if (abs(base_lateral_accel) > 0.05 and
         base_lateral_accel * self.last_context.lane_offset_m <= 0.0):
       return base_curvature + self._hard_gate("curve_direction")
-    if (abs(self.last_context.lane_offset_m) >= TOADPILOT_LANE_CENTER_ENTER_M and
+    if (abs(self.last_context.lane_offset_m) >= RAGEPILOT_LANE_CENTER_ENTER_M and
         self.last_context.path_y_m * self.last_context.lane_offset_m <= 0.0):
       return base_curvature + self._soft_gate(config, "planner_direction", speed)
     if self.soft_gate_updates:
@@ -1232,7 +1232,7 @@ class ToadPilotLaneCentering:
       if self.same_frame_updates > 25:
         return base_curvature + self._hard_gate("model_stale", clear_filter=True)
 
-    deadband = TOADPILOT_LANE_CENTER_RELEASE_M if self.active else TOADPILOT_LANE_CENTER_ENTER_M
+    deadband = RAGEPILOT_LANE_CENTER_RELEASE_M if self.active else RAGEPILOT_LANE_CENTER_ENTER_M
     offset_sign = 1 if self.filtered_lane_offset > deadband else -1 if self.filtered_lane_offset < -deadband else 0
     if offset_sign == 0:
       self.candidate_sign = 0
@@ -1248,32 +1248,32 @@ class ToadPilotLaneCentering:
         else:
           self.confirm_samples += 1
 
-      if self.confirm_samples < TOADPILOT_LANE_CENTER_CONFIRM_SAMPLES:
+      if self.confirm_samples < RAGEPILOT_LANE_CENTER_CONFIRM_SAMPLES:
         self.active = False
         self.gate_reason = "confirming"
         target = 0.0
       else:
-        profile = TOADPILOT_PROFILES[config.profile]
-        effective_offset = self.filtered_lane_offset - offset_sign * TOADPILOT_LANE_CENTER_RELEASE_M
+        profile = RAGEPILOT_PROFILES[config.profile]
+        effective_offset = self.filtered_lane_offset - offset_sign * RAGEPILOT_LANE_CENTER_RELEASE_M
         target = profile.centering_gain * 2.0 * effective_offset / self.last_context.lookahead_m ** 2
         # Do not allow the acceleration cap to become progressively larger
         # curvature trim as the car slows. The learner and initial road testing
         # are high-speed biased, so low speed falls back toward the stock plan.
-        curvature_cap = profile.centering_max_accel / max(speed ** 2, TOADPILOT_LANE_CENTER_CAP_MIN_SPEED ** 2)
+        curvature_cap = profile.centering_max_accel / max(speed ** 2, RAGEPILOT_LANE_CENTER_CAP_MIN_SPEED ** 2)
         target = float(clip(target, -curvature_cap, curvature_cap))
         # Avoid the observed hard 27 mph handoff. Launch corrections ramp from
         # zero and remain smaller than the previously validated high-speed trim.
-        target *= float(interp(speed, [TOADPILOT_LANE_CENTER_MIN_SPEED, TOADPILOT_LANE_CENTER_FULL_SPEED],
+        target *= float(interp(speed, [RAGEPILOT_LANE_CENTER_MIN_SPEED, RAGEPILOT_LANE_CENTER_FULL_SPEED],
                                [0.0, 1.0]))
         self.active = True
         self.gate_reason = "active"
 
-    profile = TOADPILOT_PROFILES[config.profile]
+    profile = RAGEPILOT_PROFILES[config.profile]
     if target and self.correction_curvature * target < 0.0:
       self.correction_curvature = 0.0
     alpha = profile.centering_rise_alpha if abs(target) > abs(self.correction_curvature) else profile.centering_fall_alpha
     self.correction_curvature += alpha * (target - self.correction_curvature)
-    curvature_cap = profile.centering_max_accel / max(speed ** 2, TOADPILOT_LANE_CENTER_CAP_MIN_SPEED ** 2)
+    curvature_cap = profile.centering_max_accel / max(speed ** 2, RAGEPILOT_LANE_CENTER_CAP_MIN_SPEED ** 2)
     self.correction_curvature = float(clip(self.correction_curvature, -curvature_cap, curvature_cap))
     return base_curvature + self.correction_curvature
 
@@ -1292,7 +1292,7 @@ class ToadPilotLaneCentering:
     }
 
 
-class ToadPilotLateralAssist:
+class RagePilotLateralAssist:
   """Camry-specific demand shaping inside the stock normalized torque scale."""
 
   def __init__(self):
@@ -1308,7 +1308,7 @@ class ToadPilotLateralAssist:
   def update(self, config, desired_curvature, desired_lateral_accel, actual_lateral_accel,
              steering_pressed, steering_rate_deg, steer_limited, experimental_mode,
              v_ego=20.0, a_ego=0.0, brake_pressed=False, longitudinal_stopping=False):
-    profile = TOADPILOT_PROFILES[config.profile]
+    profile = RAGEPILOT_PROFILES[config.profile]
     try:
       speed = float(v_ego)
       longitudinal_accel = float(a_ego)
@@ -1320,14 +1320,14 @@ class ToadPilotLateralAssist:
 
     direction = 1.0 if desired_lateral_accel > 0.0 else -1.0 if desired_lateral_accel < 0.0 else 0.0
     curve_strength = float(interp(abs(desired_lateral_accel),
-                                  [TOADPILOT_CURVE_ASSIST_START_ACCEL, TOADPILOT_CURVE_ASSIST_FULL_ACCEL],
+                                  [RAGEPILOT_CURVE_ASSIST_START_ACCEL, RAGEPILOT_CURVE_ASSIST_FULL_ACCEL],
                                   [0.0, 1.0]))
     experimental_allowed = not experimental_mode or config.curve_assist_in_experimental
     hard_gate = (not config.enabled or config.profile == "observe" or steering_pressed or steer_limited or
                  abs(steering_rate_deg) >= 75.0 or not experimental_allowed or
                  not math.isfinite(speed) or not math.isfinite(longitudinal_accel) or
-                 speed < TOADPILOT_CURVE_ASSIST_MIN_SPEED or
-                 longitudinal_accel < TOADPILOT_ASSIST_MAX_DECEL or brake_pressed or longitudinal_stopping or
+                 speed < RAGEPILOT_CURVE_ASSIST_MIN_SPEED or
+                 longitudinal_accel < RAGEPILOT_ASSIST_MAX_DECEL or brake_pressed or longitudinal_stopping or
                  curvature_rate * desired_curvature < 0.0 or direction == 0.0 or curve_strength <= 0.0)
     if hard_gate:
       self.reset(desired_curvature)
@@ -1364,4 +1364,4 @@ class ToadPilotLateralAssist:
       "residual_assist": round(self.residual, 6),
       **status,
     }
-    self.status_params.put_nonblocking(TOADPILOT_STATUS_KEY, json.dumps(payload, sort_keys=True, separators=(",", ":")))
+    self.status_params.put_nonblocking(RAGEPILOT_STATUS_KEY, json.dumps(payload, sort_keys=True, separators=(",", ":")))

@@ -164,9 +164,9 @@ def test_geometry_rejects_unreliable_lane_data(kind):
 def enabled_inputs():
   cp=NS(carName='toyota',carFingerprint='TOYOTA_CAMRY_TSS2',lateralTuning=NS(which=lambda:'torque'))
   controller=NS(use_nnff=False,use_nnff_lite=False)
-  toggles=NS(toadpilot_enabled=True,toadpilot_starpilot_response=True,
+  toggles=NS(ragepilot_enabled=True,ragepilot_starpilot_response=True,
              car_model='TOYOTA_CAMRY_TSS2',model='toad-pop-v2',model_version='v11',
-             toadpilot_profile='observe',toadpilot_lane_centering_assist=False)
+             ragepilot_profile='observe',ragepilot_lane_centering_assist=False)
   return cp,controller,toggles
 
 
@@ -191,8 +191,8 @@ def test_recovery_requires_the_supported_steering_configuration(kind):
   elif kind=='pid':cp.lateralTuning.which=lambda:'pid'
   elif kind=='nnff':controller.use_nnff=True
   elif kind=='nnff_lite':controller.use_nnff_lite=True
-  elif kind=='disabled':toggles.toadpilot_enabled=False
-  elif kind=='response_off':toggles.toadpilot_starpilot_response=False
+  elif kind=='disabled':toggles.ragepilot_enabled=False
+  elif kind=='response_off':toggles.ragepilot_starpilot_response=False
   assert not recovery_enabled(cp,controller,toggles)
 
 

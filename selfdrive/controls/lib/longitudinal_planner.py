@@ -23,7 +23,7 @@ from openpilot.selfdrive.frogpilot.controls.lib.auto_traffic_mode import blend_t
 from openpilot.selfdrive.frogpilot.controls.lib.longitudinal_features import (TRAFFIC_GAP_SPEED_RANGE, TRAFFIC_LEAD_MAX_DECEL,
                                                                           TRAFFIC_MOVING_BUFFER, TrafficLeadDeparture,
                                                                           opening_lead_relief, traffic_lead_braking_target)
-from openpilot.selfdrive.frogpilot.toadpilot import TOADPILOT_FINGERPRINT
+from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 from openpilot.selfdrive.toad_modeld.artifact import is_modern_model
 from openpilot.selfdrive.toad_modeld.starpilot_long.lead_behavior import get_tracked_lead_catchup_bias
 from openpilot.selfdrive.toad_modeld.action import combine_longitudinal
@@ -82,8 +82,8 @@ def get_planned_cruise_speed(sm, CP, toggles):
 
 def camry_pickup_allowance(sm, toggles, speed, cruise, angle, now, *, traffic_opening=False):
   """Additional straight-line acceleration budget for a rolling Sport launch."""
-  if not (getattr(toggles, 'toadpilot_responsive_takeoff', False) and
-          getattr(toggles, 'toadpilot_takeoff_style', None) == 'planner' and
+  if not (getattr(toggles, 'ragepilot_responsive_takeoff', False) and
+          getattr(toggles, 'ragepilot_takeoff_style', None) == 'planner' and
           getattr(toggles, 'acceleration_profile', None) == 2 and
           getattr(toggles, 'human_acceleration', False) and not getattr(toggles, 'map_acceleration', True) and
           2. < speed < 11. and speed + 5. < cruise <= 35. and abs(angle) < 6.):
@@ -1309,7 +1309,7 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
-    camry_acc = (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl
+    camry_acc = (getattr(self.CP, 'carFingerprint', None) == RAGEPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl
                  and not (experimental_mode or radarless_model))
     traffic_comfort = traffic_opening = 0.
     self.crawl_coast = 0.
@@ -1394,7 +1394,7 @@ class LongitudinalPlanner:
     fp, controls = sm['frogpilotPlan'], sm['controlsState']
     radar_time = sm.logMonoTime.get('radarState', 0)
     use_moving_profile_gap = (
-      getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and
+      getattr(self.CP, 'carFingerprint', None) == RAGEPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and
       not experimental_mode and not radarless_model and sm['carControl'].longActive and sm.all_checks(['radarState', 'frogpilotPlan']) and
       radar_time > 0 and abs(sm.logMonoTime['modelV2'] - radar_time) <= 200_000_000 and
       not (reset_state or force_slow_decel or fp.forcingStop or fp.redLight or fp.stopSignConfirmed or fp.mapStopActive)
@@ -1402,7 +1402,7 @@ class LongitudinalPlanner:
     traffic_blend = float(np.clip(fp.trafficModeBlend, 0.0, 1.0)) if use_moving_profile_gap and not self.fcw else 0.0
     initial_accel = self.a_desired
     if (self.departure_reference is not None and traffic_blend >= .95 and self.allow_throttle and
-        getattr(frogpilot_toggles, 'toadpilot_improved_stop_and_go', False) is True):
+        getattr(frogpilot_toggles, 'ragepilot_improved_stop_and_go', False) is True):
       initial_accel = self._departure_initial_accel(sm, radar_time, time.monotonic_ns(), self.model_accel_limits[1])
     else:
       self.departure_reference = None
@@ -1488,7 +1488,7 @@ class LongitudinalPlanner:
 
     opening_weight = moving_allowance = surplus = freeway_brake = 0.
     if (traffic_opening > 0. and self.allow_throttle and 0. < self.a_desired < self.model_accel_limits[1]
-        and traffic_braking_target == 0. and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)):
+        and traffic_braking_target == 0. and getattr(frogpilot_toggles, 'ragepilot_responsive_takeoff', False)):
       opening_weight = traffic_opening
     previous = self.freeway_radar
     self.freeway_radar = None
@@ -1558,7 +1558,7 @@ class LongitudinalPlanner:
       # Track that frame separately from the normal one-second pickup logic.
       frame = sm['radarState'].mdMonoTime
       if (fresh and fp.tFollow == 1. and not controls.forceDecel and 0. <= fp.trafficModeBlend <= 1.
-          and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)
+          and getattr(frogpilot_toggles, 'ragepilot_responsive_takeoff', False)
           and 8. <= v_ego <= tracking_speed < 18. and 0 < frame <= now and now - frame <= 150_000_000):
         if (self.mpc.source == 'cruise' and -2. < self.a_desired < -.15 and -2.5 < cs.aEgo < 0.
             and -2. < model.action.desiredAcceleration < 0. and len(model.position.x) == ModelConstants.IDX_N
@@ -1570,7 +1570,7 @@ class LongitudinalPlanner:
       if fresh and mpc_headway == 1.:
         tracks = tuple(freeway_radar_track(lead) for lead in leads)
         if (fp.tFollow == 1. and 0. <= fp.trafficModeBlend < 1. and not controls.forceDecel
-            and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)
+            and getattr(frogpilot_toggles, 'ragepilot_responsive_takeoff', False)
             and len(model.position.x) == ModelConstants.IDX_N and model.position.x[-1] >= 6. * tracking_speed):
           weight = opening_coast_weight(leads, tracking_speed, self.a_desired, cs.aEgo, model.action.desiredAcceleration)
           if weight > 0.:
@@ -1579,7 +1579,7 @@ class LongitudinalPlanner:
               recovery = min(weight, coast[2])
         if (fp.tFollow == 1. and fp.trafficModeBlend == 0. and not sm['frogpilotCarState'].trafficMode
             and -.15 <= cs.aEgo < .8 and not controls.forceDecel and not recovery and not release_weight and not opening_weight
-            and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)
+            and getattr(frogpilot_toggles, 'ragepilot_responsive_takeoff', False)
             and len(model.position.x) == ModelConstants.IDX_N and model.position.x[-1] >= 6. * tracking_speed
             and 0 < frame <= now and now - frame <= 150_000_000):
           strength = gap_recovery_weight(leads, tracking_speed, model.action.desiredAcceleration)
@@ -1609,7 +1609,7 @@ class LongitudinalPlanner:
           pullaway = rolling_pullaway(leads, tracking_speed, self.a_desired, cs.aEgo,
                                       model.action.desiredAcceleration, traffic=True)
           if (not (controls.forceDecel or release_weight or pullaway)
-              and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)):
+              and getattr(frogpilot_toggles, 'ragepilot_responsive_takeoff', False)):
             excess = traffic_surplus_weight(leads, tracking_speed, self.a_desired, cs.aEgo, model.action.desiredAcceleration)
             if paired:
               traffic_pickup = min(excess, prior[7])
@@ -1663,7 +1663,7 @@ class LongitudinalPlanner:
           release_weight = 0.
     if (self.traffic_recovery > 0. and rolling_follow and traffic_blend == 1. and self.allow_throttle
         and traffic_braking_target == 0. and self.model_accel_limits[1] > 0.
-        and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)):
+        and getattr(frogpilot_toggles, 'ragepilot_responsive_takeoff', False)):
       # Advance a rising plan through zero, preserving the current node
       # and all obstacle costs. Do not combine with another history change.
       history = self.mpc.prev_a
@@ -1778,8 +1778,8 @@ class LongitudinalPlanner:
         self.coordinated_output = self.coordinator.update(
           mpc_accel=mpc_accel, mpc_stop=mpc_stop, mpc_source=self.mpc.source, action=sm['modelV2'].action,
           v_ego=v_ego, v_cruise=v_cruise, minimum=self.model_accel_limits[0], maximum=self.model_accel_limits[1],
-          strength=getattr(frogpilot_toggles, 'toadpilot_pickup_strength', 'brisk'),
-          dt=self.dt, boost_enabled=getattr(frogpilot_toggles, 'toadpilot_accel_boost', False) is True,
+          strength=getattr(frogpilot_toggles, 'ragepilot_pickup_strength', 'brisk'),
+          dt=self.dt, boost_enabled=getattr(frogpilot_toggles, 'ragepilot_accel_boost', False) is True,
           enabled=sm['controlsState'].enabled and v_cruise_initialized and not force_slow_decel,
           gas_pressed=sm['carState'].gasPressed, brake_pressed=sm['carState'].brakePressed)
         self.a_desired = self.coordinated_output[0]
@@ -1844,8 +1844,8 @@ class LongitudinalPlanner:
     cs, fp, model = sm['carState'], sm['frogpilotPlan'], sm['modelV2']
     radar_time = sm.logMonoTime.get('radarState', 0)
     creep_allowed = (
-      getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and
-      getattr(frogpilot_toggles, 'toadpilot_improved_stop_and_go', False) is True and not radarless_model and
+      getattr(self.CP, 'carFingerprint', None) == RAGEPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and
+      getattr(frogpilot_toggles, 'ragepilot_improved_stop_and_go', False) is True and not radarless_model and
       plan_send.valid and sm.all_checks(['radarState', 'controlsState']) and
       0 <= plan_send.logMonoTime - radar_time <= TrafficLeadDeparture.MAX_SAMPLE_GAP_NS and
       sm['frogpilotCarState'].trafficMode and fp.trafficModeBlend >= 0.95 and
@@ -1872,7 +1872,7 @@ class LongitudinalPlanner:
       eligible = (cs.standstill and abs(cs.vEgo) < .05 and not cs.steeringPressed and abs(cs.steeringAngleDeg) <= 20.
                   and controls.enabled and not controls.experimentalMode and controls.longControlState == LongCtrlState.pid
                   and controls.personality == log.LongitudinalPersonality.aggressive
-                  and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False) is True
+                  and getattr(frogpilot_toggles, 'ragepilot_responsive_takeoff', False) is True
                   and not (longitudinalPlan.shouldStop or model.action.shouldStop or sm['frogpilotCarState'].forceCoast)
                   and model.action.desiredAcceleration > .05 and abs(model.action.desiredCurvature) <= .004
                   and model.meta.turnDirection == 'none' and sm.all_checks(services)
@@ -1901,7 +1901,7 @@ class LongitudinalPlanner:
 
     # A short-lived switch to cruise can otherwise release a stationary
     # hold even when the next model plan requests stopping again.
-    stationary = (getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and
+    stationary = (getattr(self.CP, 'carFingerprint', None) == RAGEPILOT_FINGERPRINT and
                   self.CP.openpilotLongitudinalControl and getattr(frogpilot_toggles, 'conditional_experimental_mode', False) and
                   controls.enabled and sm['carControl'].longActive and cs.standstill and cs.gearShifter == 'drive' and
                   not (cs.gasPressed or cs.brakePressed or cs.parkingBrake or cs.brakeHoldActive) and
@@ -1917,8 +1917,8 @@ class LongitudinalPlanner:
     # wheels turn. The previous solution may still request acceleration.
     # Keep the stationary hold while both radar and model report a stop.
     if (creep_accel is None and cs.standstill and abs(cs.vEgo) < .05 and
-        getattr(self.CP, 'carFingerprint', None) == TOADPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and
-        getattr(frogpilot_toggles, 'toadpilot_improved_stop_and_go', False) is True and not radarless_model and
+        getattr(self.CP, 'carFingerprint', None) == RAGEPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and
+        getattr(frogpilot_toggles, 'ragepilot_improved_stop_and_go', False) is True and not radarless_model and
         controls.personality == log.LongitudinalPersonality.aggressive and controls.enabled and sm['carControl'].longActive and
         sm['frogpilotCarState'].trafficMode and fp.trafficModeBlend >= .95 and cs.canValid and cs.gearShifter == 'drive' and
         not (cs.brakePressed or cs.gasPressed or cs.brakeHoldActive or cs.parkingBrake) and

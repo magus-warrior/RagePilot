@@ -6,23 +6,23 @@ from unittest.mock import Mock, patch
 
 from openpilot.selfdrive.frogpilot.fleetmanager import helpers
 from openpilot.selfdrive.frogpilot.controls.lib.start_accel_ramp import START_ACCEL_RAMP_PARAM
-from openpilot.selfdrive.frogpilot.toadpilot import (TOADPILOT_CONFIG_KEY, TOADPILOT_CONFIG_VERSION, TOADPILOT_RESET_TUNE_KEY,
-                                                     TOADPILOT_NAVIGATION_STATUS_KEY,
-                                                     TOADPILOT_STEERING_RESPONSE_BUILD,
-                                                     TOADPILOT_STATUS_KEY, TOADPILOT_STEERING_RESPONSE_PROFILE,
-                                                     TOADPILOT_STEERING_RESPONSE_REQUEST_KEY,
-                                                     TOADPILOT_STEERING_STATUS_KEY,
-                                                     TOADPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION,
-                                                     TOADPILOT_STOP_GO_LAST_ROUTE_KEY,
-                                                     TOADPILOT_STOP_GO_STATUS_KEY,
-                                                     TOADPILOT_TORQUE_CHECKPOINT_KEY,
-                                                     TOADPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
-                                                     TOADPILOT_TORQUE_LAST_ROUTE_KEY, TOADPILOT_TORQUE_STATUS_KEY,
-                                                     TOADPILOT_TUNE_STATUS_KEY)
+from openpilot.selfdrive.frogpilot.ragepilot import (RAGEPILOT_CONFIG_KEY, RAGEPILOT_CONFIG_VERSION, RAGEPILOT_RESET_TUNE_KEY,
+                                                     RAGEPILOT_NAVIGATION_STATUS_KEY,
+                                                     RAGEPILOT_STEERING_RESPONSE_BUILD,
+                                                     RAGEPILOT_STATUS_KEY, RAGEPILOT_STEERING_RESPONSE_PROFILE,
+                                                     RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY,
+                                                     RAGEPILOT_STEERING_STATUS_KEY,
+                                                     RAGEPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION,
+                                                     RAGEPILOT_STOP_GO_LAST_ROUTE_KEY,
+                                                     RAGEPILOT_STOP_GO_STATUS_KEY,
+                                                     RAGEPILOT_TORQUE_CHECKPOINT_KEY,
+                                                     RAGEPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
+                                                     RAGEPILOT_TORQUE_LAST_ROUTE_KEY, RAGEPILOT_TORQUE_STATUS_KEY,
+                                                     RAGEPILOT_TUNE_STATUS_KEY)
 
 
 VALID_CONFIG = {
-  "version": TOADPILOT_CONFIG_VERSION,
+  "version": RAGEPILOT_CONFIG_VERSION,
   "enabled": True,
   "profile": "adaptive",
   "auto_tune": True,
@@ -84,18 +84,18 @@ class MemoryParams:
     self.values.pop(key, None)
 
 
-class TestToadPilotFleetStatus(unittest.TestCase):
+class TestRagePilotFleetStatus(unittest.TestCase):
   def test_steering_experiment_reports_pending_until_boot_latch_and_controller_flag_match(self):
-    persistent = MemoryParams({TOADPILOT_STEERING_RESPONSE_REQUEST_KEY: TOADPILOT_STEERING_RESPONSE_PROFILE})
+    persistent = MemoryParams({RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY: RAGEPILOT_STEERING_RESPONSE_PROFILE})
     road_state = {"offroad_confirmed": True}
 
     with patch.object(helpers, "params", persistent), \
-         patch.object(helpers, "read_toadpilot_steering_response_latch", return_value=False):
-      result = helpers._get_toadpilot_steering_experiment(
+         patch.object(helpers, "read_ragepilot_steering_response_latch", return_value=False):
+      result = helpers._get_ragepilot_steering_experiment(
         {"supported": True, "steering_authority_flag": False, "panda_firmware_matched": False}, road_state,
       )
 
-    self.assertEqual(result["profile"], TOADPILOT_STEERING_RESPONSE_PROFILE)
+    self.assertEqual(result["profile"], RAGEPILOT_STEERING_RESPONSE_PROFILE)
     self.assertTrue(result["requested"])
     self.assertFalse(result["boot_latched"])
     self.assertTrue(result["available"])
@@ -106,12 +106,12 @@ class TestToadPilotFleetStatus(unittest.TestCase):
     self.assertEqual(result["state"], "pending_enable")
 
   def test_steering_experiment_effective_requires_supported_vehicle_latch_and_controller_flag(self):
-    persistent = MemoryParams({TOADPILOT_STEERING_RESPONSE_REQUEST_KEY: TOADPILOT_STEERING_RESPONSE_PROFILE})
+    persistent = MemoryParams({RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY: RAGEPILOT_STEERING_RESPONSE_PROFILE})
     road_state = {"offroad_confirmed": False}
 
     with patch.object(helpers, "params", persistent), \
-         patch.object(helpers, "read_toadpilot_steering_response_latch", return_value=True):
-      result = helpers._get_toadpilot_steering_experiment(
+         patch.object(helpers, "read_ragepilot_steering_response_latch", return_value=True):
+      result = helpers._get_ragepilot_steering_experiment(
         {"supported": True, "steering_authority_flag": True, "panda_firmware_matched": True}, road_state,
       )
 
@@ -122,11 +122,11 @@ class TestToadPilotFleetStatus(unittest.TestCase):
     self.assertEqual(result["state"], "effective")
 
   def test_boot_latch_with_old_panda_firmware_fails_closed(self):
-    persistent = MemoryParams({TOADPILOT_STEERING_RESPONSE_REQUEST_KEY: TOADPILOT_STEERING_RESPONSE_PROFILE})
+    persistent = MemoryParams({RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY: RAGEPILOT_STEERING_RESPONSE_PROFILE})
 
     with patch.object(helpers, "params", persistent), \
-         patch.object(helpers, "read_toadpilot_steering_response_latch", return_value=True):
-      result = helpers._get_toadpilot_steering_experiment(
+         patch.object(helpers, "read_ragepilot_steering_response_latch", return_value=True):
+      result = helpers._get_ragepilot_steering_experiment(
         {"supported": True, "steering_authority_flag": False, "panda_firmware_matched": False},
         {"offroad_confirmed": True},
       )
@@ -139,8 +139,8 @@ class TestToadPilotFleetStatus(unittest.TestCase):
     persistent = MemoryParams()
 
     with patch.object(helpers, "params", persistent), \
-         patch.object(helpers, "read_toadpilot_steering_response_latch", return_value=True):
-        result = helpers._get_toadpilot_steering_experiment(
+         patch.object(helpers, "read_ragepilot_steering_response_latch", return_value=True):
+        result = helpers._get_ragepilot_steering_experiment(
           {"supported": True, "steering_authority_flag": True, "panda_firmware_matched": True},
           {"offroad_confirmed": True},
         )
@@ -153,11 +153,11 @@ class TestToadPilotFleetStatus(unittest.TestCase):
 
   def test_old_steering_profile_is_stale_and_never_requested(self):
     old_profile = "camry_tss2_response_research_v1"
-    persistent = MemoryParams({TOADPILOT_STEERING_RESPONSE_REQUEST_KEY: old_profile})
+    persistent = MemoryParams({RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY: old_profile})
 
     with patch.object(helpers, "params", persistent), \
-         patch.object(helpers, "read_toadpilot_steering_response_latch", return_value=False):
-      result = helpers._get_toadpilot_steering_experiment(
+         patch.object(helpers, "read_ragepilot_steering_response_latch", return_value=False):
+      result = helpers._get_ragepilot_steering_experiment(
         {"supported": True, "steering_authority_flag": False, "panda_firmware_matched": False}, {"offroad_confirmed": True},
       )
 
@@ -179,7 +179,7 @@ class TestToadPilotFleetStatus(unittest.TestCase):
       with self.subTest(status=status), \
            patch.object(helpers, "read_json_status", return_value=status.copy()), \
            patch.object(helpers.time, "time", return_value=now):
-        result = helpers._get_toadpilot_status("status")
+        result = helpers._get_ragepilot_status("status")
 
         self.assertIs(result["fresh"], expected_fresh)
         self.assertEqual(result["age_seconds"], expected_age)
@@ -200,7 +200,7 @@ class TestToadPilotFleetStatus(unittest.TestCase):
       with self.subTest(status=status), \
            patch.object(helpers, "read_json_status", return_value=status), \
            patch.object(helpers.time, "time", return_value=1_000.0):
-        result = helpers._get_toadpilot_status("status")
+        result = helpers._get_ragepilot_status("status")
 
         if isinstance(result, dict) and result:
           self.assertIs(result["fresh"], False)
@@ -211,17 +211,17 @@ class TestToadPilotFleetStatus(unittest.TestCase):
   def test_future_status_fails_closed(self):
     with patch.object(helpers, "read_json_status", return_value={"published_at_unix": 1_010.0}), \
          patch.object(helpers.time, "time", return_value=1_000.0):
-      result = helpers._get_toadpilot_status("status")
+      result = helpers._get_ragepilot_status("status")
 
     self.assertIs(result["fresh"], False)
 
   def test_last_torque_route_requires_exact_provenance_and_reports_age(self):
     summary = {
-      "schema_version": TOADPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
+      "schema_version": RAGEPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
       "published_at_unix": 1_010.0,
       "fingerprint": "TOYOTA_CAMRY_TSS2",
-      "steering_response_profile": TOADPILOT_STEERING_RESPONSE_PROFILE,
-      "steering_response_build": TOADPILOT_STEERING_RESPONSE_BUILD,
+      "steering_response_profile": RAGEPILOT_STEERING_RESPONSE_PROFILE,
+      "steering_response_build": RAGEPILOT_STEERING_RESPONSE_BUILD,
       "route_id": "route",
       "route_started_at_unix": 1_000.0,
       "route_complete": True,
@@ -232,28 +232,28 @@ class TestToadPilotFleetStatus(unittest.TestCase):
       "extended_output_samples": 5,
     }
     with patch.object(helpers, "read_json_status", side_effect=lambda key, _: (
-           summary if key == TOADPILOT_TORQUE_LAST_ROUTE_KEY else {})), \
+           summary if key == RAGEPILOT_TORQUE_LAST_ROUTE_KEY else {})), \
          patch.object(helpers.time, "time", return_value=1_020.0):
-      result = helpers._get_toadpilot_last_torque_route()
+      result = helpers._get_ragepilot_last_torque_route()
 
     self.assertTrue(result["provenance_valid"])
     self.assertEqual(result["age_seconds"], 9.0)
 
     with patch.object(helpers, "read_json_status", return_value={**summary, "steering_response_build": "old"}):
-      self.assertEqual(helpers._get_toadpilot_last_torque_route(), {})
+      self.assertEqual(helpers._get_ragepilot_last_torque_route(), {})
 
     future = {**summary, "completed_at_unix": 1_030.0}
     with patch.object(helpers, "read_json_status", side_effect=lambda key, _: (
-           future if key == TOADPILOT_TORQUE_LAST_ROUTE_KEY else {})), \
+           future if key == RAGEPILOT_TORQUE_LAST_ROUTE_KEY else {})), \
          patch.object(helpers.time, "time", return_value=1_020.0):
-      self.assertEqual(helpers._get_toadpilot_last_torque_route(), {})
+      self.assertEqual(helpers._get_ragepilot_last_torque_route(), {})
 
   def test_newer_interrupted_checkpoint_does_not_downgrade_same_completed_route(self):
     common = {
-      "schema_version": TOADPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
+      "schema_version": RAGEPILOT_TORQUE_DIAGNOSTIC_SCHEMA_VERSION,
       "fingerprint": "TOYOTA_CAMRY_TSS2",
-      "steering_response_profile": TOADPILOT_STEERING_RESPONSE_PROFILE,
-      "steering_response_build": TOADPILOT_STEERING_RESPONSE_BUILD,
+      "steering_response_profile": RAGEPILOT_STEERING_RESPONSE_PROFILE,
+      "steering_response_build": RAGEPILOT_STEERING_RESPONSE_BUILD,
       "route_id": "route",
       "route_started_at_unix": 1_000.0,
       "command_semantics": "controller_command_before_panda_or_eps",
@@ -266,18 +266,18 @@ class TestToadPilotFleetStatus(unittest.TestCase):
                        "completed_at_unix": None, "summary_source": "torqued_live"}
 
     def status_for_key(key, _):
-      return completed if key == TOADPILOT_TORQUE_LAST_ROUTE_KEY else late_checkpoint
+      return completed if key == RAGEPILOT_TORQUE_LAST_ROUTE_KEY else late_checkpoint
 
     with patch.object(helpers, "read_json_status", side_effect=status_for_key), \
          patch.object(helpers.time, "time", return_value=1_020.0):
-      result = helpers._get_toadpilot_last_torque_route()
+      result = helpers._get_ragepilot_last_torque_route()
 
     self.assertTrue(result["route_complete"])
     self.assertEqual(result["completed_at_unix"], 1_011.0)
 
   def test_last_stop_go_route_requires_valid_completed_provenance(self):
     summary = {
-      "schema_version": TOADPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION,
+      "schema_version": RAGEPILOT_STOP_GO_DIAGNOSTIC_SCHEMA_VERSION,
       "published_at_unix": 1_010.0,
       "route_started_at_unix": 1_000.0,
       "route_id": "route",
@@ -290,54 +290,54 @@ class TestToadPilotFleetStatus(unittest.TestCase):
     }
     with patch.object(helpers, "read_json_status", return_value=summary), \
          patch.object(helpers.time, "time", return_value=1_020.0):
-      result = helpers._get_toadpilot_last_stop_go_route()
+      result = helpers._get_ragepilot_last_stop_go_route()
     self.assertTrue(result["provenance_valid"])
     self.assertEqual(result["age_seconds"], 9.0)
 
     with patch.object(helpers, "read_json_status", return_value={**summary, "summary_source": "controlsd_live"}):
-      self.assertEqual(helpers._get_toadpilot_last_stop_go_route(), {})
+      self.assertEqual(helpers._get_ragepilot_last_stop_go_route(), {})
 
 
-class TestToadPilotFleetMutations(unittest.TestCase):
+class TestRagePilotFleetMutations(unittest.TestCase):
   def test_parked_driving_preferences_preserve_saved_choices(self):
     persistent = MemoryParams({"IsOffroad": True})
     memory = MemoryParams()
     with patch.object(helpers, "params", persistent), patch.object(helpers, "params_memory", memory), \
-         patch.object(helpers, "update_frogpilot_toggles"), patch.object(helpers, "get_toadpilot_state"):
-      helpers.set_toadpilot_config({**VALID_CONFIG, "profile": "full", "starpilot_response": True})
+         patch.object(helpers, "update_frogpilot_toggles"), patch.object(helpers, "get_ragepilot_state"):
+      helpers.set_ragepilot_config({**VALID_CONFIG, "profile": "full", "starpilot_response": True})
       for strength in ("gentle", "brisk"):
         helpers.set_driving_preferences({"pickup": strength})
-        saved = helpers.read_toadpilot_config(persistent)
+        saved = helpers.read_ragepilot_config(persistent)
         self.assertTrue(saved.accel_boost and saved.modern_longitudinal)
         self.assertEqual(saved.pickup_strength, strength)
       helpers.set_driving_preferences({"matched_lead_prediction": False})
       helpers.set_driving_preferences({"pickup": "off"})
-      saved = helpers.read_toadpilot_config(persistent)
+      saved = helpers.read_ragepilot_config(persistent)
       self.assertFalse(saved.accel_boost or saved.matched_lead_prediction)
       self.assertTrue(saved.starpilot_response)
       self.assertEqual(saved.profile, "full")
-      helpers.set_toadpilot_config({k: 12 if k == "version" else v for k, v in VALID_CONFIG.items()
+      helpers.set_ragepilot_config({k: 12 if k == "version" else v for k, v in VALID_CONFIG.items()
                                   if k not in ("pickup_strength", "matched_lead_prediction")})
-      self.assertFalse(helpers.read_toadpilot_config(persistent).matched_lead_prediction)
+      self.assertFalse(helpers.read_ragepilot_config(persistent).matched_lead_prediction)
       for invalid in ({"pickup": "maximum"}, {"matched_lead_prediction": 1}, {"profile": "observe"}):
         with self.assertRaises(ValueError):
           helpers.set_driving_preferences(invalid)
       memory.values["IsOnroad"] = True
       with self.assertRaisesRegex(ValueError, "offroad"):
         helpers.set_driving_preferences({"pickup": "brisk"})
-      self.assertFalse(helpers.read_toadpilot_config(persistent).accel_boost)
+      self.assertFalse(helpers.read_ragepilot_config(persistent).accel_boost)
 
   def test_takeoff_selector_only_changes_the_style(self):
     persistent = MemoryParams({"IsOffroad": True, START_ACCEL_RAMP_PARAM: b"0.65"})
     memory = MemoryParams()
     with patch.object(helpers, "params", persistent), patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles"):
-      initial = helpers.set_toadpilot_config({**VALID_CONFIG, "modern_longitudinal": True, "accel_boost": True,
+      initial = helpers.set_ragepilot_config({**VALID_CONFIG, "modern_longitudinal": True, "accel_boost": True,
                                               "pickup_strength": "gentle", "takeoff_style": "planner"})
       for style in ("existing", "planner"):
         saved = helpers.set_driving_preferences({"takeoff_style": style})
         self.assertEqual(saved["config"], {**initial["config"], "takeoff_style": style})
-        self.assertEqual(helpers.get_toadpilot_state()["config"], saved["config"])
+        self.assertEqual(helpers.get_ragepilot_state()["config"], saved["config"])
         self.assertEqual(saved["saved_launch_boost"], 0.65)
         self.assertEqual(persistent.get(START_ACCEL_RAMP_PARAM), b"0.65")
       with self.assertRaises(ValueError):
@@ -345,7 +345,7 @@ class TestToadPilotFleetMutations(unittest.TestCase):
       memory.values["IsOnroad"] = True
       with self.assertRaisesRegex(ValueError, "offroad"):
         helpers.set_driving_preferences({"takeoff_style": "existing"})
-      self.assertEqual(helpers.read_toadpilot_config(persistent).takeoff_style, "planner")
+      self.assertEqual(helpers.read_ragepilot_config(persistent).takeoff_style, "planner")
 
   def test_steering_experiment_request_is_default_off_and_can_only_change_offroad(self):
     requested = {**VALID_CONFIG, "experimental_steering_response_requested": True}
@@ -356,7 +356,7 @@ class TestToadPilotFleetMutations(unittest.TestCase):
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles") as toggles_updated:
       with self.assertRaisesRegex(ValueError, "confirmed offroad"):
-        helpers.set_toadpilot_config(requested)
+        helpers.set_ragepilot_config(requested)
 
     self.assertEqual(persistent.put_calls, [])
     toggles_updated.assert_not_called()
@@ -369,28 +369,28 @@ class TestToadPilotFleetMutations(unittest.TestCase):
     with patch.object(helpers, "params", persistent), \
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles") as toggles_updated, \
-         patch.object(helpers, "get_toadpilot_state", return_value={"state": "saved"}):
-      result = helpers.set_toadpilot_config(requested)
+         patch.object(helpers, "get_ragepilot_state", return_value={"state": "saved"}):
+      result = helpers.set_ragepilot_config(requested)
 
-    self.assertEqual(persistent.values[TOADPILOT_STEERING_RESPONSE_REQUEST_KEY], TOADPILOT_STEERING_RESPONSE_PROFILE)
+    self.assertEqual(persistent.values[RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY], RAGEPILOT_STEERING_RESPONSE_PROFILE)
     self.assertNotIn("experimental_steering_response_requested",
-                     json.loads(persistent.values[TOADPILOT_CONFIG_KEY]))
+                     json.loads(persistent.values[RAGEPILOT_CONFIG_KEY]))
     self.assertEqual(result, {"state": "saved"})
     toggles_updated.assert_called_once_with()
 
   def test_explicit_off_request_clears_stale_profile_only_when_confirmed_offroad(self):
     requested = {**VALID_CONFIG, "experimental_steering_response_requested": False}
     old_profile = "camry_tss2_response_research_v1"
-    persistent = MemoryParams({"IsOffroad": True, TOADPILOT_STEERING_RESPONSE_REQUEST_KEY: old_profile})
+    persistent = MemoryParams({"IsOffroad": True, RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY: old_profile})
     memory = MemoryParams()
 
     with patch.object(helpers, "params", persistent), \
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles") as toggles_updated, \
-         patch.object(helpers, "get_toadpilot_state", return_value={"state": "saved"}):
-      helpers.set_toadpilot_config(requested)
+         patch.object(helpers, "get_ragepilot_state", return_value={"state": "saved"}):
+      helpers.set_ragepilot_config(requested)
 
-    self.assertNotIn(TOADPILOT_STEERING_RESPONSE_REQUEST_KEY, persistent.values)
+    self.assertNotIn(RAGEPILOT_STEERING_RESPONSE_REQUEST_KEY, persistent.values)
     toggles_updated.assert_called_once_with()
 
   def test_steering_experiment_request_rejects_non_boolean_before_writes(self):
@@ -402,7 +402,7 @@ class TestToadPilotFleetMutations(unittest.TestCase):
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles") as toggles_updated:
       with self.assertRaisesRegex(ValueError, "must be a boolean"):
-        helpers.set_toadpilot_config(requested)
+        helpers.set_ragepilot_config(requested)
 
     self.assertEqual(persistent.put_calls, [])
     toggles_updated.assert_not_called()
@@ -429,10 +429,10 @@ class TestToadPilotFleetMutations(unittest.TestCase):
     with patch.object(helpers, "params", persistent), \
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles"), \
-         patch.object(helpers, "get_toadpilot_state", return_value={"state": "saved"}):
-      helpers.set_toadpilot_config(requested)
+         patch.object(helpers, "get_ragepilot_state", return_value={"state": "saved"}):
+      helpers.set_ragepilot_config(requested)
 
-    self.assertEqual(json.loads(persistent.values[TOADPILOT_CONFIG_KEY]), requested)
+    self.assertEqual(json.loads(persistent.values[RAGEPILOT_CONFIG_KEY]), requested)
 
   def test_config_requires_smooth_transition_choice_before_write(self):
     requested = dict(VALID_CONFIG)
@@ -444,7 +444,7 @@ class TestToadPilotFleetMutations(unittest.TestCase):
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles") as toggles_updated:
       with self.assertRaisesRegex(ValueError, "smooth_lane_transitions"):
-        helpers.set_toadpilot_config(requested)
+        helpers.set_ragepilot_config(requested)
 
     self.assertEqual(persistent.put_calls, [])
     toggles_updated.assert_not_called()
@@ -459,7 +459,7 @@ class TestToadPilotFleetMutations(unittest.TestCase):
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles") as toggles_updated:
       with self.assertRaisesRegex(ValueError, "improved_stop_and_go"):
-        helpers.set_toadpilot_config(requested)
+        helpers.set_ragepilot_config(requested)
 
     self.assertEqual(persistent.put_calls, [])
     toggles_updated.assert_not_called()
@@ -474,7 +474,7 @@ class TestToadPilotFleetMutations(unittest.TestCase):
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles") as toggles_updated:
       with self.assertRaisesRegex(ValueError, "straight_line_smoothing"):
-        helpers.set_toadpilot_config(requested)
+        helpers.set_ragepilot_config(requested)
 
     self.assertEqual(persistent.put_calls, [])
     toggles_updated.assert_not_called()
@@ -489,7 +489,7 @@ class TestToadPilotFleetMutations(unittest.TestCase):
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles") as toggles_updated:
       with self.assertRaisesRegex(ValueError, "experimental_max_torque"):
-        helpers.set_toadpilot_config(requested)
+        helpers.set_ragepilot_config(requested)
 
     self.assertEqual(persistent.put_calls, [])
     toggles_updated.assert_not_called()
@@ -503,7 +503,7 @@ class TestToadPilotFleetMutations(unittest.TestCase):
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles", toggles_updated):
       with self.assertRaisesRegex(ValueError, "offroad"):
-        helpers.set_toadpilot_config(VALID_CONFIG)
+        helpers.set_ragepilot_config(VALID_CONFIG)
 
     self.assertEqual(persistent.put_calls, [])
     self.assertEqual(persistent.remove_calls, [])
@@ -516,11 +516,11 @@ class TestToadPilotFleetMutations(unittest.TestCase):
     with patch.object(helpers, "params", persistent), \
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles") as toggles_updated, \
-         patch.object(helpers, "get_toadpilot_state", return_value={"state": "saved"}):
-      result = helpers.set_toadpilot_config(VALID_CONFIG)
+         patch.object(helpers, "get_ragepilot_state", return_value={"state": "saved"}):
+      result = helpers.set_ragepilot_config(VALID_CONFIG)
 
-    self.assertIn(TOADPILOT_CONFIG_KEY, persistent.values)
-    self.assertEqual(json.loads(persistent.values[TOADPILOT_CONFIG_KEY]), VALID_CONFIG)
+    self.assertIn(RAGEPILOT_CONFIG_KEY, persistent.values)
+    self.assertEqual(json.loads(persistent.values[RAGEPILOT_CONFIG_KEY]), VALID_CONFIG)
     self.assertEqual(result, {"state": "saved"})
     toggles_updated.assert_called_once_with()
 
@@ -537,7 +537,7 @@ class TestToadPilotFleetMutations(unittest.TestCase):
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles") as toggles_updated:
       with self.assertRaisesRegex(ValueError, "offroad"):
-        helpers.set_toadpilot_config(VALID_CONFIG)
+        helpers.set_ragepilot_config(VALID_CONFIG)
 
     self.assertEqual(persistent.put_calls, [])
     toggles_updated.assert_not_called()
@@ -546,15 +546,15 @@ class TestToadPilotFleetMutations(unittest.TestCase):
     persistent = MemoryParams({"LiveTorqueParameters": b"cached"})
     memory = MemoryParams({
       "IsOnroad": True,
-      TOADPILOT_STATUS_KEY: b"runtime",
-      TOADPILOT_TORQUE_STATUS_KEY: b"torque",
-      TOADPILOT_TUNE_STATUS_KEY: b"tune",
+      RAGEPILOT_STATUS_KEY: b"runtime",
+      RAGEPILOT_TORQUE_STATUS_KEY: b"torque",
+      RAGEPILOT_TUNE_STATUS_KEY: b"tune",
     })
 
     with patch.object(helpers, "params", persistent), \
          patch.object(helpers, "params_memory", memory):
       with self.assertRaisesRegex(ValueError, "offroad"):
-        helpers.reset_toadpilot_tune()
+        helpers.reset_ragepilot_tune()
 
     self.assertEqual(persistent.put_calls, [])
     self.assertEqual(persistent.remove_calls, [])
@@ -563,13 +563,13 @@ class TestToadPilotFleetMutations(unittest.TestCase):
   def test_reset_still_requires_confirmed_offroad_when_vehicle_state_is_unknown(self):
     persistent = MemoryParams({"LiveTorqueParameters": b"cached"})
     memory = MemoryParams({
-      TOADPILOT_STATUS_KEY: b"runtime",
-      TOADPILOT_TUNE_STATUS_KEY: b"tune",
+      RAGEPILOT_STATUS_KEY: b"runtime",
+      RAGEPILOT_TUNE_STATUS_KEY: b"tune",
     })
 
     with patch.object(helpers, "params", persistent), patch.object(helpers, "params_memory", memory):
       with self.assertRaisesRegex(ValueError, "confirmed offroad"):
-        helpers.reset_toadpilot_tune()
+        helpers.reset_ragepilot_tune()
 
     self.assertEqual(persistent.put_calls, [])
     self.assertEqual(persistent.remove_calls, [])
@@ -577,27 +577,27 @@ class TestToadPilotFleetMutations(unittest.TestCase):
 
   def test_offroad_reset_clears_cache_and_status_and_queues_reset(self):
     persistent = MemoryParams({"IsOffroad": True, "LiveTorqueParameters": b"cached",
-                               TOADPILOT_TORQUE_CHECKPOINT_KEY: b"checkpoint",
-                               TOADPILOT_TORQUE_LAST_ROUTE_KEY: b"summary"})
+                               RAGEPILOT_TORQUE_CHECKPOINT_KEY: b"checkpoint",
+                               RAGEPILOT_TORQUE_LAST_ROUTE_KEY: b"summary"})
     memory = MemoryParams({
       "IsOnroad": False,
-      TOADPILOT_STATUS_KEY: b"runtime",
-      TOADPILOT_TORQUE_STATUS_KEY: b"torque",
-      TOADPILOT_TUNE_STATUS_KEY: b"tune",
+      RAGEPILOT_STATUS_KEY: b"runtime",
+      RAGEPILOT_TORQUE_STATUS_KEY: b"torque",
+      RAGEPILOT_TUNE_STATUS_KEY: b"tune",
     })
 
     with patch.object(helpers, "params", persistent), \
          patch.object(helpers, "params_memory", memory), \
-         patch.object(helpers, "get_toadpilot_state", return_value={"state": "fresh"}):
-      result = helpers.reset_toadpilot_tune()
+         patch.object(helpers, "get_ragepilot_state", return_value={"state": "fresh"}):
+      result = helpers.reset_ragepilot_tune()
 
     self.assertNotIn("LiveTorqueParameters", persistent.values)
-    self.assertNotIn(TOADPILOT_TORQUE_CHECKPOINT_KEY, persistent.values)
-    self.assertNotIn(TOADPILOT_TORQUE_LAST_ROUTE_KEY, persistent.values)
-    self.assertIs(persistent.values[TOADPILOT_RESET_TUNE_KEY], True)
-    self.assertNotIn(TOADPILOT_STATUS_KEY, memory.values)
-    self.assertNotIn(TOADPILOT_TORQUE_STATUS_KEY, memory.values)
-    self.assertNotIn(TOADPILOT_TUNE_STATUS_KEY, memory.values)
+    self.assertNotIn(RAGEPILOT_TORQUE_CHECKPOINT_KEY, persistent.values)
+    self.assertNotIn(RAGEPILOT_TORQUE_LAST_ROUTE_KEY, persistent.values)
+    self.assertIs(persistent.values[RAGEPILOT_RESET_TUNE_KEY], True)
+    self.assertNotIn(RAGEPILOT_STATUS_KEY, memory.values)
+    self.assertNotIn(RAGEPILOT_TORQUE_STATUS_KEY, memory.values)
+    self.assertNotIn(RAGEPILOT_TUNE_STATUS_KEY, memory.values)
     self.assertEqual(result["state"], {"state": "fresh"})
 
   def test_disabling_config_or_telemetry_clears_status(self):
@@ -611,43 +611,43 @@ class TestToadPilotFleetMutations(unittest.TestCase):
         persistent = MemoryParams({"IsOffroad": True})
         memory = MemoryParams({
           "IsOnroad": False,
-          TOADPILOT_STATUS_KEY: b"runtime",
-          TOADPILOT_STEERING_STATUS_KEY: b"steering",
-          TOADPILOT_STOP_GO_STATUS_KEY: b"stop_go",
-          TOADPILOT_TUNE_STATUS_KEY: b"tune",
+          RAGEPILOT_STATUS_KEY: b"runtime",
+          RAGEPILOT_STEERING_STATUS_KEY: b"steering",
+          RAGEPILOT_STOP_GO_STATUS_KEY: b"stop_go",
+          RAGEPILOT_TUNE_STATUS_KEY: b"tune",
         })
 
         with patch.object(helpers, "params", persistent), \
              patch.object(helpers, "params_memory", memory), \
              patch.object(helpers, "update_frogpilot_toggles"), \
-             patch.object(helpers, "get_toadpilot_state", return_value={"state": "fresh"}):
-          helpers.set_toadpilot_config(config)
+             patch.object(helpers, "get_ragepilot_state", return_value={"state": "fresh"}):
+          helpers.set_ragepilot_config(config)
 
-        self.assertIn(TOADPILOT_CONFIG_KEY, persistent.values)
-        self.assertNotIn(TOADPILOT_STATUS_KEY, memory.values)
-        self.assertNotIn(TOADPILOT_STEERING_STATUS_KEY, memory.values)
-        self.assertNotIn(TOADPILOT_STOP_GO_STATUS_KEY, memory.values)
-        self.assertNotIn(TOADPILOT_TUNE_STATUS_KEY, memory.values)
+        self.assertIn(RAGEPILOT_CONFIG_KEY, persistent.values)
+        self.assertNotIn(RAGEPILOT_STATUS_KEY, memory.values)
+        self.assertNotIn(RAGEPILOT_STEERING_STATUS_KEY, memory.values)
+        self.assertNotIn(RAGEPILOT_STOP_GO_STATUS_KEY, memory.values)
+        self.assertNotIn(RAGEPILOT_TUNE_STATUS_KEY, memory.values)
 
   def test_enabled_telemetry_preserves_current_status(self):
     persistent = MemoryParams({"IsOffroad": True})
     memory = MemoryParams({
       "IsOnroad": False,
-      TOADPILOT_STATUS_KEY: b"runtime",
-      TOADPILOT_TUNE_STATUS_KEY: b"tune",
+      RAGEPILOT_STATUS_KEY: b"runtime",
+      RAGEPILOT_TUNE_STATUS_KEY: b"tune",
     })
 
     with patch.object(helpers, "params", persistent), \
          patch.object(helpers, "params_memory", memory), \
          patch.object(helpers, "update_frogpilot_toggles"), \
-         patch.object(helpers, "get_toadpilot_state", return_value={"state": "fresh"}):
-      helpers.set_toadpilot_config(VALID_CONFIG)
+         patch.object(helpers, "get_ragepilot_state", return_value={"state": "fresh"}):
+      helpers.set_ragepilot_config(VALID_CONFIG)
 
-    self.assertIn(TOADPILOT_STATUS_KEY, memory.values)
-    self.assertIn(TOADPILOT_TUNE_STATUS_KEY, memory.values)
+    self.assertIn(RAGEPILOT_STATUS_KEY, memory.values)
+    self.assertIn(RAGEPILOT_TUNE_STATUS_KEY, memory.values)
 
 
-class TestToadPilotResetRoute(unittest.TestCase):
+class TestRagePilotResetRoute(unittest.TestCase):
   @classmethod
   def setUpClass(cls):
     from openpilot.selfdrive.frogpilot.fleetmanager import fleet_manager
@@ -664,7 +664,7 @@ class TestToadPilotResetRoute(unittest.TestCase):
     )
 
     reset = Mock(return_value={"message": "reset", "state": {}})
-    with patch.object(self.fleet_manager.fleet, "reset_toadpilot_tune", reset):
+    with patch.object(self.fleet_manager.fleet, "reset_ragepilot_tune", reset):
       for payload in invalid_payloads:
         with self.subTest(payload=payload):
           kwargs = {} if payload is None else {"data": json.dumps(payload), "content_type": "application/json"}
@@ -675,7 +675,7 @@ class TestToadPilotResetRoute(unittest.TestCase):
 
   def test_read_only_route_returns_current_state(self):
     state = {"config": {"enabled": False}, "effective_enabled": False}
-    with patch.object(self.fleet_manager.fleet, "get_toadpilot_state", return_value=state):
+    with patch.object(self.fleet_manager.fleet, "get_ragepilot_state", return_value=state):
       response = self.client.get("/toadpilot")
 
     self.assertEqual(response.status_code, 200)
@@ -693,8 +693,8 @@ class TestToadPilotResetRoute(unittest.TestCase):
     self.assertTrue(self.client.get("/tools/controller").location.endswith("/tools#driving-settings"))
 
   def test_tools_changes_only_one_supported_preference(self):
-    with patch.object(helpers, "read_toadpilot_config", return_value=helpers.normalize_toadpilot_config(VALID_CONFIG)), \
-         patch.object(helpers, "_save_toadpilot_config") as save:
+    with patch.object(helpers, "read_ragepilot_config", return_value=helpers.normalize_ragepilot_config(VALID_CONFIG)), \
+         patch.object(helpers, "_save_ragepilot_config") as save:
       response = self.client.post("/tools", data={"action": "driving", "setting": "automatic_traffic_mode", "value": "off"})
       self.assertEqual(response.status_code, 303)
       save.assert_called_once_with(dict(VALID_CONFIG, automatic_traffic_mode=False))
@@ -703,7 +703,7 @@ class TestToadPilotResetRoute(unittest.TestCase):
 
   def test_config_route_disables_caching_and_returns_saved_state(self):
     state = {"config": VALID_CONFIG, "effective_enabled": True}
-    with patch.object(self.fleet_manager.fleet, "set_toadpilot_config", return_value=state) as save:
+    with patch.object(self.fleet_manager.fleet, "set_ragepilot_config", return_value=state) as save:
       response = self.client.post("/toadpilot", json=VALID_CONFIG)
 
     self.assertEqual(response.status_code, 200)
@@ -713,7 +713,7 @@ class TestToadPilotResetRoute(unittest.TestCase):
 
   def test_config_read_disables_caching(self):
     state = {"config": VALID_CONFIG, "effective_enabled": True}
-    with patch.object(self.fleet_manager.fleet, "get_toadpilot_state", return_value=state):
+    with patch.object(self.fleet_manager.fleet, "get_ragepilot_state", return_value=state):
       response = self.client.get("/toadpilot")
 
     self.assertEqual(response.status_code, 200)
@@ -722,7 +722,7 @@ class TestToadPilotResetRoute(unittest.TestCase):
 
   def test_reset_with_literal_confirmation_calls_helper(self):
     reset = Mock(return_value={"message": "reset", "state": {"ok": True}})
-    with patch.object(self.fleet_manager.fleet, "reset_toadpilot_tune", reset):
+    with patch.object(self.fleet_manager.fleet, "reset_ragepilot_tune", reset):
       response = self.client.post("/toadpilot/reset_tune", json={"confirm": True})
 
     self.assertEqual(response.status_code, 200)
@@ -730,8 +730,8 @@ class TestToadPilotResetRoute(unittest.TestCase):
     reset.assert_called_once_with()
 
   def test_route_reports_offroad_guard_as_client_error(self):
-    reset = Mock(side_effect=ValueError("TOADPILOT learning data can only be reset while the device is offroad."))
-    with patch.object(self.fleet_manager.fleet, "reset_toadpilot_tune", reset):
+    reset = Mock(side_effect=ValueError("RAGEPILOT learning data can only be reset while the device is offroad."))
+    with patch.object(self.fleet_manager.fleet, "reset_ragepilot_tune", reset):
       response = self.client.post("/toadpilot/reset_tune", json={"confirm": True})
 
     self.assertEqual(response.status_code, 400)

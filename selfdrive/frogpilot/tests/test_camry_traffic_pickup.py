@@ -351,7 +351,7 @@ def test_traffic_pull_away_only_advances_mild_rising_history(tmp_path, monkeypat
   slope = {'flat': 0., 'falling': -.1}.get(case, .45)
   history = -.15 + slope * np.minimum(lp.T_IDXS_MPC, 1.)
   p.mpc.prev_a = history.copy()
-  if case == 'toggle': flags.toadpilot_responsive_takeoff = False
+  if case == 'toggle': flags.ragepilot_responsive_takeoff = False
   if case == 'fcw': p.fcw = True
   if case == 'experimental': sm['controlsState'].experimentalMode = True
   plan(p, sm, flags, monkeypatch, 1)
@@ -362,7 +362,7 @@ def test_traffic_pull_away_only_advances_mild_rising_history(tmp_path, monkeypat
     assert np.all(change[(lp.T_IDXS_MPC == 0.) | (lp.T_IDXS_MPC >= 1.)] == 0.)
     assert p.mpc.x0[2] == pytest.approx(-.15)
     base, sm_base, flags_base = opening_inputs(tmp_path)
-    flags_base.toadpilot_responsive_takeoff = False
+    flags_base.ragepilot_responsive_takeoff = False
     plan(base, sm_base, flags_base, monkeypatch, 0)
     base.a_desired = -.15
     base.mpc.prev_a = history.copy()
@@ -516,7 +516,7 @@ def test_traffic_coast_preview_cannot_cross_zero_or_change_the_solution(tmp_path
   p.mpc.prev_a = -.15 + .45 * np.minimum(lp.T_IDXS_MPC, 1.)
   if case == 'conflict': sm['radarState'].leadTwo.aLeadK = -.5
   if case == 'lost': sm['radarState'].leadOne.status = False
-  if case == 'off': flags.toadpilot_responsive_takeoff = False
+  if case == 'off': flags.ragepilot_responsive_takeoff = False
   if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
   plan(p, sm, flags, monkeypatch, 1)
   if case == 'fcw': p.fcw = True
@@ -640,7 +640,7 @@ def test_traffic_surplus_advances_only_positive_matched_history(tmp_path, monkey
   if case == 'brake': cs.brakePressed = True
   if case == 'partial': fp.trafficModeBlend = .90
   if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
-  if case == 'off': flags.toadpilot_responsive_takeoff = False
+  if case == 'off': flags.ragepilot_responsive_takeoff = False
   if case == 'deceleration': model.action.desiredAcceleration = -.1
   p.a_desired = .35
   times = lp.T_IDXS_MPC
@@ -718,7 +718,7 @@ def test_aggressive_lead_exit_needs_a_confirmed_clear_path(tmp_path, monkeypatch
   if case == 'signal': cs.leftBlinker = True
   if case == 'gas': cs.gasPressed = True
   if case == 'brake': cs.brakePressed = True
-  if case == 'off': flags.toadpilot_responsive_takeoff = False
+  if case == 'off': flags.ragepilot_responsive_takeoff = False
   if case == 'inactive': sm['carControl'].longActive = False
   if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
   if case == 'short_path': model.position.x = [i for i in range(33)]
