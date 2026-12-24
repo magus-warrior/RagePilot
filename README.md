@@ -1,6 +1,12 @@
-# RAGE PILOT
+<h1 align="center"><img src="docs/assets/ragepilot/banner.webp" width="100%" alt="RAGE PILOT by Abrasax Technologies. openpilot, reimagined. It drives with you, not instead of you."></h1>
 
-**by Abrasax Technologies**
+<p align="center">
+  <a href="#the-idea"><b>💡 The idea</b></a> ·
+  <a href="#what-makes-rage-pilot-different"><b>🔥 What's different</b></a> ·
+  <a href="#hardware-and-vehicle-support"><b>🚗 Vehicles</b></a> ·
+  <a href="#getting-started"><b>🏁 Get started</b></a> ·
+  <a href="#help-credits-and-license"><b>🙏 Credits</b></a>
+</p>
 
 > [!CAUTION]
 > # ⚠️ EXPERIMENTAL AGGRESSIVE DRIVING
@@ -22,6 +28,8 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 *Offroad dashboard with example trip data.*
 
+<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+
 ## The idea
 
 **RAGE PILOT is openpilot reimagined.** It has a reimagined interface, new driving logic and a lot of on-road testing behind it. It is also interactive: you pick a side of a wide lane with a tug on the wheel, and the display shows what the car is doing about it.
@@ -36,9 +44,17 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 **The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. It is developed and road-tested on a Camry Hybrid, which gets the full Apex controller and speed logic. Other supported cars get a lighter [lane assist](#lane-assist-on-other-cars) that works through their own steering. It has only been tested in simulation. See [vehicle support](#hardware-and-vehicle-support).
 
+<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+
 ## What makes RAGE PILOT different
 
 RAGE PILOT was inspired by FrogPilot and StarPilot. These three features are its own.
+
+<p align="center">
+  <a href="#1-aggressive-lane-centering-with-its-own-controller"><img src="docs/assets/ragepilot/card-centering.webp" width="32%" alt="1. Aggressive centering with its own controller, Apex"></a>
+  <a href="#2-single-lane-line-driving"><img src="docs/assets/ragepilot/card-single-line.webp" width="32%" alt="2. Single-lane-line driving: works with the line it can trust"></a>
+  <a href="#3-splits-and-wide-lanes"><img src="docs/assets/ragepilot/card-splits.webp" width="32%" alt="3. Splits and wide lanes: tug left or right to pick"></a>
+</p>
 
 ### 1. Aggressive lane centering with its own controller
 
@@ -79,6 +95,8 @@ On the development Camry, the experimental Toyota diagnostic service supports al
 
 The [authenticated service](selfdrive/frogpilot/window_control/server.py) must be installed and running. It requires fresh vehicle data, Park, standstill and inactive driving controls. **Diagnostic motor commands bypass factory jam protection.** Keep openings clear. The interface requires confirmation for closing and percentage moves.
 
+<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+
 ## Hardware and vehicle support
 
 The development setup is a **C3 Lite clone running AGNOS 10.1** with road and wide-road cameras and **no driver-facing camera**. This build runs on that setup without a cabin stream. Camera-based driver monitoring is inactive in this configuration. Other C3 Lite units and clones need compatible camera streams, firmware and model runtimes. Hardware sold under the same name can differ.
@@ -99,6 +117,8 @@ Lane assist learns how far the driving model rides from the middle of the lane a
 - **To let it steer**, tap **Apex** in **Settings → RAGE PILOT → STEERING → Steering mode**, even if it already looks selected. **Solo** turns it off again. Changes apply once steering is inactive.
 - **It needs** two clear lane lines, 10 to 35 m/s (about 22 to 78 mph), a steady lane width and a fairly straight road. It adds at most 0.12 m/s².
 - **It lets go at once** when you steer or signal, and fades out within about a third of a second when the lines, lane width or model stop agreeing.
+
+<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
 
 ## Getting started
 
@@ -188,6 +208,8 @@ The [driving display](docs/assets/ragepilot/drive-display.jpg) shows a pair of i
 | Gray slash or question mark | Off or unavailable, respectively. |
 
 The blue dial means automatic speed control is active. A blue car with two bars means the radar service also reports a lead. The two bars have a fixed size regardless of following distance. A gray slash means speed control is off. A question mark means current control data is unavailable.
+
+<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
 
 ## Help, credits, and license
 
