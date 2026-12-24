@@ -32,7 +32,7 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 ## The idea
 
-**RAGE PILOT is openpilot reimagined.** It has a reimagined interface, new driving logic and a lot of on-road testing behind it. It is also interactive: you pick a side of a wide lane with a tug on the wheel, and the display shows what the car is doing about it.
+**RAGE PILOT is openpilot reimagined.** It has a reimagined interface, new driving logic and **thousands of miles of real on-road testing** behind it. It is also interactive: you pick a side of a wide lane with a tug on the wheel, and the display shows what the car is doing about it.
 
 **Driving models already see lanes well.** They can still ride left or right of center, and that can spoil a good model within minutes. RAGE PILOT uses what the model already sees, the lane lines, to improve that one piece and bring the car back to the center.
 
@@ -42,7 +42,7 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 **The speed controller gets the same treatment.** It has its own logic for closing gaps, following, slowing for traffic and pulling away from a stop, with an Aggressive setting for people who want it to keep up.
 
-**The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. It is developed and road-tested on a Camry Hybrid, which gets the full Apex controller and speed logic. Other supported cars get a lighter [lane assist](#lane-assist-on-other-cars) that works through their own steering. It has only been tested in simulation. See [vehicle support](#hardware-and-vehicle-support).
+**The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. RAGE PILOT has been developed over thousands of miles in a Camry Hybrid, which gets the full Apex controller and speed logic. Other supported cars get a new, lighter [lane assist](#lane-assist-on-other-cars) that works through their own steering. That one add-on is brand new and has only run in simulation so far. See [vehicle support](#hardware-and-vehicle-support).
 
 <img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
 
@@ -103,9 +103,9 @@ The development setup is a **C3 Lite clone running AGNOS 10.1** with road and wi
 
 | Vehicle | Status |
 | --- | --- |
-| 2022 Toyota Camry Hybrid | Development and test car |
+| 2022 Toyota Camry Hybrid | Development car, with thousands of miles of on-road testing |
 | 2021–2024 Camry Hybrid | Shared `TOYOTA_CAMRY_TSS2` platform. Verify each vehicle and its steering firmware separately. |
-| Other cars openpilot supports | Experimental [lane assist](#lane-assist-on-other-cars), off until you choose Apex. **Not road-tested.** Apex itself, single-line, wide-lane and the new speed logic stay off. |
+| Other cars openpilot supports | Experimental [lane assist](#lane-assist-on-other-cars), off until you choose Apex. New, and not road-tested on other cars yet. Apex itself, single-line, wide-lane and the new speed logic stay off. |
 
 This is supervised research software. The driver remains responsible for steering and stopping. See [limitations](docs/LIMITATIONS.md), [vehicle definitions](selfdrive/car/toyota/values.py) and [safety information](docs/SAFETY.md).
 
