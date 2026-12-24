@@ -36,7 +36,7 @@ Benchmark, three seeds, lane direction error 0.002 rad per frame. The simulator 
 | Straight, request reversals per minute | 149 | 23 | 25 |
 | 27 m/s straight, RMS offset | 16.0 cm (fallback) | 3.6 cm | 2.9 cm |
 | 27 m/s straight, reversals per minute | 23 | 24 | 25 |
-| Largest offset, 0.4 m/s² bend read correctly | 13.6 cm | about 14 cm | 11.2 cm |
+| Largest offset, 0.4 m/s² bend read correctly | 13.6 cm | 15.2 cm | 11.2 cm |
 | Largest offset, bend read at 85% | 16.1 cm | 28.6 cm | 19.6 cm |
 | Largest offset, bend read at 115% | 16.2 cm | 31.1 cm | 13.5 cm |
 | Largest offset, bend read 0.2 s late | 18.6 cm | 26.6 cm | 19.3 cm |
