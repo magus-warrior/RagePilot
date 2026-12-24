@@ -8,7 +8,18 @@ Updated December 23, 2026 for the Camry TSS2 Hybrid.
 
 The device follow-up to Claude's `bad2382f` keeps the shared motion estimator and both mode selections. The near 0–10 m lane curvature now drives the change in the neutral-turn estimate. The steering feed-forward interpolates 65% toward the longer preview. A confirmed shallow closing approach gives wheel motion extra weight when both the midpoint displacement and lane heading agree. Apex resumes acquisition from the previous reachable request after an exact return. The shared total-request ceiling introduced by Claude is used consistently in the step calculation. The simulator's model path follows the road arc as it approaches its preferred line.
 
-In 18 matched response-delay variants per window, Pulse mean absolute offset fell from 12.26 to 11.22 cm at the 38 mph crossing, 17.22 to 15.56 cm in the 46 mph bend and 5.81 to 3.77 cm in the longer slowdown. Pulse's 46 mph right/left peaks moved from 22.99/28.59 to 20.53/21.23 cm. On the six matched incoming Apex trials, the respective mean absolute offsets were 11.53 → 10.55, 15.76 → 15.41 and 7.74 → 5.17 cm. Apex reduced the right peak from 22.34 to 19.05 cm but increased the left rebound from 19.40 to 22.60 cm. Both modes had zero direct-tracking paired return discrepancies above 15 CAN units across all 144 delayed-response trials and six fixed freeway replays. Differences persist during fallback, including after gas and below 10 m/s.
+Mean absolute offset in centimetres, comparing Claude's v61 (`bad2382f`) with v62 (`5a4c5738`). Each row uses 18 matched simulated responses to one recording. The full comparison supersedes the initial six Apex trials.
+
+| Saved window | Apex v61 → v62 | Pulse v61 → v62 |
+| --- | ---: | ---: |
+| 38 mph crossing | 10.95 → 10.24 | 12.26 → 11.22 |
+| 46 mph bend | 15.63 → 15.23 | 17.22 → 15.56 |
+| Short slowdown | 11.09 → 10.38 | 9.23 → 8.38 |
+| Longer slowdown | 7.80 → 5.27 | 5.81 → 3.77 |
+
+**Apex bend.** The right peak fell from 22.00 to 18.86 cm. The following left peak grew from 19.04 to 21.63 cm. By the first recorded driver input, v62 was already 3.11 cm farther left. Direct lane tracking ended then, 1.06 s before the left peak. The total swing between peaks fell from 41.04 to 40.49 cm. A bend with continuous tracking through the exit is still needed to measure settling. See the [Claude handoff and replay data](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md#v62-bend-and-crossing-review).
+
+Pulse's right and subsequent left peaks fell from 22.99/28.59 to 20.53/21.23 cm in the same bend. Neither mode had a paired return discrepancy above 15 CAN units during direct tracking in the 144 v62 response trials and six fixed freeway replays. Differences persist during fallback, including after gas and below 10 m/s.
 
 For the same synthetic 27 m/s firm bend with a 0.40 s steering delay, Apex's peak fell from 25.71 to 12.60 cm and the 85%-read case from 42.99 to 30.54 cm. With heavy feedback mismatch, RMS fell from 5.03 to 4.88 cm, and direct tracking stayed at 66.5%. Apex still withdraws on the deliberate model-departure event. The mirror tests and false-arc tests passed. These are replay and simulator results. The 38 mph crossing remains worse than Pulse v60's 8.99 cm mean error.
 

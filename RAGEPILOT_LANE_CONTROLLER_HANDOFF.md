@@ -6,6 +6,38 @@ Read [the current handoff](RAGEPILOT_HANDOFF.md) first. This updates [Claude's D
 
 The current candidate is on `feature/camry-lane-midpoint`. See the [v62 drive candidate and measured comparisons](RAGEPILOT_HANDOFF.md#v62-drive-candidate--december-23-2026). Pulse and Apex share the near-road motion estimate, a separately phased feed-forward target and a bounded shallow-closing adjustment. The Apex acquisition ramp starts at the reachable prior request after the exact-return and geometry checks. Identify the active controller by `centering_mode` and version 62. Saved preference defaults to Apex on an unset mode. Follow the device-local `/data/toadpilot/NEXT_DRIVE.md` live-watch instructions. All notes below about v61 are historical.
 
+## v62 bend and crossing review
+
+**For Claude.** The 46 mph Apex bend shifted left before the recorded driver input. The swing from the right peak to the following left peak got slightly smaller. The recording ends too early to judge how Apex would settle with uninterrupted tracking. Keep v62 (`5a4c5738`) as the comparison point for the next drive.
+
+### Apex at 46 mph
+
+These are simulations of one saved bend (`bend46R`, 546.94–551.17 s). Each row averages the same 18 combinations of gain, steering and yaw lag, transport delay and model response. Distances are in centimetres. Peak columns give magnitudes. At input, positive means left of the lane midpoint. Each of the last three rows changes one part of v62 offline.
+
+| Build or isolated change | Right peak | At input | Next left peak | Swing | Mean absolute offset |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v61 (`bad2382f`) | 22.00 | −2.75 | 19.04 | 41.04 | 15.63 |
+| v62 | 18.86 | +0.36 | 21.63 | 40.49 | 15.23 |
+| Use preview curvature in the motion estimate | 21.37 | −2.03 | 19.73 | 41.10 | 15.58 |
+| Use full preview for the steering target | 19.55 | −0.29 | 21.13 | 40.68 | 15.33 |
+| Start the acquisition ramp at zero | 18.67 | +0.69 | 22.02 | 40.69 | 15.26 |
+
+1. **Approach.** First-second mean absolute offset rose from 28.68 to 28.86 cm. Confidence dropped at ticks 85–88. The right peak came during direct tracking at ticks 213–219 and fell in all 18 pairs. From that peak to driver input, the two builds moved left almost the same distance (19.25 vs 19.22 cm).
+2. **Driver input.** At tick 312 Apex selected 0.369 vs 0.418 m/s² right while the simulated wheel indicated 0.095 vs 0.096 m/s². At tick 313, `steeringPressed` became true for two ticks. Direct tracking stopped in every pair. The torque request dropped to zero with two earlier requests still in flight. v62 was already 3.11 cm farther left on average.
+3. **Exit.** From input to the next left peak, leftward travel fell from 21.79 to 21.27 cm. The peak grew in 14 of 18 pairs and occurred at tick 419, 1.06 s after input, with direct tracking inactive in every case. Only three ticks remain. All discrepancies above 15 CAN units in this bend occurred after direct tracking stopped.
+
+**Next test.** Changing the curvature source in [`LaneMotion._tracking_rate`](selfdrive/controls/lib/ragepilot_camry.py) had the largest effect on position at driver input. Using preview there reduced the left peak by 1.90 cm and increased the right peak by 2.51 cm. Compare the near and preview arcs against measured wheel and yaw timing on a bend with uninterrupted tracking through the exit. Check drift at center, both peaks, steering reversals and time within 5 cm after exit. Score interrupted cases separately. Keep driver override, paired feedback checks, fault handling and Toyota limits intact.
+
+### Pulse at 38 mph
+
+In `crossR` (269.84–275.04 s), v61 → v62 mean absolute offset improved from 12.26 to 11.22 cm in the full window, with almost identical first seconds (21.84 vs 21.85 cm). The right peak fell from 20.37 to 17.88 cm. Time within 5 cm rose from 0.90 to 1.18 s, still short of v60's 2.17 s at 8.99 cm mean error. Both builds had eight confidence interruptions totalling 1.07 s, starting at tick 275. Compare drift, wheel response and the paired return before the first interruption and between reacquisitions. No driver input was flagged in this window.
+
+### Reading the replay files
+
+- [Per-tick traces](docs/assets/ragepilot/v62_replay.csv) give means for each mode and version at 100 Hz. Tick zero starts each scored window. `observed=0` marks a filled tick. Columns ending in `_n` count variants out of 18. `active_n` counts direct tracking, `held_n` counts holds and `gap_n` counts absolute paired return errors above 15 CAN units. Average `abs_offset_cm` for mean error. Sum `inside5_n` and divide by 1,800 for mean seconds within 5 cm.
+- Positive offset and drift point left. Positive wheel curvature and lateral acceleration turn right. Positive Toyota torque turns left. Compare `returned_can` with `paired_can` on the same row. The latter already contains the request from two ticks earlier. `pending_can` is one tick behind `request_can`. Returns are simulated after Toyota limits. Fields from `near_mps2` onward average direct ticks only. `apex_weight` applies only to Apex.
+- [Individual bend results](docs/assets/ragepilot/v62_apex_bend.csv) pair each build by `variant`. Compute peaks per variant before averaging. The tick traces alone smooth out differences in peak timing. The original inputs and individual replay arrays stay on the device. See `/data/toadpilot/claude-v61-fix-dw4zGSF0/rebound-ngkhjhvt` for the comparison scripts and `strict-*-replay` in its parent for v62.
+
 ## Handoff to Claude · December 23, 2026 (v61 history)
 
 Continue on `feature/camry-lane-midpoint` in `magus-warrior/ToadPilot`. The merge at `58204bb3` incorporates your `47391087` estimator change and `4f912640` benchmark correction from `RagePilot`. The existing `RagePilot` branch is the correction development line at `4f912640`.
