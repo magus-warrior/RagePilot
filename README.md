@@ -42,7 +42,7 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 **The speed controller gets the same treatment.** It has its own logic for closing gaps, following, slowing for traffic and pulling away from a stop, with an Aggressive setting for people who want it to keep up.
 
-**The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. RAGE PILOT has been developed over thousands of miles in a Camry Hybrid, which gets the full Apex controller and speed logic. Other supported cars get a new, lighter [lane assist](#lane-assist-on-other-cars) that works through their own steering. That one add-on is brand new and has only run in simulation so far. See [vehicle support](#hardware-and-vehicle-support).
+**The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. RAGE PILOT has been developed over thousands of miles in a Camry Hybrid. [Other supported cars](#other-cars) now get centering, single-line, wide lanes and the speed logic too, through their own steering and brakes. That part is new and has only run in simulation so far. See [vehicle support](#hardware-and-vehicle-support).
 
 <img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
 
@@ -105,18 +105,36 @@ The development setup is a **C3 Lite clone running AGNOS 10.1** with road and wi
 | --- | --- |
 | 2022 Toyota Camry Hybrid | Development car, with thousands of miles of on-road testing |
 | 2021–2024 Camry Hybrid | Shared `TOYOTA_CAMRY_TSS2` platform. Verify each vehicle and its steering firmware separately. |
-| Other cars openpilot supports | Experimental [lane assist](#lane-assist-on-other-cars), off until you choose Apex. New, and not road-tested on other cars yet. Apex itself, single-line, wide-lane and the new speed logic stay off. |
+| Other cars openpilot supports | [Centering, single-line, wide lanes and the speed logic](#other-cars). New, and not road-tested on other cars yet. Apex and the high-torque steering stay Camry-only because they need its hardware. |
 
 This is supervised research software. The driver remains responsible for steering and stopping. See [limitations](docs/LIMITATIONS.md), [vehicle definitions](selfdrive/car/toyota/values.py) and [safety information](docs/SAFETY.md).
 
-### Lane assist on other cars
+### Other cars
 
-Lane assist learns how far the driving model rides from the middle of the lane and slowly shifts its path back. The car's own steering controller, tune and limits still do the steering.
+Centering, single-line, wide lanes and the speed logic are all on by default. The car's own steering controller, brakes and limits still do the work.
 
-- **It starts in log-only mode.** It works out a correction and writes `ragepilot_lane_assist` to the log once a second, without steering. Check that `offset_m` and `correction_mps2` make sense for your car first. A positive offset means the lane center is to your right.
-- **To let it steer**, tap **Apex** in **Settings → RAGE PILOT → STEERING → Steering mode**, even if it already looks selected. **Solo** turns it off again. Changes apply once steering is inactive.
-- **It needs** two clear lane lines, 10 to 35 m/s (about 22 to 78 mph), a steady lane width and a fairly straight road. It adds at most 0.12 m/s².
-- **It lets go at once** when you steer or signal, and fades out within about a third of a second when the lines, lane width or model stop agreeing.
+- **Centering** learns how far the driving model rides from the middle of the lane and slowly shifts it back, by at most 0.12 m/s². It needs two clear lines, 10 to 35 m/s (about 22 to 78 mph) and a fairly straight road.
+- **Single line** only moves away from the trusted line, never toward it, by at most 0.06 m/s².
+- **Wide lanes** show **Tug left or right**, just like the Camry. Your car's own steering sensor decides what counts as a tug.
+- **The speed logic** needs openpilot to control the gas and brakes, plus radar for most of it. The stop-and-go launch and stop smoothing is tuned to the Camry's brakes and stays there for now.
+- **It lets go at once** when you steer or signal.
+- **To turn the lane features off**, choose **Solo** in **Settings → RAGE PILOT → STEERING → Steering mode**. It then only logs `ragepilot_lane_assist`.
+
+These are new on other cars and have not been road-tested there yet. Start on an easy road and keep your hands on the wheel.
+
+## Driving modes
+
+Pick one and drive. Set your **Aggressive** following distance and the other two follow it.
+
+| Mode | Following distance | Best for |
+|---|---|---|
+| **Aggressive** (default on a new install) | Yours, 1.25 s unless you change it | Keeping up |
+| **Standard** | Aggressive + 0.20 s | Rain, with **Regret Driven Framework V6** |
+| **Relaxed** | Aggressive + 0.40 s | Taking it easy |
+
+Standard and Relaxed also speed up and slow down a little more gently. If you set your own distance or response for either one, that value is kept. Rain needs far more room to stop, so if yours is set short, raise it.
+
+**Automatic Traffic Mode** is on by default. It tightens up in slow traffic and eases back out as things get moving. Turn it off under **Driving settings → Automatic traffic mode** on the device's web page.
 
 <img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
 
@@ -178,7 +196,7 @@ After the Camry yields to steering input, an opposing request can return at up t
 
 With Human Acceleration enabled, the Camry uses the current cruise target to taper acceleration. The speed target and acceleration limit update together when a sign, curve or stop changes the plan. The planner can request less acceleration than the profile allows.
 
-On the Camry, Traffic Mode blends back toward the selected driving headway between 2 and 6 m/s. If the traffic setting already gives more room, it is preserved. A lead pulling away no longer divides the selected following time.
+Traffic Mode blends back toward the selected driving headway between 2 and 6 m/s. If the traffic setting already gives more room, it is preserved. A lead pulling away no longer divides the selected following time.
 
 With **Aggressive** set to **1.00 s**, the Camry planner checks consecutive radar updates above 22 m/s and up to 35 m/s in normal cruise. When every detected lead is pulling away beyond the full following reference, the planner can ease a small residual braking bias toward coast. When a close lead brakes sharply, the planner can start braking earlier. The time setting and stopping allowance stay the same. Actual distance varies with relative speed, braking and vehicle response. Standard and Relaxed keep their existing behavior.
 

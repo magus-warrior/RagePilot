@@ -999,8 +999,16 @@ class Controls:
     result = assist.update(
       model, CS.vEgo, curvature, time.monotonic(), self.sm.logMonoTime['modelV2'] * 1e-9,
       active=lateral_active and recovery_inputs_valid(self.sm, CS) and not fault,
-      override=CS.steeringPressed or CS.leftBlinker or CS.rightBlinker,
-      paused=limited or CS.brakePressed or CS.standstill, camera_offset=CAMERA_OFFSET)
+      override=CS.steeringPressed, maneuver=CS.leftBlinker or CS.rightBlinker,
+      paused=limited or CS.brakePressed or CS.standstill, camera_offset=CAMERA_OFFSET,
+      clear_road=(time.monotonic() < self.no_junction_until and CS.gearShifter == 'drive' and
+                  localizer_ready(self.sm, time.monotonic())),
+      blindspot=CS.leftBlindspot or CS.rightBlindspot, driver_time=self.camry_driver_time, torque=CS.steeringTorque)
+    if self.sm.frame % round(.2 / DT_CTRL) == 0:
+      # Drive the same lane icons and tug prompt as the Camry display.
+      params_memory.put_nonblocking(RAGEPILOT_STEERING_STATUS_KEY, json.dumps(dict(
+        published_at_unix=round(time.time(), 3), steering_controller="LaneAssist", fingerprint=self.CP.carFingerprint,
+        **assist.display_status(CS.vEgo)), sort_keys=True, separators=(",", ":")))
     if lateral_active and self.sm.frame % round(1. / DT_CTRL) == 0:
       cloudlog.event("ragepilot_lane_assist", speed=round(CS.vEgo, 2), **assist.status())
     return result
@@ -1498,7 +1506,7 @@ class Controls:
     # The preferences thread can go several seconds between reads. Pick
     # up the latest shared-memory report after sending carControl, before
     # waiting for the next carState. Leave all disk-backed reads off-loop.
-    if isinstance(self.LaC, FrogPilotCamryTorque) and self.sm.frame % round(.1 / DT_CTRL) == 0:
+    if (isinstance(self.LaC, FrogPilotCamryTorque) or getattr(self, 'lane_assist', None)) and self.sm.frame % round(.1 / DT_CTRL) == 0:
       self._refresh_camry_junction()
 
   def _refresh_camry_junction(self):

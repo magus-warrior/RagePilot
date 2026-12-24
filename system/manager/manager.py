@@ -68,7 +68,7 @@ def manager_init() -> None:
     ("ScreenRecorder", "0"),
     ("CustomPersonalities", "0"),
     ("OpenpilotEnabledToggle", "1"),
-    ("LongitudinalPersonality", str(log.LongitudinalPersonality.standard)),
+    ("LongitudinalPersonality", str(log.LongitudinalPersonality.aggressive)),
   ]
   if not PC:
     default_params.append(("LastUpdateTime", datetime.datetime.utcnow().isoformat().encode('utf8')))

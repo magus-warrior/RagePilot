@@ -1309,7 +1309,9 @@ class LongitudinalPlanner:
     # No change cost when user is controlling the speed, or when standstill
     prev_accel_constraint = not (reset_state or sm['carState'].standstill)
 
-    camry_acc = (getattr(self.CP, 'carFingerprint', None) == RAGEPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl
+    # These only shape the acceleration target from radar and the model. The
+    # car's own actuator limits still apply, so every car can use them.
+    camry_acc = (self.CP.openpilotLongitudinalControl
                  and not (experimental_mode or radarless_model))
     traffic_comfort = traffic_opening = 0.
     self.crawl_coast = 0.
@@ -1394,7 +1396,7 @@ class LongitudinalPlanner:
     fp, controls = sm['frogpilotPlan'], sm['controlsState']
     radar_time = sm.logMonoTime.get('radarState', 0)
     use_moving_profile_gap = (
-      getattr(self.CP, 'carFingerprint', None) == RAGEPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and
+      self.CP.openpilotLongitudinalControl and
       not experimental_mode and not radarless_model and sm['carControl'].longActive and sm.all_checks(['radarState', 'frogpilotPlan']) and
       radar_time > 0 and abs(sm.logMonoTime['modelV2'] - radar_time) <= 200_000_000 and
       not (reset_state or force_slow_decel or fp.forcingStop or fp.redLight or fp.stopSignConfirmed or fp.mapStopActive)

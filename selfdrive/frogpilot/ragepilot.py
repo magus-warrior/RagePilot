@@ -47,6 +47,32 @@ RAGEPILOT_STEERING_RESPONSE_PANDA_SIGNATURES = frozenset({
   ),
 })
 RAGEPILOT_FINGERPRINT = "TOYOTA_CAMRY_TSS2"
+
+
+# Aggressive is the reference. Standard and Relaxed each add a little room and
+# ease, so one adjustment carries through all three driving modes.
+MODE_FOLLOW_STEP = .20  # seconds
+MODE_JERK_STEP = .20
+
+
+def apply_driving_modes(toggles, stock):
+  """Derive any Standard or Relaxed value still at its stock default.
+
+  A value the driver changed is kept. `stock` maps setting names to defaults.
+  """
+  for step, mode in enumerate(("standard", "relaxed"), 1):
+    for field in ("follow", "jerk_acceleration", "jerk_deceleration", "jerk_speed", "jerk_speed_decrease"):
+      name = f"{mode}_{field}"
+      base = float(getattr(toggles, f"aggressive_{field}"))
+      if not math.isclose(float(getattr(toggles, name)), stock[name], abs_tol=1e-6):
+        continue
+      if field == "follow":
+        value = min(5., base + step*MODE_FOLLOW_STEP)
+      else:
+        value = max(base, min(stock[name], base + step*MODE_JERK_STEP))
+      setattr(toggles, name, round(value, 4))
+
+
 RAGEPILOT_LAT_ACCEL_OFFSET_MAX = 0.5
 RAGEPILOT_LAT_ACCEL_FACTOR_MIN_RATIO = 0.7
 RAGEPILOT_LAT_ACCEL_FACTOR_MAX_RATIO = 1.3

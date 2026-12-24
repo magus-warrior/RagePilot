@@ -9,13 +9,12 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (
 )
 
 from openpilot.selfdrive.frogpilot.frogpilot_variables import CITY_SPEED_LIMIT
-from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 
 TRAFFIC_MODE_BP = [0., CITY_SPEED_LIMIT]
 TRAFFIC_MODE_BLEND_TIME = 2.0
 
 
-def camry_traffic_follow(speed, traffic, normal):
+def moving_traffic_follow(speed, traffic, normal):
   """Restore the selected driving headway progressively as traffic gets moving."""
   moving = float(np.interp(speed, [2., 6.], [0., 1.]))
   return traffic + moving * max(0., normal - traffic)
@@ -37,25 +36,27 @@ class FrogPilotFollowing:
 
   def update(self, aEgo, controlsState, frogpilotCarState, lead_distance, v_ego, frogpilot_toggles):
     if controlsState.enabled:
+      # Standard and Relaxed always use their own values, which follow Aggressive.
+      own_values = frogpilot_toggles.custom_personalities or controlsState.personality != log.LongitudinalPersonality.aggressive
       if aEgo >= 0:
         normal_acceleration_jerk, normal_danger_jerk, normal_speed_jerk = get_jerk_factor(
           frogpilot_toggles.aggressive_jerk_acceleration, frogpilot_toggles.aggressive_jerk_danger, frogpilot_toggles.aggressive_jerk_speed,
           frogpilot_toggles.standard_jerk_acceleration, frogpilot_toggles.standard_jerk_danger, frogpilot_toggles.standard_jerk_speed,
           frogpilot_toggles.relaxed_jerk_acceleration, frogpilot_toggles.relaxed_jerk_danger, frogpilot_toggles.relaxed_jerk_speed,
-          frogpilot_toggles.custom_personalities, controlsState.personality
+          own_values, controlsState.personality
         )
       else:
         normal_acceleration_jerk, normal_danger_jerk, normal_speed_jerk = get_jerk_factor(
           frogpilot_toggles.aggressive_jerk_deceleration, frogpilot_toggles.aggressive_jerk_danger, frogpilot_toggles.aggressive_jerk_speed_decrease,
           frogpilot_toggles.standard_jerk_deceleration, frogpilot_toggles.standard_jerk_danger, frogpilot_toggles.standard_jerk_speed_decrease,
           frogpilot_toggles.relaxed_jerk_deceleration, frogpilot_toggles.relaxed_jerk_danger, frogpilot_toggles.relaxed_jerk_speed_decrease,
-          frogpilot_toggles.custom_personalities, controlsState.personality
+          own_values, controlsState.personality
         )
       normal_t_follow = get_T_FOLLOW(
         frogpilot_toggles.aggressive_follow,
         frogpilot_toggles.standard_follow,
         frogpilot_toggles.relaxed_follow,
-        frogpilot_toggles.custom_personalities, controlsState.personality
+        own_values, controlsState.personality
       )
 
       if aEgo >= 0:
@@ -67,8 +68,7 @@ class FrogPilotFollowing:
       traffic_danger_jerk = float(np.interp(v_ego, TRAFFIC_MODE_BP, frogpilot_toggles.traffic_mode_jerk_danger))
       traffic_t_follow = float(np.interp(v_ego, TRAFFIC_MODE_BP, frogpilot_toggles.traffic_mode_follow))
 
-      if getattr(frogpilot_toggles, 'car_model', None) == RAGEPILOT_FINGERPRINT:
-        traffic_t_follow = camry_traffic_follow(v_ego, traffic_t_follow, normal_t_follow)
+      traffic_t_follow = moving_traffic_follow(v_ego, traffic_t_follow, normal_t_follow)
 
       blend_step = DT_MDL / TRAFFIC_MODE_BLEND_TIME
       blend_target = 1.0 if frogpilotCarState.trafficMode else 0.0
@@ -96,8 +96,7 @@ class FrogPilotFollowing:
       lead = self.frogpilot_planner.lead_one
       self.update_follow_values(lead_distance, v_ego, lead.vLead, frogpilot_toggles)
       distance = desired_follow_distance(v_ego, lead.vLead, self.t_follow)
-      if (getattr(frogpilot_toggles, 'car_model', None) == RAGEPILOT_FINGERPRINT
-          and controlsState.personality == log.LongitudinalPersonality.aggressive
+      if (controlsState.personality == log.LongitudinalPersonality.aggressive
           and not getattr(controlsState, 'experimentalMode', False)):
         # Tracking is filtered and can outlive the observation. Do not
         # display a stopping distance to a missing, zero-speed lead.
@@ -115,15 +114,11 @@ class FrogPilotFollowing:
   def update_follow_values(self, lead_distance, v_ego, v_lead, frogpilot_toggles):
     # Offset by FrogAi for FrogPilot for a more natural approach to a faster lead
     if frogpilot_toggles.human_following and v_lead > v_ego:
-      distance_factor = max(lead_distance - (v_ego * self.t_follow), 1)
       standstill_offset = max(STOP_DISTANCE - v_ego, 1)
-      acceleration_offset = float(np.clip((v_lead - v_ego) * standstill_offset - COMFORT_BRAKE, 1, distance_factor))
       self.acceleration_jerk /= standstill_offset
       self.speed_jerk /= standstill_offset
-      # Do not shorten the Camry's chosen gap during a brief lead pull-away.
+      # Do not shorten the chosen gap during a brief lead pull-away.
       # The lead can slow again before the follower has finished accelerating.
-      if getattr(frogpilot_toggles, 'car_model', None) != RAGEPILOT_FINGERPRINT:
-        self.t_follow /= acceleration_offset
 
     # Offset by FrogAi for FrogPilot for a more natural approach to a slower lead
     if (frogpilot_toggles.conditional_slower_lead or frogpilot_toggles.human_following) and v_lead < v_ego:
@@ -131,8 +126,6 @@ class FrogPilotFollowing:
       far_lead_offset = max(v_lead - CITY_SPEED_LIMIT, 1)
       braking_offset = float(np.clip(min(v_ego - v_lead, v_lead) * far_lead_offset - COMFORT_BRAKE, 1, distance_factor))
       # The MPC already accounts for closing speed in its stopping distance.
-      # Shortening the Camry's chosen headway here defers braking until the
+      # Never shorten the chosen headway here. That defers braking until the
       # gap is small, then restores the full headway just as speeds match.
-      if frogpilot_toggles.human_following and getattr(frogpilot_toggles, 'car_model', None) != RAGEPILOT_FINGERPRINT:
-        self.t_follow /= braking_offset
       self.slower_lead = braking_offset / far_lead_offset > 1

@@ -20,7 +20,7 @@ from openpilot.selfdrive.toad_modeld.artifact import MODELS as MODERN_MODELS
 from openpilot.selfdrive.frogpilot.controls.lib.start_accel_ramp import (START_ACCEL_RAMP_DEFAULT, START_ACCEL_RAMP_PARAM,
                                                                         parse_start_accel_ramp)
 from openpilot.selfdrive.frogpilot.ragepilot import (DEFAULT_RAGEPILOT_CONFIG_JSON, RAGEPILOT_FINGERPRINT,
-                                                     RAGEPILOT_TORQUE_CACHE_VERSION, read_ragepilot_config)
+                                                     RAGEPILOT_TORQUE_CACHE_VERSION, apply_driving_modes, read_ragepilot_config)
 
 params = Params()
 params_default = Params("/dev/shm/params_default")
@@ -578,6 +578,13 @@ class FrogPilotVariables:
     toggle.relaxed_jerk_speed = np.clip(params.get_int("RelaxedJerkSpeed") / 100, 0.01, 5) if relaxed_profile and tuning_level >= level["RelaxedJerkSpeed"] else np.clip(default.get_int("RelaxedJerkSpeed") / 100, 0.01, 5)
     toggle.relaxed_jerk_speed_decrease = np.clip(params.get_int("RelaxedJerkSpeedDecrease") / 100, 0.01, 5) if relaxed_profile and tuning_level >= level["RelaxedJerkSpeedDecrease"] else np.clip(default.get_int("RelaxedJerkSpeedDecrease") / 100, 0.01, 5)
     toggle.relaxed_follow = np.clip(params.get_float("RelaxedFollow"), 1, 5) if relaxed_profile and tuning_level >= level["RelaxedFollow"] else np.clip(default.get_float("RelaxedFollow"), 1, 5)
+    apply_driving_modes(toggle, {
+      f"{mode.lower()}_{field}": default.get_float(f"{mode}{key}") / scale
+      for mode in ("Standard", "Relaxed")
+      for field, key, scale in (("follow", "Follow", 1), ("jerk_acceleration", "JerkAcceleration", 100),
+                                ("jerk_deceleration", "JerkDeceleration", 100), ("jerk_speed", "JerkSpeed", 100),
+                                ("jerk_speed_decrease", "JerkSpeedDecrease", 100))
+    })
     traffic_profile = toggle.custom_personalities and (params.get_bool("TrafficPersonalityProfile") if tuning_level >= level["TrafficPersonalityProfile"] else default.get_bool("TrafficPersonalityProfile"))
     toggle.traffic_mode_jerk_acceleration = [np.clip(params.get_int("TrafficJerkAcceleration") / 100, 0.01, 5) if traffic_profile and tuning_level >= level["TrafficJerkAcceleration"] else np.clip(default.get_int("TrafficJerkAcceleration") / 100, 0.01, 5), toggle.aggressive_jerk_acceleration]
     toggle.traffic_mode_jerk_deceleration = [np.clip(params.get_int("TrafficJerkDeceleration") / 100, 0.01, 5) if traffic_profile and tuning_level >= level["TrafficJerkDeceleration"] else np.clip(default.get_int("TrafficJerkDeceleration") / 100, 0.01, 5), toggle.aggressive_jerk_deceleration]
@@ -882,7 +889,7 @@ class FrogPilotVariables:
     toggle.ragepilot_improved_stop_and_go = toggle.ragepilot_responsive_takeoff
     # The independently configured launch boost remains available alongside
     # responsive brake release. Its existing stop/brake gates remain in LongControl.
-    toggle.ragepilot_automatic_traffic_mode = toggle.ragepilot_enabled and openpilot_longitudinal and ragepilot_config.automatic_traffic_mode
+    toggle.ragepilot_automatic_traffic_mode = ragepilot_config.enabled and openpilot_longitudinal and ragepilot_config.automatic_traffic_mode
     toggle.ragepilot_traffic_mode_entry_time = ragepilot_config.traffic_mode_entry_time
     toggle.ragepilot_traffic_mode_max_speed_mph = ragepilot_config.traffic_mode_max_speed_mph
     toggle.ragepilot_map_stop_assist = toggle.ragepilot_enabled and openpilot_longitudinal and ragepilot_config.map_stop_assist

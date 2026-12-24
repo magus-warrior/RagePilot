@@ -163,7 +163,7 @@ def closing_case(tmp_path):
 
 
 @pytest.mark.parametrize('case,expected', [('clear', 70), ('standard', 72), ('relaxed', 72), ('inactive_lead', 0),
-                                           ('braking', 72), ('no_radar', 72), ('experimental', 72), ('other_car', 72)])
+                                           ('braking', 72), ('no_radar', 72), ('experimental', 72), ('other_car', 70)])
 def test_camry_displayed_moving_distance(tmp_path, case, expected):
   from openpilot.selfdrive.frogpilot.tests.test_traffic_mode_blend import TestTrafficModeBlend
   from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
