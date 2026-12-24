@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 import math
 import time
+from typing import NamedTuple
+
 import numpy as np
 from openpilot.common.numpy_fast import clip, interp
 
@@ -416,6 +418,24 @@ def freeway_opening_weight(leads, speed):
   return weight
 
 
+def gap_recovery_weight(leads, speed, model_accel):
+  """Advance a positive plan while an established lead is well beyond the stopping gap."""
+  if not (12. < speed < 20. and model_accel > -.3):
+    return 0.
+  weight = min(interp(speed, [12., 14., 18., 20.], [0., 1., 1., 0.]),
+               interp(model_accel, [-.3, -.1], [0., 1.]))
+  for lead in leads:
+    if (not lead.status or not traffic_radar_match(lead, leads[0], speed, min_accel=.05) or
+        lead.radarTrackId != leads[0].radarTrackId):
+      return 0.
+    # Allow for the speed difference plus another second of closure.
+    closing = max(0., -lead.vRel, speed - lead.vLead)
+    room = lead.dRel - desired_follow_distance(speed, speed - closing, 1.) - closing
+    weight = min(weight, interp(room, [3., 7.], [0., 1.]), interp(closing, [.3, .8], [1., 0.]),
+                 interp(lead.aLeadK, [.05, .25], [0., 1.]))
+  return weight
+
+
 def rolling_surplus(leads, speed, follow, planned, measured, model_accel):
   """Return excess range for pickup and a coast weight for an easing slowdown."""
   if not (leads[0].status and 7. <= speed < 35. and follow == 1.
@@ -439,6 +459,66 @@ def rolling_surplus(leads, speed, follow, planned, measured, model_accel):
     easing = min(easing, interp(room, [0., 2.], [0., 1.]) * interp(motion, [-.5, 0.], [0., 1.])
                  * interp(lead.aLeadK, [-1., -.5], [0., 1.]))
   return pickup, easing
+
+
+EXIT_COAST_WEIGHT = .6
+
+
+class LeadExit(NamedTuple):
+  radar_frame: int
+  radar_gap: float
+  initial_model_accel: float
+  frame: int
+  model_accel: float
+  clear_since: int = 0
+
+
+def lead_exit_coast(previous, leads, speed, frame, model_accel):
+  """Confirm a near radar lead was replaced by a substantially farther pair of vision estimates."""
+  primary, secondary = leads
+  if not all(lead.status and abs(lead.yRel) <= 1. and 3. <= lead.vLead <= 25.
+             and -1.5 <= lead.aLeadK <= 1.5 and abs(lead.vRel - (lead.vLead - speed)) <= .75
+             for lead in leads):
+    return None, 0.
+  if (freeway_radar_track(primary) is not None and secondary.radar and secondary.radarTrackId == primary.radarTrackId
+      and .70 <= secondary.modelProb <= 1. and abs(primary.dRel - secondary.dRel) < .5
+      and speed < primary.dRel < speed + STOP_DISTANCE + 4. and abs(primary.vRel) < 1.):
+    return LeadExit(frame, primary.dRel, model_accel, frame, model_accel), 0.
+
+  if (previous is None or not 0 < frame - previous.frame <= 100_000_000 or frame - previous.radar_frame > 2_000_000_000
+      or not (.90 <= primary.modelProb <= 1. and .70 <= secondary.modelProb <= 1.)
+      or not (abs(primary.dRel - secondary.dRel) <= 4. and abs(primary.vLead - secondary.vLead) <= 1.5)
+      or any(lead.radar or lead.radarTrackId != -1 for lead in leads)):
+    return None, 0.
+
+  # Radar loss alone gives no relief. Require both estimates beyond the
+  # stationary stopping distance and a model already easing its brake request.
+  gap = min(primary.dRel, secondary.dRel)
+  if gap < previous.radar_gap + 4. or model_accel < previous.model_accel - .05:
+    return None, 0.
+  clear = (model_accel >= previous.initial_model_accel + .2 and gap >= desired_follow_distance(speed, 0., 1.) + 2.
+           and model_accel >= previous.model_accel and all(lead.aLeadK > -.5 for lead in leads))
+  since = (previous.clear_since or frame) if clear else 0
+  state = previous._replace(frame=frame, model_accel=model_accel, clear_since=since)
+  return state, EXIT_COAST_WEIGHT if since and frame - since >= 150_000_000 else 0.
+
+
+class ExitBraking(NamedTuple):
+  start: int
+  frame: int
+  reference: np.ndarray
+  remaining: np.ndarray
+
+  def restore(self, history, leads, speed, frame):
+    """Restore at most the braking history we released, only if a slower lead returns."""
+    for lead in leads:
+      if (lead.status and .9 <= lead.modelProb <= 1. and abs(lead.yRel) <= 1. and 0. <= lead.vLead < speed
+          and 0. < lead.dRel <= desired_follow_distance(speed, lead.vLead, 1.) + 2.):
+        # Bound the reversal of the cost at the same rate as the release.
+        # The solver can still brake harder for either measured obstacle.
+        undo = np.minimum(self.remaining, np.clip(history - self.reference, 0., EXIT_COAST_WEIGHT * .10))
+        return history - undo, self._replace(frame=frame, remaining=self.remaining - undo)
+    return history, self._replace(frame=frame)
 
 
 def opening_coast_weight(leads, speed, planned, measured, model_accel):
@@ -885,7 +965,11 @@ class LongitudinalPlanner:
     self.rolling_radar = None
     self.freeway_radar = None
     self.surplus_radar = None
+    self.gap_sample = None
+    self.slow_sample = None
     self.opening_coast = None
+    self.lead_exit = None
+    self.exit_braking = None
     self.traffic_radar = None
     self.traffic_preview = (0., 0.)
     self.traffic_recovery = 0.
@@ -906,6 +990,72 @@ class LongitudinalPlanner:
     self.a_desired_trajectory = np.zeros(CONTROL_N)
     self.j_desired_trajectory = np.zeros(CONTROL_N)
     self.solverExecutionTime = 0.0
+
+  def _slow_approach(self, sm, speed, stamp, crawl):
+    """Shape the MPC reference on a confirmed slowdown or final approach."""
+    previous, self.slow_sample = self.slow_sample, None
+    leads = self.lead_one, self.lead_two
+    model = sm['modelV2'].action
+    now = time.monotonic_ns()
+    frame = sm['radarState'].mdMonoTime
+    if not (0 < frame <= now and now - frame <= 150_000_000 and
+            all(lead.status and lead.radar and lead.radarTrackId >= 0 for lead in leads)):
+      return 0.
+
+    distance = min(lead.dRel for lead in leads)
+    if crawl:
+      # The low-speed radar override can put an unscored duplicate first.
+      # Require a vision match and agreement on both ranges and velocities.
+      # A fixed range alone admits distant obstacles at a crawl. Only
+      # consider the last six seconds of travel at the current speed.
+      approach_range = min(24., TRAFFIC_MOVING_BUFFER + 6.*speed)
+      if not (-1.5 < self.a_desired < -.05 and -1.5 < sm['carState'].aEgo < -.05 and
+              -1.6 < model.desiredAcceleration <= 0. and max(lead.modelProb for lead in leads) >= .95 and
+              all(0. <= lead.modelProb <= 1. and abs(lead.yRel) <= .75 and abs(lead.yRel-leads[0].yRel) <= .35 and
+                  distance <= lead.dRel < approach_range and lead.dRel-distance <= .5 and abs(lead.vLead-leads[0].vLead) <= .4 and
+                  -.3 < lead.vLead < .8 and -2. < lead.aLeadK <= .1 and max(lead.vRel, lead.vLead-speed) < .1 and
+                  abs(lead.vLead-speed-lead.vRel) <= .35 for lead in leads)):
+        return 0.
+      # Treat the lead as stationary. Reserve 0.8 s of travel and the
+      # distance to brake at 1.25 m/s² before allowing any relief.
+      room = distance - TRAFFIC_MOVING_BUFFER
+      spare = room - .8*speed - speed**2/2.5
+      if spare <= 0. or speed**2 >= -2.*sm['carState'].aEgo*room:
+        return 0.
+    else:
+      if not (-.95 < self.a_desired < 0. and -1.5 < model.desiredAcceleration < -.4 and
+              abs(model.desiredCurvature)*speed**2 < .35 and
+              all(0 < sm.logMonoTime.get(k, 0) <= now and now-sm.logMonoTime[k] <= 100_000_000
+                  for k in planner_required_services(False, False)) and
+              all(traffic_radar_match(lead, leads[0], speed) and lead.dRel < speed+5. and
+                  -1.4 < lead.aLeadK < -.3 and -1.8 < max(lead.vRel, lead.vLead-speed) < -.2 for lead in leads)):
+        return 0.
+
+    tracks = frozenset(lead.radarTrackId for lead in leads)
+    self.slow_sample = stamp, frame, tracks, distance, crawl
+    if previous is None or not (0 < stamp-previous[0] <= 100_000_000 and 0 < frame-previous[1] <= 100_000_000 and
+                                tracks & previous[2] and abs(distance-previous[3]) < .5 and crawl == previous[4]):
+      return 0.
+
+    history = self.mpc.prev_a
+    if crawl:
+      # Use constant deceleration to the 4 m buffer throughout the approach.
+      # The delay reserve above is an eligibility check, not a second offset
+      # to stop short of. Fade out the relief below 0.7 m/s and never bias
+      # the reference toward near-zero braking to keep crawling.
+      weight = interp(spare, [0., .8], [0., 1.]) * interp(speed, [.4, .7, 4., 6.], [0., 1., 1., 0.])
+      target = min(-.15, -speed**2 / (2.*room))
+      window = (T_IDXS_MPC > 0.) & (T_IDXS_MPC < 1.)
+      self.mpc.prev_a = history + weight * np.where(window, np.clip(target-history, 0., .045), 0.)
+      return weight * (STOP_DISTANCE - TRAFFIC_MOVING_BUFFER)
+
+    # Start a mild slowdown earlier, before closure builds into a sharp
+    # correction. Leave every stronger braking reference alone.
+    target = max(-TRAFFIC_LEAD_MAX_DECEL, model.desiredAcceleration, *(lead.aLeadK + .35*lead.vRel for lead in leads))
+    window = (T_IDXS_MPC > 0.) & (T_IDXS_MPC < 1.5)
+    step = clip(self.a_desired - target, 0., .055)
+    self.mpc.prev_a = history - np.where(window, np.clip(history-target, 0., step), 0.)
+    return 0.
 
   def _rolling_brake(self, sm, speed, stamp):
     """Confirm the approach across the Traffic Mode transition using fresh radar updates."""
@@ -932,7 +1082,20 @@ class LongitudinalPlanner:
         (fc.trafficMode and fp.trafficModeBlend == 1.) or
         (model.action.desiredAcceleration < -2.5 and self.lead_one.aLeadK < -3.)):
       reversal = traffic_reversal_preview(leads, speed, fp.tFollow, model.action.desiredAcceleration)
-    self.rolling_radar = stamp, tracks, brake, reversal, self.lead_one.vLead
+    # A lead can brake during gap recovery before the current closing
+    # speed consumes the stopping margin. With a neutral model, require
+    # both slots to report closure and a rapid measured drop in lead speed.
+    model_braking = model.action.desiredAcceleration < -2.5
+    hard_braking = (12. < speed < 20. and fp.tFollow == 1. and not fc.trafficMode and fp.trafficModeBlend == 0.
+                    and -6. < model.action.desiredAcceleration <= 0. and all(
+                      lead.status and lead.radarTrackId == leads[0].radarTrackId and
+                      traffic_radar_match(lead, leads[0], speed, min_accel=-6.) and
+                      lead.aLeadK < -3. and lead.dRel < speed * 2.2 and
+                      (lead.vRel < .5 if model_braking else max(lead.vRel, lead.vLead - speed) < -.3) for lead in leads))
+    # Keep the ordinary preview independent of the wider-range check.
+    frame = sm['radarState'].mdMonoTime
+    brake_frame = frame if hard_braking and 0 < frame <= now and now - frame <= 150_000_000 else 0
+    self.rolling_radar = stamp, tracks, brake, reversal, self.lead_one.vLead, brake_frame
     if previous is None or not 0 < stamp - previous[0] <= 100_000_000 or previous[1] != tracks:
       return 0.
     # Bound only the additional history bias. The solver can still
@@ -942,6 +1105,10 @@ class LongitudinalPlanner:
     # Require a measured drop in speed as well as two braking estimates.
     elapsed = (stamp - previous[0]) * 1e-9
     slowing = (previous[4] - self.lead_one.vLead) / elapsed
+    if (previous[5] and 0 < brake_frame - previous[5] <= 100_000_000 and
+        slowing > (1. if model_braking else 2.5)):
+      limit = interp(self.a_desired, [-.7, 0., .3], [1.15, .85, .45])
+      preview = max(preview, min(2.4, planned + limit))
     if reversal > 0. and previous[3] > 0. and slowing > 1.:
       # Keep the original ramp while accelerating. Let a confirmed
       # slowdown carry more weight once braking is underway.
@@ -1370,20 +1537,38 @@ class LongitudinalPlanner:
     # Never modify measured obstacles, stop constraints or cruise speed.
     traffic_pickup = 0.
     prior, self.surplus_radar = self.surplus_radar, None
+    gap_sample, self.gap_sample = self.gap_sample, None
+    gap_weight = 0.
     recovery = 0.
     coast, self.opening_coast = self.opening_coast, None
+    braking, self.exit_braking = self.exit_braking, None
+    previous_exit, self.lead_exit = self.lead_exit, None
     if (radar_follow and controls.personality == log.LongitudinalPersonality.aggressive and controls.enabled
         and controls.longControlState == LongCtrlState.pid and self.allow_throttle and not cs.steeringPressed
         and not sm['frogpilotCarState'].forceCoast and not sm['radarState'].radarErrors
-        and not traffic_braking_target and mpc_headway == 1. and v_cruise > v_ego + 2.
+        and not traffic_braking_target and v_cruise > v_ego + 2.
         and model.meta.turnDirection == 'none' and abs(model.action.desiredCurvature)*v_ego**2 < .50
         and sm.all_checks(['frogpilotCarState']) and self.model_accel_limits[1] > 0.):
       now = time.monotonic_ns()
-      if all(0 < sm.logMonoTime.get(k, 0) <= now and now-sm.logMonoTime[k] <= 100_000_000
-             for k in ('carState', 'controlsState', 'carControl', 'frogpilotCarState', 'frogpilotPlan', 'modelV2', 'radarState')):
-        leads = self.lead_one, self.lead_two
+      fresh = all(0 < sm.logMonoTime.get(k, 0) <= now and now-sm.logMonoTime[k] <= 100_000_000
+                  for k in ('carState', 'controlsState', 'carControl', 'frogpilotCarState', 'frogpilotPlan', 'modelV2', 'radarState'))
+      leads = self.lead_one, self.lead_two
+      tracking_speed = max(v_ego, self.v_desired_filter.x)
+      # The approach headway may still be extended on the last radar frame.
+      # Track that frame separately from the normal one-second pickup logic.
+      frame = sm['radarState'].mdMonoTime
+      if (fresh and fp.tFollow == 1. and not controls.forceDecel and 0. <= fp.trafficModeBlend <= 1.
+          and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)
+          and 8. <= v_ego <= tracking_speed < 18. and 0 < frame <= now and now - frame <= 150_000_000):
+        if (self.mpc.source == 'cruise' and -2. < self.a_desired < -.15 and -2.5 < cs.aEgo < 0.
+            and -2. < model.action.desiredAcceleration < 0. and len(model.position.x) == ModelConstants.IDX_N
+            and model.position.x[-1] >= 5. * tracking_speed):
+          self.lead_exit, recovery = lead_exit_coast(previous_exit, leads, tracking_speed, frame, model.action.desiredAcceleration)
+        if braking is not None and model.action.desiredAcceleration < 0.:
+          if 0 < frame - braking.frame <= 100_000_000 and frame - braking.start <= 1_000_000_000:
+            self.mpc.prev_a, self.exit_braking = braking.restore(self.mpc.prev_a, leads, tracking_speed, frame)
+      if fresh and mpc_headway == 1.:
         tracks = tuple(freeway_radar_track(lead) for lead in leads)
-        tracking_speed = max(v_ego, self.v_desired_filter.x)
         if (fp.tFollow == 1. and 0. <= fp.trafficModeBlend < 1. and not controls.forceDecel
             and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)
             and len(model.position.x) == ModelConstants.IDX_N and model.position.x[-1] >= 6. * tracking_speed):
@@ -1392,6 +1577,16 @@ class LongitudinalPlanner:
             self.opening_coast = radar_time, tracks, weight, leads[0].dRel
             if coast and coast[1] == tracks and 0 < radar_time - coast[0] <= 100_000_000 and leads[0].dRel > coast[3]:
               recovery = min(weight, coast[2])
+        if (fp.tFollow == 1. and fp.trafficModeBlend == 0. and not sm['frogpilotCarState'].trafficMode
+            and -.15 <= cs.aEgo < .8 and not controls.forceDecel and not recovery and not release_weight and not opening_weight
+            and getattr(frogpilot_toggles, 'toadpilot_responsive_takeoff', False)
+            and len(model.position.x) == ModelConstants.IDX_N and model.position.x[-1] >= 6. * tracking_speed
+            and 0 < frame <= now and now - frame <= 150_000_000):
+          strength = gap_recovery_weight(leads, tracking_speed, model.action.desiredAcceleration)
+          if strength:
+            self.gap_sample = frame, tracks, strength
+            if gap_sample and tracks == gap_sample[1] and 0 < frame - gap_sample[0] <= 100_000_000:
+              gap_weight = min(strength, gap_sample[2])
         pickup, easing = rolling_surplus(leads, tracking_speed, mpc_headway,
                                         self.a_desired, cs.aEgo, model.action.desiredAcceleration)
         if traffic_blend or sm['frogpilotCarState'].trafficMode:
@@ -1424,7 +1619,14 @@ class LongitudinalPlanner:
         # Two fresh observations on the same track must support the
         # quicker start. Keep the normal persistence for other surpluses.
         paired_pullaway = min(pullaway, prior[6]) if paired else 0.
-        if (paired and (paired_pullaway or (pickup and radar_time-started >= 150_000_000)) and not opening_weight
+        if gap_weight and paired and self.a_desired > 0. and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.):
+          history = self.mpc.prev_a
+          # Only advance the near-term change cost. Preserve the current node,
+          # cruise limit, measured obstacles and braking constraints.
+          ceiling = min(.65, self.model_accel_limits[1])
+          ramp = np.interp(T_IDXS_MPC, [0., .35, .9, 1.6], [0., 1., 1., 0.])
+          self.mpc.prev_a = history + gap_weight * ramp * np.clip(ceiling - history, 0., .05)
+        elif (paired and (paired_pullaway or (pickup and radar_time-started >= 150_000_000)) and not opening_weight
             and np.all(self.mpc.prev_a[T_IDXS_MPC < 2.] >= 0.)):
           room = min(pickup, prior[2])
           history = self.mpc.prev_a
@@ -1452,6 +1654,11 @@ class LongitudinalPlanner:
       if np.all(np.diff(history[T_IDXS_MPC <= 1.]) >= 0.):
         advance = recovery * np.where(window, np.clip(-history, 0., .10), 0.)
         if np.any(advance > 0.):
+          if self.lead_exit is not None:
+            if self.exit_braking is None:
+              self.exit_braking = ExitBraking(frame, frame, history.copy(), advance)
+            else:
+              self.exit_braking = self.exit_braking._replace(remaining=self.exit_braking.remaining + advance)
           self.mpc.prev_a = history + advance
           release_weight = 0.
     if (self.traffic_recovery > 0. and rolling_follow and traffic_blend == 1. and self.allow_throttle
@@ -1517,6 +1724,13 @@ class LongitudinalPlanner:
       advance = np.clip(history - future, 0., .30)
       ramp = np.interp(T_IDXS_MPC, [0., DT_MDL, 1., 1.5], [0., 1., 1., 0.])
       self.mpc.prev_a = history - ramp * advance * interp(-self.a_desired, [.10, 1.], [0., 1.])
+
+    crawl = (traffic_blend == 1. and self.traffic_radar is not None and .4 < v_ego < 6. and
+             not traffic_braking_target and not release_weight and self.allow_throttle)
+    if crawl or (aggressive_radar and fp.tFollow == 1. and 10. < v_ego < 14.):
+      traffic_comfort = max(traffic_comfort, self._slow_approach(sm, v_ego, radar_time, crawl))
+    else:
+      self.slow_sample = None
 
     lead_accel_weight = 1.
     if (aggressive_radar and fp.tFollow == 1. and not sm['frogpilotCarState'].trafficMode

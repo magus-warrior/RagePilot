@@ -9,6 +9,7 @@
 #include <QPixmapCache>
 
 #include "selfdrive/ui/qt/onroad/junction_hint.h"
+#include "selfdrive/ui/qt/onroad/road_style.h"
 
 namespace drive_status {
 inline float confidenceFloor(const QJsonObject &status) {
@@ -48,6 +49,35 @@ inline Speed speedState(bool valid, bool longitudinal, bool radarFresh, bool lea
   if (!valid) return Speed::Unknown;
   if (!longitudinal) return Speed::Off;
   return radarFresh && lead ? Speed::Lead : Speed::Cruise;
+}
+
+// Paint is an observation of the two current lane boundaries. Keep it
+// independent of the correction icon and the controller's return checks.
+inline road::Guide lanePaint(float left, float right, float floor, bool split) {
+  using road::Guide;
+  if (split) return Guide::Split;
+  if (!(left >= 0.f && left <= 1.f && right >= 0.f && right <= 1.f)) return Guide::Normal;
+  if (left >= floor && right < floor) return Guide::LeftLine;
+  if (right >= floor && left < floor) return Guide::RightLine;
+  return Guide::Normal;
+}
+
+inline road::Guide laneGuide(const QJsonObject &status, double age, Lane lane, bool split, float left, float right) {
+  using road::Guide;
+  if (split) return Guide::Split;
+  if (!(age >= 0. && age <= 1.25 && status.value("path_recovery_active").toBool())) return Guide::Normal;
+  if (lane == Lane::LeftGap) return Guide::LeftLine;
+  if (lane == Lane::RightGap) return Guide::RightLine;
+  // Return toward a strong line uses the opposite sign from clearance.
+  // Use the measured side directly. Never infer it from the turn.
+  const auto line = status.value("line_return").toObject();
+  if (lane == Lane::Correcting && status.value("centering_reference").toString() == "line_return" &&
+      line.value("active").toBool()) {
+    const int side = line.value("side").toInt();
+    if (side == 1 && left >= .85f && right <= .45f) return Guide::LeftLine;
+    if (side == -1 && right >= .85f && left <= .45f) return Guide::RightLine;
+  }
+  return Guide::Normal;
 }
 
 // Use the same square coordinates on a full camera or a split map. Cache the

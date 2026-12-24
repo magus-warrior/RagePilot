@@ -38,9 +38,10 @@ class SearchHandler(BaseHTTPRequestHandler):
 def main():
   makefile = BUILD / 'Makefile.onroad-test'
   makefile.write_text('''include Makefile
+lateral_settings.o theme_settings.o: ../selfdrive/frogpilot/ui/qt/offroad/mode_selector.h
 lateral_settings.o: ../selfdrive/frogpilot/ui/qt/offroad/lane_confidence.h
 onroad_home.o: ../selfdrive/ui/qt/onroad/drive_status_icons.h ../selfdrive/ui/qt/onroad/junction_hint.h
-test_onroad_controls.o: ../tools/native_ui/test_onroad_controls.cc ../selfdrive/frogpilot/ui/qt/offroad/lane_confidence.h ../selfdrive/ui/qt/onroad/drive_status_icons.h ../selfdrive/ui/qt/onroad/junction_hint.h ../selfdrive/ui/qt/onroad/curve_status.h ../selfdrive/ui/qt/onroad/speed_limit_button.h ../selfdrive/ui/qt/onroad/annotated_camera.h ../selfdrive/ui/qt/sidebar.h ../selfdrive/ui/qt/widgets/cameraview.h
+test_onroad_controls.o: ../tools/native_ui/test_onroad_controls.cc ../selfdrive/frogpilot/ui/qt/offroad/mode_selector.h ../selfdrive/ui/qt/onroad/road_style.h ../selfdrive/frogpilot/ui/qt/offroad/lane_confidence.h ../selfdrive/ui/qt/onroad/drive_status_icons.h ../selfdrive/ui/qt/onroad/junction_hint.h ../selfdrive/ui/qt/onroad/curve_status.h ../selfdrive/ui/qt/onroad/speed_limit_button.h ../selfdrive/ui/qt/onroad/annotated_camera.h ../selfdrive/ui/qt/sidebar.h ../selfdrive/ui/qt/widgets/cameraview.h
 \t$(CXX) -c $(CXXFLAGS) $(INCPATH) -o $@ $<
 test-onroad-controls: test_onroad_controls.o $(filter-out main.o,$(OBJECTS))
 \t$(LINK) $(LFLAGS) -o $@ $(filter-out main.o,$(OBJECTS)) test_onroad_controls.o $(LIBS) -lQt5Test

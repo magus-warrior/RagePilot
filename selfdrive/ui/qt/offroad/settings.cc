@@ -537,8 +537,8 @@ SettingsWindow::SettingsWindow(QWidget *parent) : QFrame(parent) {
 
   setStyleSheet(R"(
     * { color: white; font-size: 50px; }
-    SettingsWindow { background-color: #0d0a1e; }
-    QStackedWidget#settingsBody, ScrollView { background-color: #1a162c; border-radius: 22px; }
+    SettingsWindow { background-color: #0c0721; }
+    QStackedWidget#settingsBody, ScrollView { background-color: #19122e; border-radius: 22px; }
     QFrame#settingsSpectrum {
       background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #ff528f,stop:.20 #ffaf5e,
         stop:.40 #ebf981,stop:.60 #66f3d6,stop:.80 #68a7ff,stop:1 #c377ff);
@@ -546,7 +546,8 @@ SettingsWindow::SettingsWindow(QWidget *parent) : QFrame(parent) {
     QPushButton#settingsTab, QPushButton#settingsBack { color: #d8ceee; background: #211b36;
       border: 2px solid #4b405f; border-radius: 16px; padding: 0 16px; font-size: 38px; font-weight: 600; }
     QPushButton#settingsBack { color: #86f6e7; background: #122329; border-color: #385b61; }
-    QPushButton#settingsTab:checked { color: #110c23; background: #d5adff; border-color: #efd8ff; }
+    QPushButton#settingsTab:checked { color: #110c23; background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
+      stop:0 #72fff1, stop:.5 #6edeff, stop:1 #ce91ff); border-color: #aeffff; }
     QPushButton#settingsTab:pressed, QPushButton#settingsBack:pressed { background: #665187; color: white; }
   )");
 }

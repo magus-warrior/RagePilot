@@ -52,7 +52,9 @@ def _preview(model, speed, geometry):
 
 class CamryLaneReference:
   """Keep camera history separate from the per-tick permission to steer."""
+  BALANCED_LINES = False
   MAX_SPEED = 25.
+  CEILING = .85  # maximum selected lateral acceleration, m/s²
 
   def __init__(self, *, bend_entry=False):
     self.bend_entry = bend_entry
@@ -66,6 +68,8 @@ class CamryLaneReference:
     self.reason = 'initial'
     self.goal = self.arc = self.offset = self.rate = 0.
     self.active = self.ready = False
+    self.precise_pair = False
+    self.paired_since = None
     self.handoff_until = 0.
     self.last_end = None
     self.trusted_at = self.hysteresis = None
@@ -74,6 +78,7 @@ class CamryLaneReference:
 
   def _reset(self):
     self.trusted_at = None
+    self.paired_since = None
     self.frames.clear()
     self.stamp = self.frame = None
     self.good = 0
@@ -122,6 +127,15 @@ class CamryLaneReference:
     return None
 
   def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
+    # Measure steering continuity alongside camera confirmation. A single
+    # matched tick after a missed return should not start a new pair run.
+    f = recovery.feedback
+    if not (paired and not blocked and f.fresh_return and f.can_keep_observation and f.previous_exact
+            and f.latest and f.returned_can is not None and f.checked_at == now):
+      self.paired_since = None
+    elif self.paired_since is None:
+      self.paired_since = now
+
     issue = self._observe(model, speed, stamp, recovery.recovery.confidence_floor)
     if issue:
       return issue
@@ -131,9 +145,7 @@ class CamryLaneReference:
     widths = [g.lane_width for _, g, _ in h]
     width_change = median(widths[-3:]) - median(widths[:3])
     g = h[-1][1]
-    # Use the entry thresholds until an ordinary two-line lane is locked.
-    # During a dip use both *current* boundaries. A drifting width needs
-    # parallel, precise paint. A confidence dip needs a strong opposite line.
+    # Use both current boundaries even during a brief dip.
     probs, stds = model.laneLineProbs, model.laneLineStds
     uncertainty = max(stds[1], stds[2])
     spread = g.max_width_m-g.min_width_m
@@ -144,12 +156,28 @@ class CamryLaneReference:
       if spread > .05 or g.confidence < .80 or uncertainty > .20:
         return 'width'
       self.hysteresis = 'width'
-    if g.confidence < .85 or median(t[1].confidence for t in h) < .85:
-      precise = (any(probs[i] >= .90 and stds[i] <= .18 for i in (1, 2))
-                 and uncertainty <= .25 and spread <= .10 and width_span <= .15)
-      if not precise:
-        if not (g.confidence >= .70 and spread <= .05 and uncertainty <= .27 and
-                any(probs[i] >= .90 and stds[i] <= .20 for i in (1, 2))):
+    median_confidence = median(frame.confidence for _, frame, _ in h)
+    if g.confidence < .85 or median_confidence < .85:
+      strong_line = (any(probs[i] >= .90 and stds[i] <= .18 for i in (1, 2))
+                     and uncertainty <= .25 and spread <= .10 and width_span <= .15)
+      # Two equally precise markings can both miss the strong-line threshold.
+      # Require eight consecutive clear fits. An uncertain frame can leave
+      # old fits in the deque, but resets the consecutive count.
+      self.precise_pair = (self.BALANCED_LINES and not strong_line and self.good >= len(h)
+                           and median_confidence >= .75 and width_span <= .12
+                           and all(frame.confidence >= .70 and frame.max_line_std <= .08
+                                   and frame.max_width_m <= 3.6 and frame.max_width_m-frame.min_width_m <= .08
+                                   for _, frame, _ in h))
+      if self.precise_pair:
+        # A lower current probability can only use the existing 200 ms
+        # continuation window. It cannot acquire or renew trusted_at.
+        if g.confidence < .75:
+          self.hysteresis = 'confidence'
+      elif not strong_line:
+        balanced = (self.BALANCED_LINES and g.confidence >= .80 and uncertainty <= .12 and width_span <= .15)
+        supported = (g.confidence >= .70 and uncertainty <= .27 and
+                     any(probs[i] >= .90 and stds[i] <= .20 for i in (1, 2)))
+        if spread > .05 or not (balanced or supported):
           return 'confidence'
         self.hysteresis = 'confidence'
     if g.max_width_m > 3.6 and uncertainty > .20:
@@ -157,10 +185,10 @@ class CamryLaneReference:
     if self.hysteresis and not self._continuing(now):
       return self.hysteresis
 
-    f = recovery.feedback
-    if not (paired and not blocked and f.fresh_return and f.can_keep_observation and f.previous_exact
-            and f.latest and f.returned_can is not None and f.checked_at == now):
+    if self.paired_since is None:
       return f.blocked_by or 'feedback'
+    if self.precise_pair and not self.active and now-self.paired_since < .10-1e-6:
+      return 'confirming'
 
     samples = list(h)
     tail = samples[-3:]
@@ -252,7 +280,11 @@ class CamryLaneReference:
     # Keep a gentle pull inside 2 cm and restore full tracking by 5.5 cm.
     fraction = min(1., max(0., (reach-.02)/.035))
     correction *= .30 + .70*fraction**2*(3.-2.*fraction)
-    return _bound(self.arc+correction, .85)
+    return _bound(self.arc+correction, self.CEILING)
+
+  def _hold_arc(self):
+    """Lateral acceleration of the road under the car, for the torque allowance."""
+    return self.arc
 
   def _entry_reduction(self, prior, wheel, feedback):
     """Reduce only the extra inward turn on acquisition of a shallow bend.
@@ -305,13 +337,13 @@ class CamryLaneReference:
     # of recovery, weak evidence, or a change of direction.
     step = .008
     if (self.hysteresis is None and abs(self.offset) >= .10 and self.offset*self.rate > 0.
-        and self.offset*self.arc > 0. and abs(self.goal) == .85 and self.goal*prior > .85**2
-        and self.goal*wheel > .85**2):
+        and self.offset*self.arc > 0. and abs(self.goal) == self.CEILING and self.goal*prior > self.CEILING**2
+        and self.goal*wheel > self.CEILING**2):
       step = .004
     # Below the ceiling, unwind more gradually only while the lane
     # arc, goal and wheel all oppose a fast crossing. A change of
     # direction or lost support restores the normal step immediately.
-    elif (self.hysteresis is None and abs(self.rate) > .25 and abs(prior) <= .85
+    elif (self.hysteresis is None and abs(self.rate) > .25 and abs(prior) <= self.CEILING
           and self.arc*self.rate > 0. and wheel*self.rate > 0. and self.goal*self.rate > 0.
           and self.goal*prior > self.goal**2):
       step *= 1. - .5 * min(1., (abs(self.rate)-.25)/.05)
@@ -327,6 +359,7 @@ class CamryLaneReference:
 
   def choose(self, model, speed, stamp, now, recovery, *, ready, paired, blocked, previous, measured, fallback, clearance=False):
     self.hysteresis = None
+    self.precise_pair = False
     wide = recovery.wide
     self.ready = (ready and 10. <= speed < self.MAX_SPEED and 0. <= now-stamp <= .10 and isfinite(previous) and isfinite(measured)
                   and not (wide.side or wide.direction or recovery.wide_target or wide.opened is not None or wide.selected))
@@ -389,6 +422,7 @@ class CamryLaneReference:
                     lane_reference_entry_reduction_mps2=reduction, lane_reference_last_entry=self.last_entry)
     status.update(lane_reference_active=self.active, lane_reference_last_end=self.last_end, lane_reference_reason=self.reason, lane_reference_ticks=self.ticks,
                   lane_reference_runs=self.runs, lane_reference_run_ticks=self.duration, lane_reference_frames=len(self.frames),
+                  lane_reference_precise_pair=self.active and self.precise_pair,
                   lane_reference_goal_mps2=self.goal if self.active else None, lane_reference_arc_mps2=self.arc if self.active else None,
                   lane_reference_rate_mps=self.rate if self.active else None, lane_reference_checks=f.lane_checks,
                   lane_reference_misses=f.lane_misses, lane_reference_hysteresis=self.hysteresis if self.active else None,
@@ -414,8 +448,12 @@ class CamryLaneReference:
       return target+delta
     return target
 
-  def finish(self, steer, eps, limits, recovery, pid, before_i):
-    """Recompute one achievable packet. Never store a remainder or hold a release."""
+  def finish(self, steer, eps, limits, recovery, pid, before_i, hold=0.):
+    """Recompute one achievable packet. Never store a remainder or hold a release.
+
+    hold is the steering request that the road arc under the car needs by
+    itself, in the same units and sign as steer.
+    """
     f = recovery.feedback
     now = f.checked_at
     if self.line_return.trim:
@@ -444,7 +482,12 @@ class CamryLaneReference:
       # Only a request toward center can use extra steering. Allow a
       # buildup to Toyota's zero-motor envelope without waiting for EPS
       # to follow each step. The normal measured limit still applies.
-      tracking = max(2*reserve, round(support)+reserve)
+      # Holding the bend is not a correction. On the inside of a bend the
+      # arc's own torque points away from the midpoint, and a fixed floor
+      # there left the car turning less than the road. Allow the arc's
+      # torque plus the same reserve, within Toyota's zero-motor envelope.
+      arc = max(0., copysign(1., request)*hold*SCALE) if isfinite(hold) else 0.
+      tracking = max(2*reserve, round(support)+reserve, min(limits.STEER_ERROR_MAX, round(arc)+reserve))
       extra = max(0, limits.STEER_ERROR_MAX-tracking) if request*self.offset < 0. else 0
       allowance = tracking + round(self.recovery_gain*extra)
       request = _bound(request, allowance)
@@ -462,5 +505,6 @@ class CamryLaneReference:
         pid.i = before_i
     if self.active:
       recovery.status['centering_midpoint_check'].update(raw_can=raw, pending_can=pending, step_can=step,
-                                                        achievable_pending_can=achievable, allowance_can=allowance)
+                                                        achievable_pending_can=achievable, allowance_can=allowance,
+                                                        limited_can=raw-request)
     return step/SCALE if step != raw else steer

@@ -2,6 +2,8 @@
 #include <QDialog>
 #include <QDir>
 #include <QFontDatabase>
+#include <QFile>
+#include <ctime>
 #include <QPainter>
 #include <QLineEdit>
 #include <QListWidget>
@@ -13,6 +15,7 @@
 
 #include "selfdrive/ui/qt/maps/map_settings.h"
 #include "selfdrive/frogpilot/ui/qt/offroad/lane_confidence.h"
+#include "selfdrive/frogpilot/ui/qt/offroad/mode_selector.h"
 #include "selfdrive/ui/qt/onroad/alerts.h"
 #include "selfdrive/ui/qt/onroad/drive_status_icons.h"
 #include "selfdrive/ui/qt/onroad/annotated_camera.h"
@@ -23,6 +26,129 @@
 
 static void check(bool condition, const char *message) {
   if (!condition) throw std::runtime_error(message);
+}
+
+static void checkSteeringMode() {
+  Params params;
+  const std::string key = "RagePilotSteeringMode";
+  params.remove(key);
+  SteeringModeControl control;
+  control.resize(1200, control.sizeHint().height());
+  control.show();
+  QApplication::processEvents();
+  const auto buttons = control.findChildren<QPushButton*>();
+  check(buttons.size() == 3 && buttons[2]->isChecked() && buttons[2]->text() == "Apex" &&
+        params.get(key).empty(), "Apex is the default without writing a preference");
+  control.grab().save("steering-mode.png");
+  const std::string modes[] = {"solo", "carrot", "apex"};
+  for (int i = 0; i < 3; ++i) {
+    QTest::mouseClick(buttons[i], Qt::LeftButton);
+    check(params.get(key) == modes[i], "Save steering mode");
+    SteeringModeControl reopened;
+    const auto saved = reopened.findChildren<QPushButton*>();
+    for (int j = 0; j < 3; ++j) {
+      check(saved[j]->isChecked() == (j == i), "Exactly one steering mode selected");
+    }
+  }
+  control.hide();
+  params.put(key, "bad");
+  control.show();
+  check(buttons[0]->isChecked() && buttons[0]->text() == "Solo", "Invalid steering mode falls back to model only");
+  params.remove(key);
+}
+
+static long residentKiB() {
+  QFile status("/proc/self/status");
+  if (status.open(QIODevice::ReadOnly)) {
+    for (const auto &line : status.readAll().split('\n')) {
+      if (line.startsWith("VmRSS:")) return line.simplified().split(' ')[1].toLong();
+    }
+  }
+  return 0;
+}
+
+static void checkRoadStyles() {
+  Params params;
+  params.put("RainbowPath", "1");
+  RoadStyleControl control;
+  control.resize(1900, control.sizeHint().height());
+  control.show();
+  QApplication::processEvents();
+  auto buttons = control.findChildren<QPushButton *>();
+  check(buttons.size() == 3 && buttons[1]->isChecked(), "Preserve old Rainbow Road preference");
+  for (int i = 0; i < 3; ++i) {
+    buttons[i]->click();
+    QTest::qWait(200);
+    check(params.get("RainbowPath") == std::to_string(i), "Persist the road style");
+    RoadStyleControl reopened;
+    check(reopened.findChildren<QPushButton *>()[i]->isChecked(), "Reload saved road style");
+  }
+  control.grab().save("road-style.png");
+  params.remove("RainbowPath");
+
+  using road::Guide;
+  const float floor = drive_status::confidenceFloor(QJsonObject{{"lane_confidence_pct", 60}});
+  check(drive_status::lanePaint(.60f, .59f, floor, false) == Guide::LeftLine, "One reliable left line");
+  check(drive_status::lanePaint(.45f, .85f, floor, false) == Guide::RightLine, "One reliable right line");
+  check(drive_status::lanePaint(.65f, .60f, floor, false) == Guide::Normal &&
+        drive_status::lanePaint(.59f, .20f, floor, false) == Guide::Normal, "Both or neither keep normal colors");
+  check(drive_status::lanePaint(.90f, NAN, floor, false) == Guide::Normal, "No cue on invalid probability");
+  check(drive_status::lanePaint(.90f, .2f, floor, true) == Guide::Split, "Split remains yellow");
+  QJsonObject status{{"path_recovery_active", true}, {"centering_reference", "line_return"},
+                    {"line_return", QJsonObject{{"active", true}, {"side", 1}}}};
+  check(drive_status::laneGuide(status, .1, drive_status::Lane::Correcting, false, .95, .25) == Guide::LeftLine,
+        "Line return highlights the trusted boundary");
+  check(drive_status::laneGuide(status, 2., drive_status::Lane::Correcting, false, .95, .25) == Guide::Normal,
+        "Stale line guidance expires");
+  check(drive_status::laneGuide(status, .1, drive_status::Lane::Standby, true, .95, .95) == Guide::Split,
+        "Split cue uses both yellow boundaries");
+  check(road::laneColor(1, 1., Guide::Normal).green() == 255 &&
+        road::laneColor(1, 1., Guide::LeftLine).blue() == 255 &&
+        road::laneColor(2, 1., Guide::Split).red() == 255, "Color meanings");
+  road::Motion motion;
+  motion.advance(10., 20.);
+  check(motion.advance(10.05, 0.) == 0., "Stationary animation pauses");
+  const auto phase = motion.advance(10.1, 20.);
+  check(phase > 0. && motion.advance(20., 20.) == phase, "No animation jump across a paused stream");
+
+  QPolygonF projected;
+  for (int i = 0; i < 33; ++i) {
+    const double f = i / 32.;
+    const double width = 450. - 420.*f;
+    const double x = 1080. + 90.*f*f;
+    const double y = 1080. - 570.*f;
+    projected.prepend(QPointF(x+width, y));
+    projected.append(QPointF(x-width, y));
+  }
+  QImage frame(2160, 1080, QImage::Format_ARGB32_Premultiplied);
+  frame.fill(QColor("#242234"));
+  const long rss = residentKiB();
+  for (auto style : {road::Style::Rainbow, road::Style::Rage}) {
+    for (int i = 0; i < 5; ++i) {
+      QPainter painter(&frame);
+      painter.setRenderHint(QPainter::Antialiasing);
+      road::draw(painter, projected, frame.height(), style, .1*i);
+    }
+    const auto begin = std::clock();
+    for (int i = 0; i < 60; ++i) {
+      QPainter painter(&frame);
+      painter.setRenderHint(QPainter::Antialiasing);
+      road::draw(painter, projected, frame.height(), style, i/60.);
+    }
+    const double ms = 1000. * (std::clock()-begin)/CLOCKS_PER_SEC/60.;
+    std::cout << (style == road::Style::Rainbow ? "Rainbow" : "Rage")
+              << " painter CPU " << ms << " ms/frame, RSS change " << residentKiB()-rss << " KiB" << std::endl;
+    check(frame.pixelColor(25, 25) == QColor("#242234"), "Road paint stays on its projected path");
+    check(frame.pixelColor(1080, 1000) != QColor("#242234"), "Road style renders");
+    frame.fill(QColor("#242234"));
+    {
+      QPainter painter(&frame);
+      painter.setRenderHint(QPainter::Antialiasing);
+      road::draw(painter, projected, frame.height(), style, .4);
+    }
+    frame.save(style == road::Style::Rainbow ? "rainbow-road.png" : "rage-road.png");
+    frame.fill(QColor("#242234"));
+  }
 }
 
 static void checkLaneConfidence() {
@@ -342,6 +468,8 @@ int main(int argc, char **argv) {
   // The caller must isolate both persistent and shared Params before starting.
   check(qEnvironmentVariable("OPENPILOT_PREFIX").startsWith("onroad-test-"), "Isolated Params required");
   QApplication app(argc, argv);
+  checkSteeringMode();
+  checkRoadStyles();
   checkLaneConfidence();
   checkDriveIcons();
   checkDestinationSearch();

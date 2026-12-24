@@ -30,12 +30,12 @@ from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque
-from openpilot.selfdrive.controls.lib.ragepilot_camry import RagePilotController
+from openpilot.selfdrive.controls.lib.ragepilot_camry import RagePilotController, steering_mode
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, should_stop_for_long_control
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
 from openpilot.selfdrive.toad_modeld.single_line_clearance import clear_junction_until, localizer_ready
-from openpilot.selfdrive.toad_modeld.path_recovery import (LANE_CONFIDENCE_KEY, ModelPathRecovery, confidence_percent,
+from openpilot.selfdrive.toad_modeld.path_recovery import (LANE_CONFIDENCE_KEY, ModelPathRecovery, PathRecovery, confidence_percent,
                                                           recovery_enabled, recovery_inputs_valid)
 
 from openpilot.system.hardware import HARDWARE
@@ -130,6 +130,8 @@ def curvature_cap_alert_required(curvature_limited, controller_saturated, reques
 
 
 class Controls:
+  requested_steering_mode: str | None = None
+
   def __init__(self, CI=None):
     self.params = Params()
 
@@ -205,7 +207,7 @@ class Controls:
       self.LaC = LatControlPID(self.CP, self.CI)
     elif self.CP.lateralTuning.which() == 'torque':
       if self.CP.carName == "toyota" and self.CP.carFingerprint == TOADPILOT_FINGERPRINT:
-        self.LaC = RagePilotController(self.CP, self.CI)
+        self.LaC = RagePilotController(self.CP, self.CI, mode=steering_mode(self.params))
         self.camry_torque_limits = ToyotaControllerParams(self.CP)
       else:
         self.LaC = LatControlTorque(self.CP, self.CI)
@@ -887,13 +889,24 @@ class Controls:
 
   def _camry_path_curvature(self, CS, model, lateral_active):
     now = time.monotonic()
-    output = self.sm['carOutput'].actuatorsOutput
     # data_sample may reuse CS_prev when the carState socket times out.
     # Never let a cached steering or pedal sample confirm an offset.
     valid = self.camry_driver_time is not None and recovery_inputs_valid(self.sm, CS) and self.sm.all_checks(['carOutput'])
     self.camry_inputs_fresh = (valid and 0. <= now - self.camry_driver_time <= .03 and
                                0. <= now - self.sm.logMonoTime['modelV2'] * 1e-9 <= .10 and
                                0. <= now - self.sm.logMonoTime['carOutput'] * 1e-9 <= .03)
+    mode = getattr(self.LaC, 'mode', 'pulse')
+    if mode in ('carrot', 'solo'):
+      self.starpilot_path_recovery.status = dict(
+        centering_mode=mode, centering_reference='model', centering_condition='disabled',
+        path_recovery_version=PathRecovery.VERSION, path_recovery_enabled=False, path_recovery_active=False,
+        path_recovery_confirmed=False, path_recovery_state='gated', path_recovery_gate='model_only',
+        path_recovery_curvature_delta=0., lane_reference_active=False, lane_reference_weight=0.,
+        lane_confidence_pct=self.lane_confidence_pct)
+      if mode == 'carrot' and lateral_active:
+        return self.LaC.carrot.curvature(model, self.desired_curvature)
+      return model.action.desiredCurvature
+    output = self.sm['carOutput'].actuatorsOutput
     fault = getattr(CS, 'steerFaultTemporary', False) or getattr(CS, 'steerFaultPermanent', False)
     limited, paired, aligned = self.starpilot_path_recovery.feedback.check(
       output, self.sm.logMonoTime.get('carOutput', 0) * 1e-9, now, valid and not fault, self.steer_limited)
@@ -936,6 +949,7 @@ class Controls:
     # Keep the existing path available for a handoff. A valid ordinary
     # lane supplies the complete target, including at the exact midpoint.
     status = self.starpilot_path_recovery.status
+    status['centering_mode'] = mode
     lane = getattr(self, 'camry_lane', None)
     if lane is not None:
       ready = (midpoint_allowed and self.camry_inputs_fresh and status['path_recovery_enabled'] and not was_choosing
@@ -971,6 +985,28 @@ class Controls:
       status['centering_condition'] = 'brake' if CS.brakePressed else 'slow'
     return result
 
+  def _apply_camry_steering_mode(self, CS, CC):
+    # Toyota MAIN_ON is cruiseState.available. Cancel only clears enabled
+    # and can leave Always-On Lateral in control.
+    mode = self.requested_steering_mode
+    if (not mode or not isinstance(self.LaC, RagePilotController) or mode == self.LaC.mode or
+        CS.cruiseState.available or CS.cruiseState.enabled or CC.enabled or self.active or CC.latActive or CC.longActive or
+        self.sm['frogpilotCarState'].alwaysOnLateralEnabled or not CS.canValid or CS.steerFaultTemporary or CS.steerFaultPermanent):
+      return
+
+    # Let the last steering command clear before discarding its paired
+    # feedback. A stale sample or an outstanding request defers the change.
+    now = time.monotonic()
+    output = self.sm['carOutput'].actuatorsOutput
+    if (self.camry_driver_time is None or not 0. <= now-self.camry_driver_time <= .03 or
+        not self.sm.all_checks(['carOutput', 'frogpilotCarState']) or
+        not 0. <= now-self.sm.logMonoTime['carOutput']*1e-9 <= .03 or
+        output.toadPilotSteerRequest or output.steerOutputCan != 0 or output.toadPilotHighTorqueTargetCan != 0):
+      return
+    self.LaC.set_mode(mode)
+    self.starpilot_path_recovery = self.LaC.recovery
+    self.camry_lane = self.LaC.lane
+
   def state_control(self, CS):
     """Given the state, this function returns a CarControl packet"""
 
@@ -984,7 +1020,9 @@ class Controls:
     self.curvature = -self.VM.calc_curvature(steer_angle_without_offset, CS.vEgo, lp.roll)
 
     # Update Torque Params
-    if isinstance(self.LaC, FrogPilotCamryTorque):
+    if isinstance(self.LaC, RagePilotController) and self.LaC.carrot is not None:
+      self.LaC.carrot.update_tune(self.sm)
+    elif isinstance(self.LaC, FrogPilotCamryTorque):
       self.LaC.update_tune(self.sm, self.frogpilot_toggles)
     elif self.CP.lateralTuning.which() == 'torque':
       torque_params = self.sm['liveTorqueParameters']
@@ -1025,6 +1063,7 @@ class Controls:
 
     if not CC.latActive:
       self.LaC.reset()
+      self._apply_camry_steering_mode(CS, CC)
     if not CC.longActive:
       if self.use_old_long:
         self.LoC.reset_old_long(v_pid=CS.vEgo)
@@ -1463,6 +1502,8 @@ class Controls:
       if isinstance(self.LaC, FrogPilotCamryTorque):
         # Read preferences outside the 100 Hz steering loop.
         self.lane_confidence_pct = confidence_percent(self.params.get(LANE_CONFIDENCE_KEY))
+        if isinstance(self.LaC, RagePilotController):
+          self.requested_steering_mode = steering_mode(self.params, startup=False)
       if self.CP.notCar:
         self.joystick_mode = self.params.get_bool("JoystickDebugMode")
       time.sleep(0.1)

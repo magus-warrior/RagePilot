@@ -1,4 +1,5 @@
 #include "selfdrive/frogpilot/ui/qt/offroad/theme_settings.h"
+#include "selfdrive/frogpilot/ui/qt/offroad/mode_selector.h"
 
 void updateAssetParam(const QString &assetParam, Params &params, const QString &value, bool add) {
   QStringList assets = QString::fromStdString(params.get(assetParam.toStdString())).split(",", QString::SkipEmptyParts);
@@ -104,6 +105,7 @@ FrogPilotThemesPanel::FrogPilotThemesPanel(FrogPilotSettingsWindow *parent) : Fr
   addItem(themesLayout);
 
   FrogPilotListWidget *themesList = new FrogPilotListWidget(this);
+  themesList->addItem(new RoadStyleControl(themesList));
 
   ScrollView *themesPanel = new ScrollView(themesList, this);
 
@@ -126,7 +128,6 @@ FrogPilotThemesPanel::FrogPilotThemesPanel(FrogPilotSettingsWindow *parent) : Fr
     {"DownloadStatusLabel", tr("Download Status"), "", ""},
 
     {"HolidayThemes", tr("Holiday Themes"), tr("Holiday-based visual themes for openpilot. Minor holidays last one day; major holidays (Christmas, Easter, Halloween, etc.) continue all week."), "../frogpilot/assets/toggle_icons/icon_calendar.png"},
-    {"RainbowPath", tr("Rainbow Path"), tr("The path on the driving screen turns into a Mario Kart inspired \"Rainbow Path\"."), "../frogpilot/assets/toggle_icons/icon_rainbow.png"},
     {"RandomEvents", tr("Random Events"), tr("Random cosmetic events that trigger after certain driving conditions. These events are purely for fun and don't affect driving controls!"), "../frogpilot/assets/toggle_icons/icon_random.png"},
     {"RandomThemes", tr("Random Themes"), tr("Cycles through your downloaded themes randomly on each boot, giving every theme in your collection a chance to shine!"), "../frogpilot/assets/toggle_icons/icon_random_themes.png"},
     {"StartupAlert", tr("Startup Alert"), tr("The text of the \"Startup Alert\" message that appears at the beginning of a drive."), "../frogpilot/assets/toggle_icons/icon_message.png"}

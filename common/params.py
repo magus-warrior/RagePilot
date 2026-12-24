@@ -8,6 +8,7 @@ class Params(_Params):
   _internal_keys = {
     "StartAccelRamp",
     "RagePilotLaneConfidence",
+    "RagePilotSteeringMode",
     "ToadPilotConfig",
     "ToadPilotHealth",
     "ToadPilotResetTune",
@@ -30,6 +31,7 @@ class Params(_Params):
   _persistent_internal_keys = {
     "StartAccelRamp",
     "RagePilotLaneConfidence",
+    "RagePilotSteeringMode",
     "ToadPilotConfig",
     "ToadPilotSteeringResponseRequest",
     "ToadPilotStopGoLastRoute",

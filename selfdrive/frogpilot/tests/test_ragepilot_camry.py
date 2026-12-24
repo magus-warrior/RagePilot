@@ -19,9 +19,9 @@ def fixture():
   return cp, cs
 
 
-def warm():
+def warm(mode='apex'):
   cp, cs = fixture()
-  c = RagePilotController(cp, None)
+  c = RagePilotController(cp, None, mode=mode)
   c.lane.ready = c.lane.active = True
   c.lane.goal = -.05
   f = c.recovery.feedback
@@ -474,7 +474,8 @@ def test_bounded_blend_never_adds_a_rise_or_delays_a_release(sign):
 
 @pytest.mark.parametrize('sign', [-1., 1.])
 @pytest.mark.parametrize('stop', ['gas', 'override', 'stale', 'fault', 'signal', 'disable', 'brake', 'lane', 'steady'])
-def test_controls_runs_one_cycle_per_return_and_clears_motion(monkeypatch, sign, stop):
+@pytest.mark.parametrize('mode', ['pulse', 'apex'])
+def test_controls_runs_one_cycle_per_return_and_clears_motion(monkeypatch, sign, stop, mode):
   import json
   import math
 
@@ -486,7 +487,7 @@ def test_controls_runs_one_cycle_per_return_and_clears_motion(monkeypatch, sign,
   c, cs = setup()
   c.CP, _ = fixture()
   c.CP.minSteerSpeed, c.CP.notCar, c.CP.openpilotLongitudinalControl = 0., False, False
-  c.LaC = RagePilotController(c.CP, None)
+  c.LaC = RagePilotController(c.CP, None, mode=mode)
   c.starpilot_path_recovery, c.camry_lane = c.LaC.recovery, c.LaC.lane
   c.camry_torque_limits = LIMITS
   c.joystick_mode = c.use_old_long = c.enabled = False
@@ -587,7 +588,7 @@ def test_only_slowdowns_with_confirmed_wheel_motion(decel, travel, expected):
 @pytest.mark.parametrize('sign', [-1., 1.])
 @pytest.mark.parametrize('arc, weight', [(.0, 1.), (.03, 1.), (.045, .5), (.06, 0.), (.15, 0.)])
 def test_rapid_wheel_travel_only_starts_easing_on_a_straight(sign, arc, weight):
-  c, cs, sample = warm()
+  c, cs, sample = warm(mode='pulse')
   assert c.lane.bend_entry
   c.motion = 0.
   c.lane.arc = sign * arc
@@ -606,3 +607,29 @@ def test_slowdown_easing_fades_on_little_motion_and_exits_on_bend():
   c.lane.arc = .12
   sample(22)
   assert not c.motion and not c.error_filter.ease and not c.build_share
+
+
+@pytest.mark.parametrize('mode', ['apex', 'pulse'])
+@pytest.mark.parametrize('sign', [-1., 1.])
+@pytest.mark.parametrize('arc_can, allowance', [(0, 100), (-200, 100), (200, 250), (450, 350)])
+def test_inside_bend_allows_only_matching_near_arc_torque(mode, sign, arc_can, allowance):
+  c, cs, _ = warm(mode)
+  lane, f = c.lane, c.recovery.feedback
+  # The preview is still turning even when the road at the car is straight.
+  # At the old 100 CAN floor a supported bend can take one more Toyota step.
+  lane.offset, lane.arc = sign*.12, -sign*.45
+  lane.near_arc = -sign*arc_can*c.torque_params.latAccelFactor/1500
+  f.latest, f.returned_can = (10.20, sign*100/1500), sign*100
+  f.checked_at, f.output_time = 10.21, 10.206
+  c.recovery.status['centering_midpoint_check'] = {}
+  vm = NS(calc_curvature=lambda *_: 0., curvature_factor=lambda _: 1./3., sR=14.)
+  params = NS(angleOffsetDeg=0., roll=0.)
+  limits = NS(STEER_MAX=1500, STEER_ERROR_MAX=350, STEER_DELTA_UP=15, STEER_DELTA_DOWN=25)
+  k = -sign*.6/cs.vEgo**2
+  request, _, _ = c.steer(True, cs, 10.206, vm, params, False, k, k, False, .42, None, None, None, True, limits)
+  check = c.recovery.status['centering_midpoint_check']
+  assert sign*check['raw_can'] > allowance
+  assert check['allowance_can'] == allowance
+  assert check['limited_can'] == check['raw_can'] - sign*allowance
+  assert round(request*1500) == check['step_can'] == sign*min(115, allowance)
+  assert f.expected_step == (f.latest, check['step_can'])

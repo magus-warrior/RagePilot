@@ -18,6 +18,16 @@ from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneRefere
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
 
 
+STEERING_MODE_KEY = 'RagePilotSteeringMode'
+
+
+def steering_mode(params, *, startup=True):
+  """Only explicit valid preferences can request a change during a drive."""
+  value = params.get(STEERING_MODE_KEY)
+  default = ('apex' if not value else 'solo') if startup else None
+  return {b'apex': 'apex', b'pulse': 'carrot', b'carrot': 'carrot', b'solo': 'solo'}.get(value, default)
+
+
 class WheelResponse:
   """Measure wheel travel over 50 ms and deceleration over 200 ms."""
 
@@ -274,24 +284,19 @@ class DriftLaneReference(CamryLaneReference):
     return rate+self.rate_change
 
 
-class SteadyLaneReference(DriftLaneReference):
-  """Steer from a smoothed estimate of position and drift across the lane.
+class LaneMotion:
+  """Position and drift across the lane from measured displacement and direction.
 
   Each camera frame's midpoint and lane direction carry a centimetre or two
-  of jitter. Feeding them straight into the position and drift gains turns
-  that jitter into steering. Here position and drift come from the measured
-  lane displacement and lane direction, smoothed over several frames. The
-  wheel's measured turn fills in between frames, relative to a neutral turn
-  that is itself learned from the measured lane direction. The previewed
-  road arc is the feed-forward target. It moves the neutral turn when it
-  changes and never enters the motion estimate as an absolute value, so a
-  misread arc is corrected by the camera within a second or two.
-  Eligibility, the torque allowance and the feedback checks keep the
-  observed offset from the parent classes.
+  of jitter. Here they are smoothed over several frames. The wheel's
+  measured turn fills in between frames, relative to a neutral turn that is
+  itself learned from the measured lane direction. Changes in the near-field
+  road arc move the neutral turn. The longer preview anticipates upcoming
+  curvature in the steering target without advancing the motion estimate
+  by the same amount. Pulse and Apex share this estimate.
   """
-  MAX_SPEED = 35.   # the gains work in lateral acceleration, so they hold at highway speed
-  LAG = .42         # steering delay used by the parent projection, seconds
-  RESPONSE = .8     # closed-loop rate, rad/s, critically damped
+  LAG = .42         # steering delay used by the projection, seconds
+  PREVIEW_SHARE = .65  # interpolate between near and forward road arc
   FRAME = .05       # camera frame period, seconds
   POSITION = .09    # share of a frame's position error applied to position
   DRIFT = .054      # the same error applied to drift, per second
@@ -306,21 +311,138 @@ class SteadyLaneReference(DriftLaneReference):
   LEAN_SHARE = .1   # share of a frame's disagreement entering that average
   FOLLOW = .06      # share per frame by which the push follows neutral minus arc
   LIMIT = .27       # correction on top of the road arc, m/s²
-  HOLD = .30        # longest unmatched torque return bridged, seconds
+  HOLD = .30        # longest gap the estimate runs through, seconds
   # Largest total lateral request, m/s². The road arc alone is accepted up to
   # 0.85, so a ceiling at that value left no room to correct in a firm bend.
   CEILING = 1.0
 
+  def _start_motion(self):
+    self.estimate = self.drift = self.push = self.wheel = self.neutral = self.lean = self.arc_seen = 0.
+    self.near_arc = self.feedforward = 0.
+    self.tick = self.seen = self.tick_now = None
+    self.rate_error = self.projected_rate = self.applied_push = 0.
+
+  def _read_wheel(self, measured, speed, now):
+    self.wheel = measured * speed**2 if isfinite(measured) and isfinite(speed) else float('nan')
+    self.tick_now = now
+
+  def _tracking_rate(self, heading_speed, lateral):
+    now, wheel = self.tick_now, self.wheel
+    self.near_arc = median(g.lane_curvature for _, g, _ in list(self.frames)[-3:]) * self.speed**2
+    self.feedforward = self.near_arc + self.PREVIEW_SHARE * (self.arc-self.near_arc)
+    # On a shallow approach where the wheel is already turning toward the
+    # midpoint, a late lane-heading measurement can hide closing motion.
+    # Give the wheel prediction more weight until the offset has fallen.
+    relative = wheel-self.near_arc
+    support = 0.
+    if self.offset*relative > 0. and self.offset*wheel > 0. and self.offset*lateral < 0. and self.offset*heading_speed < 0.:
+      support = max(0., min(1., (abs(relative)-.08)/.055, (abs(self.offset)-.10)/.05,
+                             (.04-max(abs(self.arc), abs(self.near_arc)))/.025,
+                             (abs(wheel)-.08)/.055, (.035-abs(self.push))/.02))
+    heading_share = 1.-support
+    elapsed = now-self.tick if self.tick is not None else None
+    state = self.estimate+self.drift+self.push+self.neutral+self.lean+self.rate_error
+    if elapsed is None or self.seen is None or not (.005 <= elapsed <= self.HOLD and isfinite(wheel) and isfinite(state)):
+      # Start from the observed medians. Road crown outlasts a short
+      # interruption, so keep the learned push for a few seconds only.
+      if elapsed is None or not (0. < elapsed <= self.REMEMBER and isfinite(self.push)):
+        self.push = 0.
+      self.estimate, self.drift, self.seen = self.offset, heading_speed, self.stamp
+      self.rate_error = 0.
+      self.neutral, self.lean = self.near_arc+self.push, 0.
+    else:
+      # The wheel follows the road under the car. An upcoming bend should
+      # change the steering target before it changes the motion estimate.
+      self.neutral = _bound(self.neutral+self.near_arc-self.arc_seen, 1.)
+      # Positive lateral acceleration turns right and slows leftward drift.
+      neutral = self.near_arc+self.push
+      self.neutral = neutral+heading_share*(self.neutral-neutral)
+      turn = _bound(wheel-self.neutral, .5)
+      self.estimate += elapsed*self.drift - .5*turn*elapsed**2
+      self.drift -= elapsed*turn
+      if self.seen != self.stamp:
+        # One correction per camera frame. Repeated ticks only predict.
+        self.seen = self.stamp
+        frame = self.frames[-1][1]
+        error = _bound(frame.lane_offset-self.estimate, .10)
+        turning = _bound(frame.lane_slope*self.speed-self.drift, .30)
+        # A biased tangent can indicate a return even as both lines move
+        # away. Compare the width-discounted lane motion with the wheel
+        # prediction. The position update also measures the missing motion
+        # in m/s. Average the two once per frame, never per steering tick.
+        common = _bound(lateral-self.drift, .20)
+        observed = .5*(common + self.POSITION*error/self.FRAME) if self.hysteresis is None else 0.
+        self.rate_error += self.LEAN_SHARE*(observed-self.rate_error)
+        self.lean += self.LEAN_SHARE*(turning-self.lean)
+        # Lane direction is an angle, so its jitter in m/s grows with speed.
+        scale = max(1., self.speed/20.)
+        x = min(1., max(0., (abs(self.lean)/scale-self.LEAN[0])/(self.LEAN[1]-self.LEAN[0])))
+        rate = self.SLOW/scale + (self.FAST-self.SLOW/scale)*x*x*(3.-2.*x)
+        rate = .3 + heading_share*(rate-.3)
+        self.estimate += self.POSITION*error
+        self.drift += self.DRIFT*error + 2.*rate*self.FRAME*turning
+        # Drifting left faster than the wheel explains means the turn that
+        # holds this lane is further right than assumed.
+        self.neutral = _bound(self.neutral + heading_share*rate**2*self.FRAME*turning, 1.)
+        self.push = _bound(self.push + self.PUSH*error + heading_share*self.FOLLOW*(self.neutral-self.near_arc-self.push), self.PUSH_LIMIT)
+    neutral = self.near_arc+self.push
+    self.neutral = neutral+heading_share*(self.neutral-neutral)
+    self.tick, self.arc_seen = now, self.near_arc
+    self.rate_change = 0.
+    return self.drift
+
+  def _motion_correction(self, share):
+    return share*self.rate_error, 0.
+
+  def _goal(self, wheel):
+    lag = self.LAG
+    relative = _bound(wheel-self.neutral, .20)
+    # Apply the rate correction to the projection only. The observer
+    # still follows the measured wheel and the current two-line fit.
+    share = min(1., max(0., (abs(self.estimate)-.05)/.08))
+    rate, arc_correction = self._motion_correction(share)
+    self.projected_rate = self.drift + rate
+    forward = self.estimate + lag*self.projected_rate - .5*relative*lag**2
+    arriving = self.projected_rate - lag*relative
+    self.projected = forward
+    # The parent torque allowance reads this. Full by 20 cm of projected error.
+    x = min(1., max(0., (abs(forward)-.05)/.15)) if self.offset*forward > 0. else 0.
+    self.recovery_gain = x*x*(3.-2.*x)
+    # A large push learned on the previous arc can reverse the correction
+    # or hold the turn through an exit. Keep the estimate for the wheel
+    # prediction, but attenuate its direct contribution away from center.
+    self.applied_push = self.push / (1. + share*(self.push/.05)**2)
+    # Increase position feedback only when the predicted recovery is too
+    # optimistic. Full weight at 20 cm with a 5 cm/s outward error.
+    outward = share*min(1., max(0., self.estimate*self.rate_error/.01)) if self.estimate*forward > 0. else 0.
+    self.feedback = self.applied_push + (self.RESPONSE**2 + .45*outward)*forward + 2.*self.RESPONSE*arriving + arc_correction
+    return _bound(self.feedforward+_bound(self.feedback, self.LIMIT), self.CEILING)
+
+  def _hold_arc(self):
+    # The wheel has to hold the road under the car. The preview falls away
+    # before the exit of a bend and rises before its entry.
+    return self.near_arc
+
+
+class SteadyLaneReference(LaneMotion, DriftLaneReference):
+  """Pulse. Steer from the smoothed estimate of position and drift across the lane.
+
+  The previewed road arc is the feed-forward target. Eligibility, the
+  torque allowance and the feedback checks keep the observed offset from
+  the parent classes.
+  """
+  MAX_SPEED = 35.   # the gains work in lateral acceleration, so they hold at highway speed
+  RESPONSE = .8     # closed-loop rate, rad/s, critically damped
+
   def __init__(self):
     super().__init__()
-    self.estimate = self.drift = self.push = self.wheel = self.neutral = self.lean = self.arc_seen = 0.
-    self.tick = self.seen = self.kept = None
+    self._start_motion()
+    self.kept = None
     self.holding = False
 
   def choose(self, model, speed, stamp, now, recovery, **kwargs):
     measured, previous = kwargs.get('measured', 0.), kwargs.get('previous', 0.)
-    self.wheel = measured * speed**2 if isfinite(measured) and isfinite(speed) else float('nan')
-    self.tick_now = now
+    self._read_wheel(measured, speed, now)
     choice = super().choose(model, speed, stamp, now, recovery, **kwargs)
     if self.active:
       self.kept = now
@@ -334,79 +456,203 @@ class SteadyLaneReference(DriftLaneReference):
     recovery.status.update(lane_reference_holding=self.holding,
                            lane_reference_estimate_m=self.estimate if self.active else None,
                            lane_reference_drift_mps=self.drift if self.active else None,
+                           lane_reference_projected_rate_mps=self.projected_rate if self.active else None,
+                           lane_reference_applied_push_mps2=self.applied_push if self.active else None,
                            lane_reference_push_mps2=self.push if self.active else None,
-                           lane_reference_neutral_mps2=self.neutral if self.active else None)
+                           lane_reference_neutral_mps2=self.neutral if self.active else None,
+                           lane_reference_near_mps2=self.near_arc if self.active else None,
+                           lane_reference_feedforward_mps2=self.feedforward if self.active else None)
     if self.holding:
       return previous
     if not self.active:
       self.kept = None
     return choice
 
-  def _tracking_rate(self, heading_speed, lateral):
-    now, wheel = self.tick_now, self.wheel
-    elapsed = now-self.tick if self.tick is not None else None
-    state = self.estimate+self.drift+self.push+self.neutral+self.lean
-    if elapsed is None or not (.005 <= elapsed <= self.HOLD and isfinite(wheel) and isfinite(state)):
-      # Start from the observed medians. Road crown outlasts a short
-      # interruption, so keep the learned push for a few seconds only.
-      if elapsed is None or not (0. < elapsed <= self.REMEMBER and isfinite(self.push)):
-        self.push = 0.
-      self.estimate, self.drift, self.seen = self.offset, heading_speed, self.stamp
-      self.neutral, self.lean = self.arc+self.push, 0.
-    else:
-      # A change in the previewed arc moves the neutral turn with it. Its
-      # absolute value stays out, so a constant preview error cannot
-      # masquerade as sideways motion.
-      self.neutral = _bound(self.neutral+self.arc-self.arc_seen, 1.)
-      # Positive lateral acceleration turns right and slows leftward drift.
-      turn = _bound(wheel-self.neutral, .5)
-      self.estimate += elapsed*self.drift - .5*turn*elapsed**2
-      self.drift -= elapsed*turn
-      if self.seen != self.stamp:
-        # One correction per camera frame. Repeated ticks only predict.
-        self.seen = self.stamp
-        frame = self.frames[-1][1]
-        error = _bound(frame.lane_offset-self.estimate, .10)
-        turning = _bound(frame.lane_slope*self.speed-self.drift, .30)
-        self.lean += self.LEAN_SHARE*(turning-self.lean)
-        # Lane direction is an angle, so its jitter in m/s grows with speed.
-        scale = max(1., self.speed/20.)
-        x = min(1., max(0., (abs(self.lean)/scale-self.LEAN[0])/(self.LEAN[1]-self.LEAN[0])))
-        rate = self.SLOW/scale + (self.FAST-self.SLOW/scale)*x*x*(3.-2.*x)
-        self.estimate += self.POSITION*error
-        self.drift += self.DRIFT*error + 2.*rate*self.FRAME*turning
-        # Drifting left faster than the wheel explains means the turn that
-        # holds this lane is further right than assumed.
-        self.neutral = _bound(self.neutral + rate**2*self.FRAME*turning, 1.)
-        self.push = _bound(self.push + self.PUSH*error + self.FOLLOW*(self.neutral-self.arc-self.push), self.PUSH_LIMIT)
-    self.tick, self.arc_seen = now, self.arc
-    self.rate_change = 0.
-    return self.drift
 
-  def _goal(self, wheel):
-    lag = self.LAG
-    relative = _bound(wheel-self.neutral, .20)
-    forward = self.estimate + lag*self.drift - .5*relative*lag**2
-    arriving = self.drift - lag*relative
-    self.projected = forward
-    # The parent torque allowance reads this. Full by 20 cm of projected error.
-    x = min(1., max(0., (abs(forward)-.05)/.15)) if self.offset*forward > 0. else 0.
-    self.recovery_gain = x*x*(3.-2.*x)
-    correction = self.RESPONSE**2*forward + 2.*self.RESPONSE*arriving
-    return _bound(self.arc+_bound(self.push+correction, self.LIMIT), self.CEILING)
+class LaneMidpointController(LaneMotion, DriftLaneReference):
+  """Apex. Track an absolute road arc with damped midpoint and heading feedback.
+
+  Position, drift and the steady push come from the shared lane motion
+  estimate. The learned push takes the place of a separate integral.
+
+  The shared Camry reference checks both boundaries, camera continuity and
+  the paired return before computing a goal. Only acquisition mixes in the
+  model. Disagreement can veto tracking, even after full acquisition.
+  """
+  BALANCED_LINES = True
+  MAX_SPEED = 35.
+  RESPONSE = .70  # rad/s, critically damped
+  RELEASE = .15   # maximum withdrawal on fresh but unmatched feedback
+
+  def __init__(self):
+    super().__init__()
+    self.bend_entry = False
+    self.widths = deque(maxlen=41)
+    self.disagreement = self.lane_goal = None
+    self.opening = False
+    self.holding = False
+    self.feedback = self.arc_trim = 0.
+    self._start_motion()
+    self._clear_tracking()
+
+  def _motion_correction(self, share):
+    self.arc_trim = 0.
+    # A biased tangent can keep the estimate near zero as the car crosses
+    # the midpoint. Use the filtered, width-discounted rate error earlier
+    # when the measured position also disagrees in the same direction.
+    side = copysign(1., self.rate_error)
+    gap = side*(self.offset-self.estimate)
+    # A given angle error appears as a larger drift at higher speeds.
+    mismatch = abs(self.rate_error)/max(1., self.speed/20.)
+    if self.hysteresis is not None or gap <= .02 or mismatch <= .05 or self.weight < 1.:
+      return super()._motion_correction(share)
+    # Require the fitted bend to oppose the observed motion. Do not
+    # countersteer a bend just because the position estimate lags.
+    opposing = max(0., -side*self.feedforward)
+    support = min(1., (gap-.02)/.03, (mismatch-.05)/.03, opposing/.05)
+    rate = max(share, support)*self.rate_error
+
+    # On the inside of a bend the fitted arc can overpower the return.
+    # Withdraw only opposing feedforward, within the existing
+    # feedback and acceleration limits.
+    away = min(1., max(0., (side*self.offset-.05)/.08))
+    trim = min(opposing, .12, 2.*self.RESPONSE*abs(self.rate_error))
+    self.arc_trim = side*support*away*trim
+    return rate, self.arc_trim
+
+  def _clear_tracking(self):
+    # Clearing seen restarts the estimate from the observed medians. The
+    # learned push outlasts a short interruption.
+    self.seen = self.ramped = self.last_direct = self.disputed_at = None
+    self.weight = 0.
+
+  def _reset(self):
+    super()._reset()
+    self.widths.clear()
+    self.opening = False
+    self._clear_tracking()
+
+  def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
+    reason = super()._target(model, speed, stamp, now, recovery, paired, blocked, measured)
+    if reason not in ('lane', recovery.feedback.blocked_by or 'feedback'):
+      return reason
+    g = recovery.geometry
+    if not (g.valid and recovery.frame == model.frameId and recovery.previous_stamp == stamp
+            and isfinite(model.action.desiredCurvature) and abs(g.path_bias) <= .50):
+      return 'path_bias'
+
+    # A single marking can move slowly enough to pass the short width
+    # window at a fork. Compare the observed span over two seconds too.
+    if not self.widths or self.widths[-1][0] != stamp:
+      self.widths.append((stamp, g.lane_width, g.lane_offset))
+      while stamp-self.widths[0][0] > 2.:
+        self.widths.popleft()
+      if len(self.widths) >= 10:
+        # Only veto a sustained widening with one nearly stationary edge.
+        # Narrowing and common motion of both lines are not a split.
+        old, new = list(self.widths)[:5], list(self.widths)[-5:]
+        growth = median(row[1] for row in new) - median(row[1] for row in old)
+        shift = median(row[2] for row in new) - median(row[2] for row in old)
+        self.opening = growth > .12 and abs(abs(shift) - .5*growth) < .06
+      else:
+        self.opening = False
+    if self.opening:
+      return 'changing_width'
+    if reason != 'lane':
+      return reason
+
+    model_accel = model.action.desiredCurvature * speed**2
+    self.lane_goal = self.goal
+    self.disagreement = abs(self.lane_goal-model_accel)
+    prior_disagreement = abs(self.prior-model.action.desiredCurvature)*speed**2
+    if prior_disagreement > .60 or self.disagreement > .50:
+      if self.disputed_at is None:
+        self.disputed_at = stamp
+      if (prior_disagreement > .60 or self.disagreement > .60
+          or stamp-self.disputed_at >= .30-1e-6):
+        return 'disagreement'
+    else:
+      self.disputed_at = None
+
+    if self.ramped != stamp:
+      if self.ramped is None and abs(self.lane_goal-model_accel) > 1e-6:
+        # If a brief feedback interruption left a reachable lane request,
+        # resume the ramp from that request rather than steering back toward
+        # the model first. The exact return and lane vetoes are checked above.
+        self.weight = min(1., max(0., (self.prior*speed**2-model_accel)/(self.lane_goal-model_accel)))
+      dt = min(.10, stamp-self.ramped) if self.ramped is not None else .05
+      self.ramped = stamp
+      self.weight = min(1., self.weight + dt)
+    if self.weight < 1.:
+      self.goal = _bound(model_accel + self.weight * (self.lane_goal-model_accel), self.CEILING)
+    return 'lane'
+
+  def choose(self, model, speed, stamp, now, recovery, **kwargs):
+    self.disagreement = self.lane_goal = None
+    self.prior = kwargs['previous']
+    self._read_wheel(kwargs.get('measured', 0.), speed, now)
+    selected = super().choose(model, speed, stamp, now, recovery, **kwargs)
+    f = recovery.feedback
+    previous = kwargs['previous']
+    # A fresh but unequal return cannot build any more lane authority.
+    # Unwind toward the current model for a short, bounded interval. A
+    # missing publication, stale packet or lane veto ends it immediately.
+    self.holding = bool(self.last_direct is not None and not self.active and self.ready
+                        and self.reason == (f.blocked_by or 'feedback') and self.disputed_at is None
+                        and f.checked_at == now and f.fresh_return and f.can_keep_observation
+                        and f.latest and f.older and .005 <= f.latest[0]-f.older[0] <= .015
+                        and .014 <= now-f.older[0] <= .026 and 0. < now-self.last_direct <= self.RELEASE
+                        and abs(previous-model.action.desiredCurvature)*speed**2 <= .50)
+    if self.active:
+      self.last_direct = now
+    elif self.holding:
+      selected = previous + _bound(selected-previous, .002/speed**2)
+      recovery.status.update(path_recovery_curvature_delta=selected-model.action.desiredCurvature,
+                             path_recovery_state='paused', centering_reference='midpoint')
+    else:
+      # A disagreement must clear before a new acquisition can begin.
+      disputed_at = self.disputed_at if self.reason == 'disagreement' else None
+      self._clear_tracking()
+      self.disputed_at = disputed_at
+    recovery.status.update(
+      lane_reference_weight=self.weight if self.active else 0., lane_reference_holding=self.holding,
+      lane_reference_disagreement_mps2=self.disagreement,
+      lane_reference_rate_error_mps=self.rate_error if self.active else None,
+      lane_reference_arc_trim_mps2=self.arc_trim if self.active else None,
+      lane_reference_target_mps2=self.lane_goal, lane_reference_estimate_m=self.estimate if self.active else None,
+      lane_reference_drift_mps=self.drift if self.active else None,
+      lane_reference_projected_rate_mps=self.projected_rate if self.active else None,
+      lane_reference_applied_push_mps2=self.applied_push if self.active else None,
+      lane_reference_push_mps2=self.push if self.active else None,
+      lane_reference_neutral_mps2=self.neutral if self.active else None,
+      lane_reference_near_mps2=self.near_arc if self.active else None,
+      lane_reference_feedforward_mps2=self.feedforward if self.active else None)
+    return selected
 
 
 class RagePilotController(FrogPilotCamryTorque):
   """Run the same torque loop and feedback check for every centering step."""
 
-  def __init__(self, CP, CI):
+  def __init__(self, CP, CI, *, mode='apex'):
     if CP.carFingerprint != TOADPILOT_FINGERPRINT or CP.carName != 'toyota' or CP.lateralTuning.which() != 'torque':
       raise ValueError('Camry TSS2 torque controller required')
+    # FrogPilot mutates the CP tune in place. Keep CarrotPilot independent of mode history.
+    self.carrot_tune, self.camry_ci = CP.lateralTuning.torque, CI
+    self.carrot_stock = (self.carrot_tune.latAccelFactor, self.carrot_tune.friction)
     self.response = WheelResponse()
-    self.recovery = ModelPathRecovery()
-    self.lane = SteadyLaneReference()
+    self.set_mode(mode)
     self.nearby = NearbyCorrections()
     super().__init__(CP, CI)
+
+  def set_mode(self, mode):
+    """Start fresh lane and feedback histories, retaining the Camry torque tune."""
+    self.carrot = None
+    if mode == 'carrot':
+      from openpilot.selfdrive.controls.lib.carrot_camry import CarrotCamry
+      self.carrot = CarrotCamry(self.carrot_tune, self.camry_ci, self.carrot_stock)
+    self.recovery = ModelPathRecovery(ordinary_corrections=mode == 'pulse')
+    self.lane = LaneMidpointController() if mode == 'apex' else SteadyLaneReference()
+    self.mode = mode
 
   def _reset_history(self):
     super()._reset_history()
@@ -478,6 +724,13 @@ class RagePilotController(FrogPilotCamryTorque):
       self.error_filter.travel = -self.error_filter.ease*radians(change)*factor*v**2/vm.sR
 
   def steer(self, active, cs, stamp, vm, params, limited, curvature, target, clipped, delay, llk, model, toggles, fresh, limits):
+    if self.carrot is not None:
+      self._was_active = active
+      return self.carrot.steer(self, active, cs, vm, params, limited, curvature, clipped, delay)
+    if self.mode == 'solo':
+      # Keep the normal Camry torque loop, driver handoff and clipping.
+      # No lane-specific filtering, pacing or pending commands in Solo.
+      return self.update(active, cs, vm, params, limited, curvature, clipped, delay, llk, model, toggles, fresh_inputs=fresh)
     lane, recovery = self.lane, self.recovery
     f = recovery.feedback
     now = f.checked_at
@@ -507,7 +760,10 @@ class RagePilotController(FrogPilotCamryTorque):
           self.pid.i = before_i
         request = adjusted
       prior = request
-      request = lane.finish(request, cs.steeringTorqueEps, limits, recovery, self.pid, before_i)
+      # Positive lateral acceleration turns right. Positive steer turns left.
+      factor = self.torque_params.latAccelFactor
+      hold = -lane._hold_arc()/factor if direct and isfinite(factor) and factor > 0. else 0.
+      request = lane.finish(request, cs.steeringTorqueEps, limits, recovery, self.pid, before_i, hold=hold)
       if direct and self.travel_deg is not None:
         revised = self.nearby.revise(lane, f, now, self.travel_deg, prior, request, cs.steeringTorqueEps, limits)
         if revised != request:

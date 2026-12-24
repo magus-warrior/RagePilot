@@ -27,7 +27,7 @@ int main(int argc, char *argv[]) {
         }
         window.findChild<HomeWindow *>()->openSettings(4, QString());
         if (previewPanel == "controls") return;
-        const QString text = "DRIVING MODEL";
+        const QString text = previewPanel == "steering" ? "STEERING" : previewPanel == "theme" ? "THEME" : "DRIVING MODEL";
         for (auto *button : window.findChildren<QPushButton *>()) {
           if (button->isVisible() && button->text() == text) { button->click(); break; }
         }
@@ -57,6 +57,8 @@ int main(int argc, char *argv[]) {
         if (top->isVisible() && qobject_cast<QDialog *>(top)) dialog = top;
       }
       const QString expected = previewPanel == "gas" ? "drivingResponseCard" :
+                               previewPanel == "steering" ? "steeringMode" :
+                               previewPanel == "theme" ? "roadStyle" :
                                previewPanel == "controls" ? "drivingMenu" : "dashboardGasBrake";
       if (previewPanel != "models") {
         QWidget *target = window.findChild<QWidget *>(expected);

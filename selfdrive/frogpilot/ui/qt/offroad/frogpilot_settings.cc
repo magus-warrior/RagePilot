@@ -89,7 +89,7 @@ void FrogPilotSettingsWindow::createPanelButtons(FrogPilotListWidget *list, Sett
     if (driving) drivingPanelButtons = panelButton;
     if (driving) {
       panelButton->setObjectName("drivingMenu");
-      panelButton->setStyleSheet("QFrame#drivingMenu { background: #241a37; border: 2px solid #69537f; border-radius: 24px; }");
+      panelButton->setStyleSheet("QFrame#drivingMenu { background: #28133e; border: 2px solid #bf4bb6; border-radius: 24px; }");
       panelButton->setContentsMargins(15, 0, 15, 0);
     }
     const QString menuStyle = QString(R"(
@@ -97,7 +97,7 @@ void FrogPilotSettingsWindow::createPanelButtons(FrogPilotListWidget *list, Sett
                     color: %1; background: %2; border: 2px solid %3; }
       QPushButton:pressed { color: #18102b; background: #95f5e5; }
       QPushButton:disabled { color: #b3a8c0; background: #2c2537; border-color: #504358; }
-    )").arg(driving ? "#b2fff1" : "#eee6ff", driving ? "#1a3441" : "#302443", driving ? "#538e97" : "#635076");
+    )").arg(driving ? "#9bfff6" : "#f5eaff", driving ? "#122540" : "#281944", driving ? "#3ecce3" : "#9464b7");
     for (auto *button : panelButton->findChild<QButtonGroup *>()->buttons()) {
       button->setMinimumHeight(80);
       button->setStyleSheet(menuStyle);

@@ -8,6 +8,7 @@
 #include <QVBoxLayout>
 
 #include "selfdrive/ui/qt/offroad/experimental_mode.h"
+#include "selfdrive/ui/qt/offroad/synthwave.h"
 #include "selfdrive/ui/qt/util.h"
 #include "selfdrive/ui/qt/widgets/prime.h"
 
@@ -144,7 +145,7 @@ protected:
     p.save();
     p.translate(0, 54);
     p.shear(-.21, 0);
-    for (const char *color : {"#ff384e", "#ff8227", "#ffda45"}) {
+    for (const char *color : {"#54f6ff", "#a672ff", "#ff459e"}) {
       p.fillRect(0, -44, 10, 44, QColor(color));
       p.translate(16, 0);
     }
@@ -154,20 +155,24 @@ protected:
     rage.setFillRule(Qt::WindingFill);
     rage.addText(5, 0, title, "RAGE");
     QLinearGradient fire(0, -44, 0, 0);
-    fire.setColorAt(0, QColor("#fff17b"));
-    fire.setColorAt(.46, QColor("#ffad32"));
-    fire.setColorAt(1, QColor("#ff3943"));
+    fire.setColorAt(0, QColor("#ffe998"));
+    fire.setColorAt(.46, QColor("#ff7a59"));
+    fire.setColorAt(1, QColor("#ff289c"));
     p.fillPath(rage, fire);
     QPainterPath pilot;
     pilot.setFillRule(Qt::WindingFill);
     pilot.addText(rage.boundingRect().right() + 12, 0, title, "PILOT");
-    p.fillPath(pilot, QColor("#faf7ff"));
+    QLinearGradient sky(0, -44, 0, 0);
+    sky.setColorAt(0., QColor("#ffffff"));
+    sky.setColorAt(.67, QColor("#63fbff"));
+    sky.setColorAt(1., QColor("#9587ff"));
+    p.fillPath(pilot, sky);
     const int divider = qRound(p.transform().map(pilot.boundingRect().topRight()).x()) + 24;
     p.restore();
     p.fillRect(divider, 12, 2, 40, QColor("#544864"));
-    p.setFont(InterFont(26, QFont::Medium));
-    p.setPen(QColor("#ddd5ed"));
-    p.drawText(rect().adjusted(divider + 24, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, "by Abrasax Technologies");
+    p.setFont(InterFont(29, QFont::Bold));
+    p.setPen(QColor("#f1e9ff"));
+    p.drawText(rect().adjusted(divider + 24, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, "Abrasax Technologies");
   }
 };
 
@@ -182,7 +187,13 @@ public:
 protected:
   void showEvent(QShowEvent *event) override {
     QFrame::showEvent(event);
-    if (art.isNull()) art = QPixmap::fromImage(QImage("../frogpilot/assets/toad_neon/rainbow-circuit.jpg"));
+    const auto path = Params().get("RainbowPath");
+    if (art.isNull() || path != lastPath) {
+      lastPath = path;
+      art = path == "1" ? sunsetBanner(road::Style::Rainbow) :
+            path == "2" ? sunsetBanner(road::Style::Rage) :
+            QPixmap::fromImage(QImage("../frogpilot/assets/toad_neon/rainbow-circuit.jpg"));
+    }
   }
 
   void paintEvent(QPaintEvent *) override {
@@ -215,6 +226,7 @@ protected:
 
 private:
   QPixmap art;
+  std::string lastPath;
 };
 }
 
@@ -350,15 +362,15 @@ OffroadHome::OffroadHome(QWidget* parent) : QFrame(parent) {
     }
     OffroadHome { background-color: #0c0a1a; }
     QLabel#dashboardDate { font-size: 30px; color: #c4bbda; }
-    QLabel#modelCaption { font-size: 29px; color: #ffca55; font-weight: 600; }
+    QLabel#modelCaption { font-size: 29px; color: #6af6ff; font-weight: 600; }
     QLabel#modelDisplayName { font-size: 70px; color: white; font-weight: 700; }
     QLabel#vehicleName { font-size: 25px; color: #d4cde8; }
     QPushButton#dashboardGasBrake, QPushButton#dashboardDriving {
       padding: 14px 26px; min-height: 46px; border-radius: 14px; font-size: 32px; font-weight: 600;
     }
-    QPushButton#dashboardGasBrake { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffdf62, stop:.6 #ffac47, stop:1 #ff7152);
-      color: #190d21; border: 2px solid #ffc765; }
-    QPushButton#dashboardDriving { background: #221a39; color: #f6eeff; border: 2px solid #81719d; }
+    QPushButton#dashboardGasBrake { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #85fff0, stop:1 #59d9ff);
+      color: #130b28; border: 2px solid #9efaff; }
+    QPushButton#dashboardDriving { background: #2e1245; color: #ffefff; border: 2px solid #f261d4; }
     QPushButton#dashboardGasBrake:pressed, QPushButton#dashboardDriving:pressed { color: #130c24; background: #d9b0ff; }
     OffroadHome > QPushButton { padding: 12px 24px; border-radius: 12px; font-size: 32px; font-weight: 600; }
   )");

@@ -259,7 +259,7 @@ frogpilot_default_params: list[tuple[str, str | bytes, int]] = [
   ("QOLLongitudinal", "1", 1),
   ("QOLVisuals", "1", 0),
   ("RadarTracksUI", "0", 3),
-  ("RainbowPath", "0", 1),
+  ("RainbowPath", "0", 0),
   ("RandomEvents", "0", 1),
   ("RandomThemes", "0", 1),
   ("RecordFront", "0", 0),
@@ -803,7 +803,10 @@ class FrogPilotVariables:
     toggle.standby_mode = quality_of_life_visuals and (params.get_bool("StandbyMode") if tuning_level >= level["StandbyMode"] else default.get_bool("StandbyMode"))
     toggle.stopped_timer = quality_of_life_visuals and (params.get_bool("StoppedTimer") if tuning_level >= level["StoppedTimer"] else default.get_bool("StoppedTimer"))
 
-    toggle.rainbow_path = params.get_bool("RainbowPath") if tuning_level >= level["RainbowPath"] else default.get_bool("RainbowPath")
+    # Preserve the saved 0/1 path preference. The third choice draws flames.
+    road_style = params.get("RainbowPath") if tuning_level >= level["RainbowPath"] else default.get("RainbowPath")
+    toggle.rainbow_path = road_style == b"1"
+    toggle.rage_road = road_style == b"2"
 
     toggle.random_events = params.get_bool("RandomEvents") if tuning_level >= level["RandomEvents"] else default.get_bool("RandomEvents")
 

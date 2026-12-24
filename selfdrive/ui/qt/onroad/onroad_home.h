@@ -23,6 +23,8 @@ private:
   AnnotatedCameraWidget *nvg;
   QLabel *toadStatus;
   SplitTug splitTug;
+  float laneConfidence = .9f;
+  bool splitHighlight = false;
   QColor bg = bg_colors[STATUS_DISENGAGED];
   QWidget *map = nullptr;
   QHBoxLayout* split;
