@@ -279,29 +279,38 @@ class SteadyLaneReference(DriftLaneReference):
 
   Each camera frame's midpoint and lane direction carry a centimetre or two
   of jitter. Feeding them straight into the position and drift gains turns
-  that jitter into steering, most visibly at low speed where a given lateral
-  acceleration needs more wheel. Here the wheel's measured turn relative to
-  the road arc predicts the car's motion between frames and each frame
-  corrects that prediction a little. Position and drift then pass through
-  one fixed pair of gains. Eligibility, the torque allowance and the
-  feedback checks keep the observed offset from the parent classes.
+  that jitter into steering. Here position and drift come from the measured
+  lane displacement and lane direction, smoothed over several frames. The
+  wheel's measured turn fills in between frames, relative to a neutral turn
+  that is itself learned from the measured lane direction. The previewed
+  road arc is the feed-forward target. It moves the neutral turn when it
+  changes and never enters the motion estimate as an absolute value, so a
+  misread arc is corrected by the camera within a second or two.
+  Eligibility, the torque allowance and the feedback checks keep the
+  observed offset from the parent classes.
   """
   MAX_SPEED = 35.   # the gains work in lateral acceleration, so they hold at highway speed
   LAG = .42         # steering delay used by the parent projection, seconds
   RESPONSE = .8     # closed-loop rate, rad/s, critically damped
-  # Estimator gains per 20 Hz camera frame, for three equal poles at 0.6 rad/s.
+  FRAME = .05       # camera frame period, seconds
   POSITION = .09    # share of a frame's position error applied to position
   DRIFT = .054      # the same error applied to drift, per second
   PUSH = .0108      # and to the steady sideways push, per second squared
   PUSH_LIMIT = .15  # learned push, m/s²
   REMEMBER = 10.    # how long the learned push outlasts an interruption, seconds
-  HEADING = .03     # share of a frame's lane-direction error applied to drift
+  # Rate at which measured lane direction corrects drift and the neutral
+  # turn, rad/s. Slow while the two agree, so jitter stays out of the wheel.
+  # Fast once their smoothed disagreement passes LEAN, as on a misread bend.
+  SLOW, FAST = .4, 1.5
+  LEAN = (.015, .04)  # smoothed lane-direction disagreement, m/s
+  LEAN_SHARE = .1   # share of a frame's disagreement entering that average
+  FOLLOW = .06      # share per frame by which the push follows neutral minus arc
   LIMIT = .27       # correction on top of the road arc, m/s²
   HOLD = .30        # longest unmatched torque return bridged, seconds
 
   def __init__(self):
     super().__init__()
-    self.estimate = self.drift = self.push = self.wheel = 0.
+    self.estimate = self.drift = self.push = self.wheel = self.neutral = self.lean = self.arc_seen = 0.
     self.tick = self.seen = self.kept = None
     self.holding = False
 
@@ -322,7 +331,8 @@ class SteadyLaneReference(DriftLaneReference):
     recovery.status.update(lane_reference_holding=self.holding,
                            lane_reference_estimate_m=self.estimate if self.active else None,
                            lane_reference_drift_mps=self.drift if self.active else None,
-                           lane_reference_push_mps2=self.push if self.active else None)
+                           lane_reference_push_mps2=self.push if self.active else None,
+                           lane_reference_neutral_mps2=self.neutral if self.active else None)
     if self.holding:
       return previous
     if not self.active:
@@ -332,15 +342,21 @@ class SteadyLaneReference(DriftLaneReference):
   def _tracking_rate(self, heading_speed, lateral):
     now, wheel = self.tick_now, self.wheel
     elapsed = now-self.tick if self.tick is not None else None
-    if elapsed is None or not (.005 <= elapsed <= self.HOLD and isfinite(wheel) and isfinite(self.estimate+self.drift+self.push)):
+    state = self.estimate+self.drift+self.push+self.neutral+self.lean
+    if elapsed is None or not (.005 <= elapsed <= self.HOLD and isfinite(wheel) and isfinite(state)):
       # Start from the observed medians. Road crown outlasts a short
       # interruption, so keep the learned push for a few seconds only.
       if elapsed is None or not (0. < elapsed <= self.REMEMBER and isfinite(self.push)):
         self.push = 0.
       self.estimate, self.drift, self.seen = self.offset, heading_speed, self.stamp
+      self.neutral, self.lean = self.arc+self.push, 0.
     else:
+      # A change in the previewed arc moves the neutral turn with it. Its
+      # absolute value stays out, so a constant preview error cannot
+      # masquerade as sideways motion.
+      self.neutral = _bound(self.neutral+self.arc-self.arc_seen, 1.)
       # Positive lateral acceleration turns right and slows leftward drift.
-      turn = _bound(wheel-self.arc, .5) - self.push
+      turn = _bound(wheel-self.neutral, .5)
       self.estimate += elapsed*self.drift - .5*turn*elapsed**2
       self.drift -= elapsed*turn
       if self.seen != self.stamp:
@@ -348,16 +364,25 @@ class SteadyLaneReference(DriftLaneReference):
         self.seen = self.stamp
         frame = self.frames[-1][1]
         error = _bound(frame.lane_offset-self.estimate, .10)
+        turning = _bound(frame.lane_slope*self.speed-self.drift, .30)
+        self.lean += self.LEAN_SHARE*(turning-self.lean)
+        # Lane direction is an angle, so its jitter in m/s grows with speed.
+        scale = max(1., self.speed/20.)
+        x = min(1., max(0., (abs(self.lean)/scale-self.LEAN[0])/(self.LEAN[1]-self.LEAN[0])))
+        rate = self.SLOW/scale + (self.FAST-self.SLOW/scale)*x*x*(3.-2.*x)
         self.estimate += self.POSITION*error
-        self.drift += self.DRIFT*error + self.HEADING*(frame.lane_slope*self.speed-self.drift)
-        self.push = _bound(self.push + self.PUSH*error, self.PUSH_LIMIT)
-    self.tick = now
+        self.drift += self.DRIFT*error + 2.*rate*self.FRAME*turning
+        # Drifting left faster than the wheel explains means the turn that
+        # holds this lane is further right than assumed.
+        self.neutral = _bound(self.neutral + rate**2*self.FRAME*turning, 1.)
+        self.push = _bound(self.push + self.PUSH*error + self.FOLLOW*(self.neutral-self.arc-self.push), self.PUSH_LIMIT)
+    self.tick, self.arc_seen = now, self.arc
     self.rate_change = 0.
     return self.drift
 
   def _goal(self, wheel):
     lag = self.LAG
-    relative = _bound(wheel-self.arc-self.push, .20)
+    relative = _bound(wheel-self.neutral, .20)
     forward = self.estimate + lag*self.drift - .5*relative*lag**2
     arriving = self.drift - lag*relative
     self.projected = forward

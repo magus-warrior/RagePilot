@@ -36,10 +36,11 @@ XS = [192. * (i / 32.)**2 for i in range(33)]
 OFF = NS(laneChangeState='off', turnDirection='none')
 
 
-def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt=0.):
+def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt=0., curve=0.):
   """Lane lines and planned path in the car frame, positive right."""
-  center = [offset - .04 + noise + x * (heading + tilt) for x in XS]
-  line = [offset - preferred + x * heading for x in XS]
+  # curve is the road's curvature as the camera reads it, 1/m, positive right.
+  center = [offset - .04 + noise + x * (heading + tilt) + .5 * curve * x * x for x in XS]
+  line = [offset - preferred + x * heading + .5 * curve * x * x for x in XS]
   # A critically damped approach to the model's preferred line.
   path = [y * (1. - (1. + x / reach) * 2.718281828**(-x / reach)) for x, y in zip(XS, line)]
   series = lambda ys: NS(x=XS, y=ys)
@@ -49,8 +50,13 @@ def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt
 
 
 def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., seed=1,
-        jitter=.015, wander=.03, mismatch=.03, enabled=True, events=(), controller="v21", tilt=0., push=0.):
-  """Return per-tick samples of (offset m, supplement m/s², total command m/s²)."""
+        jitter=.015, wander=.03, mismatch=.03, enabled=True, events=(), controller="v21", tilt=0., push=0., bend=None):
+  """Return per-tick samples of (offset m, supplement m/s², total command m/s²).
+
+  bend is a pair of functions of seconds since the start. They give the road's
+  lateral acceleration, positive right, as it is and as the camera reads it.
+  """
+  road, seen = bend or ((lambda _: 0.),) * 2
   random = Random(seed)
   if controller not in LANES:
     raise ValueError("unknown centering controller")
@@ -73,9 +79,9 @@ def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., 
       noise = slow + jitter * random.gauss(0., 1.)
       # tilt is frame-to-frame error in the measured lane direction, in radians.
       model = scene(n // 5, offset, heading, preferred, 3.5, speed / rate, noise, .4 if faded else .97,
-                    tilt * random.gauss(0., 1.) if tilt else 0.)
+                    tilt * random.gauss(0., 1.) if tilt else 0., seen(t - 10.) / speed**2)
       # Positive curvature is a right turn, which reduces a left offset.
-      raw = rate**2 * (offset - preferred) / speed**2 + 2. * damping * rate * heading / speed
+      raw = rate**2 * (offset - preferred) / speed**2 + 2. * damping * rate * heading / speed + seen(t - 10.) / speed**2
       action += (1. - 2.718281828**(-.05 / .1)) * (raw - action)
       stamp = t
     # Bursts of unequal request and return, as on a rate-limited ramp.
@@ -109,7 +115,8 @@ def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., 
     if hands:
       actual = 0.  # The driver holds the wheel straight.
     # push is a steady sideways acceleration to the left, such as road crown.
-    heading -= (speed * actual - push / speed) * DT
+    # Heading and offset are relative to the lane, so the road's own turn acts the same way.
+    heading -= (speed * actual - (push + road(t - 10.)) / speed) * DT
     offset += speed * heading * DT
     samples.append((offset, (command - action) * speed**2, command * speed**2))
   return samples
@@ -172,6 +179,16 @@ def compare():
       print(f"{title:36s} {controller:8s} mean {result['mean_offset_cm']:5.1f} cm  mean absolute {result['mean_abs_cm']:5.2f} cm  "
             f"RMS {result['rms_offset_cm']:5.2f} cm  within 5 cm {result['inside_5cm_pct']:5.1f}%  "
             f"reversals/min {mean(map(swings, runs)):5.1f}")
+
+  print("Largest offset through an eight second bend at 20 m/s, 0.4 m/s² unless stated.")
+  ramp = lambda size, late=0.: lambda t: size * max(0., min(1., (t - late - 40.) / 1.5, (48. - t + late) / 1.5))
+  for title, bend in (("read correctly", (ramp(.4), ramp(.4))), ("read at 85%", (ramp(.4), ramp(.34))),
+                      ("read at 115%", (ramp(.4), ramp(.46))), ("read 0.2 s late", (ramp(.4), ramp(.4, .2))),
+                      ("straight road read as 0.10 m/s²", (ramp(0.), ramp(.10)))):
+    for controller in ("v59", "current"):
+      runs = [run(controller=controller, seed=seed, tilt=.002, speed=20., seconds=70., bend=bend) for seed in (1, 2, 3)]
+      peak = mean(max(abs(s[0]) for s in samples[round(40. / DT):round(60. / DT)]) for samples in runs)
+      print(f"{title:36s} {controller:8s} largest offset {100. * peak:5.1f} cm")
 
 
 def sweep():
