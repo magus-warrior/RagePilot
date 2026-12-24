@@ -1,7 +1,7 @@
 """Closed-loop check of the Camry centering supplement. No vehicle interfaces or messaging.
 
 Run with PYTHONPATH=. python3 tools/ragepilot_centering_sim.py from the checkout.
-Use --compare to run v21, the v59 lane reference and the current smoothed one on identical seeds.
+Use --compare to run the historical references and both branch controllers on identical seeds.
 This exercises curvature selection. It does not simulate Toyota torque feedback.
 
 The v21 SteadyPathRecovery runs at 100 Hz against a synthetic driving model at
@@ -24,58 +24,64 @@ from statistics import mean
 from types import SimpleNamespace as NS
 
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
-from openpilot.selfdrive.controls.lib.ragepilot_camry import SteadyLaneReference
+from openpilot.selfdrive.controls.lib.ragepilot_camry import LaneMidpointController, SteadyLaneReference
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
 from openpilot.tools.ragepilot_offline.steady_centering import SteadyPathRecovery
 
 DT = .01
-# v59 is the lane reference before the smoothed estimate. "current" is what the car runs.
-LANES = dict(v21=None, v59=lambda: CamryLaneReference(bend_entry=True), current=SteadyLaneReference)
+# Keep the old "current" benchmark name as an alias for v60.
+LANES = dict(v21=None, v59=lambda: CamryLaneReference(bend_entry=True), pulse=SteadyLaneReference, apex=LaneMidpointController)
 XS = [192. * (i / 32.)**2 for i in range(33)]
 OFF = NS(laneChangeState='off', turnDirection='none')
 
 
-def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt=0.):
+def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt=0., curvature=0., widening=0.):
   """Lane lines and planned path in the car frame, positive right."""
-  center = [offset - .04 + noise + x * (heading + tilt) for x in XS]
+  center = [offset - .04 + noise + x * (heading + tilt) + .5 * curvature * x**2 for x in XS]
   line = [offset - preferred + x * heading for x in XS]
   # A critically damped approach to the model's preferred line.
-  path = [y * (1. - (1. + x / reach) * 2.718281828**(-x / reach)) for x, y in zip(XS, line)]
+  path = [y * (1. - (1. + x / reach) * 2.718281828**(-x / reach)) + .5 * curvature * x**2 for x, y in zip(XS, line)]
   series = lambda ys: NS(x=XS, y=ys)
   return NS(frameId=frame, meta=OFF, position=series(path),
-            laneLines=[None, series([c - width / 2 for c in center]), series([c + width / 2 for c in center]), None],
+            laneLines=[None, series([c - width / 2 for c in center]), series([c + width / 2 + widening for c in center]), None],
             laneLineProbs=[0., prob, prob, 0.], laneLineStds=[0., .12, .12, 0.])
 
 
 def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., seed=1,
-        jitter=.015, wander=.03, mismatch=.03, enabled=True, events=(), controller="v21", tilt=0., push=0.):
+        jitter=.015, wander=.03, mismatch=.03, enabled=True, events=(), controller="v21", tilt=0., push=0.,
+        road=0., trace=None):
   """Return per-tick samples of (offset m, supplement m/s², total command m/s²)."""
   random = Random(seed)
+  if controller == 'current':
+    controller = 'pulse'
   if controller not in LANES:
     raise ValueError("unknown centering controller")
   lane = LANES[controller]() if LANES[controller] else None
-  recovery = ModelPathRecovery() if lane else SteadyPathRecovery()
-  previous = 0.
-  pipe = deque([0.] * max(1, round(delay / DT)))
+  recovery = ModelPathRecovery(ordinary_corrections=controller != 'apex') if lane else SteadyPathRecovery()
+  previous = road(0.) if callable(road) else road
+  pipe = deque([previous] * max(1, round(delay / DT)))
   # Start beside the model's line so an unstable synthetic plant shows itself.
-  offset, heading, actual, slow = preferred + .10, 0., 0., 0.
-  model, action, mismatched = None, 0., 0
+  offset, heading, actual, slow = preferred + .10, 0., previous, 0.
+  model, action, mismatched = None, previous, 0
   samples = []
   for n in range(round(seconds / DT)):
     t = 10. + n * DT
-    hands = any(kind == 'driver' and a <= t - 10. < b for kind, a, b in events)
-    blinker = any(kind == 'blinker' and a <= t - 10. < b for kind, a, b in events)
-    faded = any(kind == 'paint' and a <= t - 10. < b for kind, a, b in events)
-    if n % 5 == 0:
+    elapsed = n * DT
+    bend = road(elapsed) if callable(road) else road
+    active = {kind: elapsed-a for kind, a, b in events if a <= elapsed < b}
+    hands, blinker, faded = 'driver' in active, 'blinker' in active, 'paint' in active
+    if n % 5 == 0 and ('stale' not in active or model is None):
       # Correlated wander in the measured midpoint plus frame-to-frame jitter.
       slow += .05 / 2. * -slow + wander * sqrt(2 * .05 / 2.) * random.gauss(0., 1.)
       noise = slow + jitter * random.gauss(0., 1.)
       # tilt is frame-to-frame error in the measured lane direction, in radians.
       model = scene(n // 5, offset, heading, preferred, 3.5, speed / rate, noise, .4 if faded else .97,
-                    tilt * random.gauss(0., 1.) if tilt else 0.)
+                    tilt * random.gauss(0., 1.) if tilt else 0., bend, .10*active.get('widen', 0.))
+      if 'depart' in active:
+        model.position.y = [y + .9*min(1., x/12.) for x, y in zip(XS, model.position.y)]
       # Positive curvature is a right turn, which reduces a left offset.
-      raw = rate**2 * (offset - preferred) / speed**2 + 2. * damping * rate * heading / speed
+      raw = bend + (rate**2 * (offset - preferred) + .7*('depart' in active)) / speed**2 + 2. * damping * rate * heading / speed
       action += (1. - 2.718281828**(-.05 / .1)) * (raw - action)
       stamp = t
     # Bursts of unequal request and return, as on a rate-limited ramp.
@@ -86,8 +92,8 @@ def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., 
     paired = not mismatched
     model.action = NS(desiredCurvature=action)
     inputs = dict(speed=speed, curvature=action, now=t, model_time=stamp, model_valid=True, enabled=enabled,
-                  active=True, override=hands, blinker=blinker, conditional=True, clearance_allowed=True,
-                  confidence_pct=70, driver_time=t, driver_torque=0.)
+                  active='brake' not in active, override=hands, blinker=blinker, conditional=True, clearance_allowed=True,
+                  confidence_pct=90 if 'confidence' in active else 70, driver_time=t, driver_torque=0.)
     feedback = recovery.feedback
     if lane is None:
       command = recovery.update(model, limited=not paired, matched_output=paired, **inputs)
@@ -99,17 +105,20 @@ def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., 
       packet = NS(steer=0., steerOutputCan=0, toadPilotHighTorqueTargetCan=0 if paired else 25, toadPilotSteerRequest=True)
       blocked, matched, _ = feedback.check(packet, t-.004, t, True, not paired)
       fallback = recovery.update(model, limited=blocked, matched_output=matched, midpoint_allowed=True, lane_first=True, **inputs)
-      selected = lane.choose(model, speed, stamp, t, recovery, ready=enabled and not hands and not blinker,
+      selected = lane.choose(model, speed, stamp, t, recovery, ready=enabled and not hands and not blinker and inputs['active'],
                              paired=matched, blocked=blocked, previous=previous, measured=actual, fallback=fallback, clearance=True)
       command, _ = clip_curvature(speed, previous, selected, planner_curves=True)
       previous = command
-      feedback.record(t, 0., True)
+      if 'publication' not in active:
+        feedback.record(t, 0., True)
+      if trace is not None:
+        trace.append((elapsed, lane.active, getattr(lane, 'weight', None), lane.reason, selected*speed**2, action*speed**2))
     pipe.append(command)
     actual += DT / .15 * (pipe.popleft() - actual)
     if hands:
-      actual = 0.  # The driver holds the wheel straight.
+      actual = bend
     # push is a steady sideways acceleration to the left, such as road crown.
-    heading -= (speed * actual - push / speed) * DT
+    heading -= (speed * (actual-bend) - push / speed) * DT
     offset += speed * heading * DT
     samples.append((offset, (command - action) * speed**2, command * speed**2))
   return samples
@@ -134,6 +143,7 @@ def score(samples, skip=20.):
     # Total back-and-forth of the supplement.
     travel_per_min=sum(steps) / minutes,
     worst_jerk=max(steps) / DT,
+    max_selected_step=max(abs(b[2]-a[2]) for a, b in zip(tail, tail[1:])),
   )
 
 

@@ -2,6 +2,12 @@
 
 Read [the current handoff](RAGEPILOT_HANDOFF.md) first. This updates [Claude's December 23 design](https://github.com/magus-warrior/ToadPilot/blob/35ad2080497c99f7f112ed4db5979576a6873c40/RAGEPILOT_LANE_CONTROLLER_HANDOFF.md) for the merged `RagePilot` branch.
 
+## Apex implementation
+
+On `feature/camry-lane-midpoint`, `LaneMidpointController` implements the experimental law below with ω = 0.60 rad/s, a 0.30 s filter, bounded conditional integral and a one-second authority ramp. It uses the existing two-line arc and per-tick achievable step. A sustained widening with one stationary boundary, a path bias above 0.50 m, or lane/model acceleration disagreement ends acquisition or tracking. Withdrawal on a fresh unequal steering return is limited to 150 ms and moves toward fallback. A driver or invalid-evidence veto is immediate.
+
+The first matched simulation at 20 and 27 m/s reduced mean absolute offset from 2.82 and 2.88 cm in Pulse to 2.47 and 2.59 cm in Apex. Request reversals increased. A steady 0.05 m/s² lateral disturbance increased the mean absolute error from 2.87 to 4.13 cm. Matched delayed-response tests improved some rightward peaks and worsened some left rebounds and slowdown recovery. These are open tuning problems for Apex. Three recorded freeway windows had zero >15-unit return mismatches during active direct tracking; there were added and removed mismatches during fallback. Use the same recorded windows when changing the gains.
+
 ## Goal and starting point
 
 With two trustworthy lines the Camry should approach the painted midpoint once and then hold it. A model that prefers a different position can keep steering back there when a correction switches off. Look for a remaining signed bias, repeating bursts, and crossings of the midpoint. Report each one separately.

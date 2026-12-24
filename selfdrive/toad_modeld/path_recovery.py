@@ -1179,7 +1179,8 @@ class MidpointResponses:
 
 class ModelPathRecovery:
   """20 Hz geometry and persistent evidence, with a 100 Hz correction ramp."""
-  def __init__(self):
+  def __init__(self, *, ordinary_corrections=True):
+    self.ordinary_corrections = ordinary_corrections
     self.confidence_pct = 90
     self.recovery = PathRecovery()
     self.feedback = CamryCenteringFeedback()
@@ -1360,7 +1361,7 @@ class ModelPathRecovery:
                   and abs(geometry.lane_offset-history_samples[-1][1]) <= .05
                   and all(row[3] >= .95 and abs(row[2]-geometry.lane_width) <= .10
                           and row[1]*geometry.lane_offset > 0. for row in list(history_samples)[-8:]))
-    midpoint = (lane_first and conditional and enabled and active and fresh and driver_time is not None
+    midpoint = (self.ordinary_corrections and lane_first and conditional and enabled and active and fresh and driver_time is not None
                 and (clearance_allowed or traffic_centering or ordinary_pair) and 2. <= speed <= 35.
                 and not (override or blinker or lane_change or turning or self.wide.side or self.wide.direction or self.wide_target)
                 and (geometry.clear_midpoint or slow_drift) and not (geometry.wide and geometry.wide.opening)
@@ -1599,7 +1600,9 @@ class ModelPathRecovery:
       lane_offset=geometry.lane_offset-target, path_bias=bias, wide_target_left_m=target,
       lane_width=geometry.lane_width, confidence=geometry.confidence, outside_margin=margin if not target else 0.,
       geometry_valid=geometry.valid and fresh and enabled and (not conditional or consistent),
-      active=active and (not (limited or tracking_gap) or paused),
+      # An independent midpoint controller needs the lane evidence, side
+      # choice and single-line clearance, but no competing ordinary trim.
+      active=active and (self.ordinary_corrections or bool(target)) and (not (limited or tracking_gap) or paused),
       override=override or choosing, evidence_only=paused,
       track_lane=conditional and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE,
       highway_bias=highway_bias, midpoint=midpoint, slow_drift=slow_drift and not margin,
@@ -1871,7 +1874,7 @@ class ModelPathRecovery:
     # normal feedback checks for every centering decision, even when
     # the preceding request exceeded the physical rise limit.
     previous_speed, self.line_rise_speed = self.line_rise_speed, speed if active and fresh else None
-    self.line_rise = (previous_speed is not None and abs(speed - previous_speed) <= .5
+    self.line_rise = (self.ordinary_corrections and previous_speed is not None and abs(speed - previous_speed) <= .5
                       and conditional and enabled and active and fresh and driver_time is not None
                       and 18. <= speed <= 35. and not (override or blinker or turning or lane_change or choosing or target)
                       and lane_first and clearance_allowed and not (geometry.wide or self.wide.side or self.wide.direction)
@@ -1886,7 +1889,7 @@ class ModelPathRecovery:
     # Measure the two boundaries independently through that turn gate.
     opposing = self._outward_turn(
       frame, model_time, speed, curvature, geometry,
-      conditional and enabled and fresh and active_input and lane_first and (midpoint_allowed or clearance_allowed)
+      self.ordinary_corrections and conditional and enabled and fresh and active_input and lane_first and (midpoint_allowed or clearance_allowed)
       and not (override or blinker or turning or lane_change or choosing or target or traffic_centering
                or self.wide.side or self.wide.direction or self.wide.opened)
       and self.corridor_condition == 'consistent' and driver_time is not None

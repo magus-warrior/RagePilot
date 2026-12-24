@@ -170,9 +170,34 @@ void AnnotatedCameraWidget::drawHud(QPainter &p) {
 
   // Header gradient
   QLinearGradient bg(0, UI_HEADER_HEIGHT - (UI_HEADER_HEIGHT / 2.5), 0, UI_HEADER_HEIGHT);
-  bg.setColorAt(0, QColor(5, 17, 31, 130));
-  bg.setColorAt(1, QColor(5, 17, 31, 0));
+  bg.setColorAt(0, QColor(21, 8, 48, 155));
+  bg.setColorAt(1, QColor(16, 11, 42, 0));
   p.fillRect(0, 0, width(), UI_HEADER_HEIGHT, bg);
+  if (width() >= 1400 && !hideBottomIcons && !hideSpeed && !mapOpen && !alertHeight && standstillDuration <= 1) {
+    if (brand.isNull()) {
+      brand = QPixmap(304, 44);
+      brand.fill(Qt::transparent);
+      QPainter ink(&brand);
+      ink.setRenderHint(QPainter::Antialiasing);
+      QFont face = InterFont(30, QFont::Black);
+      face.setLetterSpacing(QFont::AbsoluteSpacing, 5);
+      ink.setFont(face);
+      ink.setPen(QColor(6, 4, 32, 220));
+      ink.drawText(brand.rect().translated(0, 2), Qt::AlignCenter, "ABRASAX");
+      QLinearGradient chrome(0, 9, 0, 34);
+      chrome.setColorAt(0., QColor("#ffffff"));
+      chrome.setColorAt(.52, QColor("#71faff"));
+      chrome.setColorAt(.53, QColor("#f79aff"));
+      chrome.setColorAt(1., QColor("#fff5ff"));
+      ink.setPen(QPen(chrome, 1));
+      ink.drawText(brand.rect(), Qt::AlignCenter, "ABRASAX");
+      for (int i = 0; i < 3; ++i) {
+        ink.fillRect(8+i*8, 13+i*7, 34-i*8, 3, QColor("#ff58bb"));
+        ink.fillRect(262, 13+i*7, 34-i*8, 3, QColor("#68eeff"));
+      }
+    }
+    p.drawPixmap((width()-brand.width())/2, 5, brand);
+  }
 
   QString mtscSpeedStr = (mtscSpeed > 1) ? QString::number(std::nearbyint(fmin(speed, mtscSpeed))) + speedUnit : "–";
   QString newSpeedLimitStr = (unconfirmedSpeedLimit > 1) ? QString::number(std::nearbyint(unconfirmedSpeedLimit)) : "–";
@@ -503,11 +528,7 @@ void AnnotatedCameraWidget::drawLaneLines(QPainter &painter, const UIState *s, f
 
   // lanelines
   for (int i = 0; i < std::size(scene.lane_line_vertices); ++i) {
-    if (useStockColors) {
-      painter.setBrush(QColor::fromRgbF(1.0, 1.0, 1.0, std::clamp<float>(scene.lane_line_probs[i], 0.0, 0.7)));
-    } else {
-      painter.setBrush(scene.lane_lines_color);
-    }
+    painter.setBrush(road::laneColor(i, scene.lane_line_probs[i], laneGuide));
     painter.drawPolygon(scene.lane_line_vertices[i]);
   }
 
@@ -519,7 +540,11 @@ void AnnotatedCameraWidget::drawLaneLines(QPainter &painter, const UIState *s, f
 
   // paint path
   QLinearGradient bg(0, height(), 0, 0);
-  if (experimentalMode || scene.acceleration_path || scene.rainbow_path) {
+  const auto style = scene.frogpilot_toggles.value("rage_road").toBool() ? road::Style::Rage :
+                     scene.rainbow_path ? road::Style::Rainbow : road::Style::Classic;
+  if (style != road::Style::Classic) {
+    road::draw(painter, scene.track_vertices, height(), style, roadMotion.advance(millis_since_boot() * .001, v_ego));
+  } else if (experimentalMode || scene.acceleration_path) {
     // The first half of track_vertices are the points for the right side of the path
     // and the indices match the positions of accel from uiPlan
     const auto &acceleration = sm["modelV2"].getModelV2().getAcceleration().getX();
@@ -533,18 +558,7 @@ void AnnotatedCameraWidget::drawLaneLines(QPainter &painter, const UIState *s, f
       // Flip so 0 is bottom of frame
       float lin_grad_point = (height() - scene.track_vertices[track_idx].y()) / height();
 
-      if ((fabs(acceleration[i]) < 0.5 || !scene.acceleration_path) && scene.rainbow_path) {
-        static float hue_offset = 0.0;
-        if (v_ego > 0) {
-          hue_offset += powf(v_ego, 0.5f) / sqrtf(145.0f / MS_TO_KPH);
-        }
-
-        float alpha = util::map_val(lin_grad_point, 0.0f, 1.0f, 0.5f, 0.1f);
-        float path_hue = fmodf((lin_grad_point * 360.0f) + hue_offset, 360.0f);
-
-        bg.setColorAt(lin_grad_point, QColor::fromHslF(path_hue / 360.0f, 1.0f, 0.5f, alpha));
-        bg.setSpread(QGradient::RepeatSpread);
-      } else if (fabs(acceleration[i]) < 0.5 && !useStockColors) {
+      if (fabs(acceleration[i]) < 0.5 && !useStockColors) {
         QColor color = scene.path_color;
         color.setAlphaF(util::map_val(lin_grad_point, 0.0f, 1.0f, 1.0f, 0.1f));
         bg.setColorAt(lin_grad_point, color);
@@ -578,8 +592,10 @@ void AnnotatedCameraWidget::drawLaneLines(QPainter &painter, const UIState *s, f
     bg.setColorAt(1.0, QColor::fromHslF(112 / 360., 1.0, 0.68, 0.0));
   }
 
-  painter.setBrush(bg);
-  painter.drawPolygon(scene.track_vertices);
+  if (style == road::Style::Classic) {
+    painter.setBrush(bg);
+    painter.drawPolygon(scene.track_vertices);
+  }
 
   if (scene.show_stopping_point && scene.red_light && scene.track_vertices.length() > 1) {
     QPointF center_point = (scene.track_vertices.first() + scene.track_vertices.last()) / 2.0;

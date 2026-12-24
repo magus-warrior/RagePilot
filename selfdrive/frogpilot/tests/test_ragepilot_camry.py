@@ -19,9 +19,9 @@ def fixture():
   return cp, cs
 
 
-def warm():
+def warm(mode='apex'):
   cp, cs = fixture()
-  c = RagePilotController(cp, None)
+  c = RagePilotController(cp, None, mode=mode)
   c.lane.ready = c.lane.active = True
   c.lane.goal = -.05
   f = c.recovery.feedback
@@ -474,7 +474,8 @@ def test_bounded_blend_never_adds_a_rise_or_delays_a_release(sign):
 
 @pytest.mark.parametrize('sign', [-1., 1.])
 @pytest.mark.parametrize('stop', ['gas', 'override', 'stale', 'fault', 'signal', 'disable', 'brake', 'lane', 'steady'])
-def test_controls_runs_one_cycle_per_return_and_clears_motion(monkeypatch, sign, stop):
+@pytest.mark.parametrize('mode', ['pulse', 'apex'])
+def test_controls_runs_one_cycle_per_return_and_clears_motion(monkeypatch, sign, stop, mode):
   import json
   import math
 
@@ -486,7 +487,7 @@ def test_controls_runs_one_cycle_per_return_and_clears_motion(monkeypatch, sign,
   c, cs = setup()
   c.CP, _ = fixture()
   c.CP.minSteerSpeed, c.CP.notCar, c.CP.openpilotLongitudinalControl = 0., False, False
-  c.LaC = RagePilotController(c.CP, None)
+  c.LaC = RagePilotController(c.CP, None, mode=mode)
   c.starpilot_path_recovery, c.camry_lane = c.LaC.recovery, c.LaC.lane
   c.camry_torque_limits = LIMITS
   c.joystick_mode = c.use_old_long = c.enabled = False
@@ -587,7 +588,7 @@ def test_only_slowdowns_with_confirmed_wheel_motion(decel, travel, expected):
 @pytest.mark.parametrize('sign', [-1., 1.])
 @pytest.mark.parametrize('arc, weight', [(.0, 1.), (.03, 1.), (.045, .5), (.06, 0.), (.15, 0.)])
 def test_rapid_wheel_travel_only_starts_easing_on_a_straight(sign, arc, weight):
-  c, cs, sample = warm()
+  c, cs, sample = warm(mode='pulse')
   assert c.lane.bend_entry
   c.motion = 0.
   c.lane.arc = sign * arc

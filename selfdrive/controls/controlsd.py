@@ -30,7 +30,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque
-from openpilot.selfdrive.controls.lib.ragepilot_camry import RagePilotController
+from openpilot.selfdrive.controls.lib.ragepilot_camry import RagePilotController, steering_mode
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, should_stop_for_long_control
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
@@ -205,7 +205,7 @@ class Controls:
       self.LaC = LatControlPID(self.CP, self.CI)
     elif self.CP.lateralTuning.which() == 'torque':
       if self.CP.carName == "toyota" and self.CP.carFingerprint == TOADPILOT_FINGERPRINT:
-        self.LaC = RagePilotController(self.CP, self.CI)
+        self.LaC = RagePilotController(self.CP, self.CI, mode=steering_mode(self.params))
         self.camry_torque_limits = ToyotaControllerParams(self.CP)
       else:
         self.LaC = LatControlTorque(self.CP, self.CI)
@@ -887,13 +887,22 @@ class Controls:
 
   def _camry_path_curvature(self, CS, model, lateral_active):
     now = time.monotonic()
-    output = self.sm['carOutput'].actuatorsOutput
     # data_sample may reuse CS_prev when the carState socket times out.
     # Never let a cached steering or pedal sample confirm an offset.
     valid = self.camry_driver_time is not None and recovery_inputs_valid(self.sm, CS) and self.sm.all_checks(['carOutput'])
     self.camry_inputs_fresh = (valid and 0. <= now - self.camry_driver_time <= .03 and
                                0. <= now - self.sm.logMonoTime['modelV2'] * 1e-9 <= .10 and
                                0. <= now - self.sm.logMonoTime['carOutput'] * 1e-9 <= .03)
+    mode = getattr(self.LaC, 'mode', 'pulse')
+    if mode == 'solo':
+      self.starpilot_path_recovery.status = dict(
+        centering_mode=mode, centering_reference='model', centering_condition='disabled',
+        path_recovery_version=61, path_recovery_enabled=False, path_recovery_active=False,
+        path_recovery_confirmed=False, path_recovery_state='gated', path_recovery_gate='model_only',
+        path_recovery_curvature_delta=0., lane_reference_active=False, lane_reference_weight=0.,
+        lane_confidence_pct=self.lane_confidence_pct)
+      return model.action.desiredCurvature
+    output = self.sm['carOutput'].actuatorsOutput
     fault = getattr(CS, 'steerFaultTemporary', False) or getattr(CS, 'steerFaultPermanent', False)
     limited, paired, aligned = self.starpilot_path_recovery.feedback.check(
       output, self.sm.logMonoTime.get('carOutput', 0) * 1e-9, now, valid and not fault, self.steer_limited)
@@ -936,6 +945,7 @@ class Controls:
     # Keep the existing path available for a handoff. A valid ordinary
     # lane supplies the complete target, including at the exact midpoint.
     status = self.starpilot_path_recovery.status
+    status['centering_mode'] = mode
     lane = getattr(self, 'camry_lane', None)
     if lane is not None:
       ready = (midpoint_allowed and self.camry_inputs_fresh and status['path_recovery_enabled'] and not was_choosing

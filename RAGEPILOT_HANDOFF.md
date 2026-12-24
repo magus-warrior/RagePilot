@@ -4,6 +4,18 @@ Updated December 23, 2026 for the Camry TSS2 Hybrid.
 
 **Start on `RagePilot` in `magus-warrior/ToadPilot`.** The branch named `ToadPilot` is retired. The repository name, parameter names and device paths still use ToadPilot. Check the branch explicitly on a new clone.
 
+## Experimental branch
+
+The local branch `feature/camry-lane-midpoint` starts at RagePilot v60 (`7f50bb3f`). Open RAGE PILOT → Steering to select a mode for the next drive:
+
+- **Solo** uses the model's curvature through the existing Camry torque loop.
+- **Pulse** uses the existing v60 lane reference and path recovery.
+- **Apex** is the branch default. It uses the two-line road arc, filtered midpoint and heading to select the lane target, with a one-second acquisition and disagreement checks. It shares the existing Camry feedback checks, steering limits, single-line return and wide-lane selection.
+
+The preference is persistent. Apex publishes `centering_mode=apex`, `path_recovery_version=61`, `lane_reference_weight` and the independent lane target, estimate, drift, integral and disagreement. Use these fields with the returned command and measured offset. The direct two-line operating range is 10 to below 35 m/s. Pulse remains useful for comparison. See the [controller experiment](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md).
+
+Theme now offers Classic, Rainbow Road and Rage Road. The last two draw animated vector overlays in the projected path. Normal lane lines are green, the trusted single line is blue, and active split or wide-lane cues are yellow.
+
 ## What the driver wants
 
 On a trustworthy marked lane, steer toward the painted midpoint, ease the correction as the car approaches it and stay there. Combine closely spaced corrections into one revised request. Unwind early enough to avoid a second swing. Preserve driver override, the selected wide-lane side, one-line clearance, the FrogPilot profiles and StarPilot recovery. Measure the car's offset from both boundaries and the steering wheel movement separately from the software request and return.

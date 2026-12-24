@@ -18,6 +18,17 @@ from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneRefere
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
 
 
+STEERING_MODE_KEY = 'RagePilotSteeringMode'
+
+
+def steering_mode(params):
+  """Read once when controlsd starts. Unknown saved modes use the model alone."""
+  value = params.get(STEERING_MODE_KEY)
+  if not value:
+    return 'apex'
+  return {b'apex': 'apex', b'pulse': 'pulse', b'solo': 'solo'}.get(value, 'solo')
+
+
 class WheelResponse:
   """Measure wheel travel over 50 ms and deceleration over 200 ms."""
 
@@ -368,15 +379,165 @@ class SteadyLaneReference(DriftLaneReference):
     return _bound(self.arc+_bound(self.push+correction, self.LIMIT), .85)
 
 
+class LaneMidpointController(DriftLaneReference):
+  """Apex. Track an absolute road arc with damped midpoint and heading feedback.
+
+  The shared Camry reference checks both boundaries, camera continuity and
+  the paired return before computing a goal. Only acquisition mixes in the
+  model. Disagreement can veto tracking, even after full acquisition.
+  """
+  MAX_SPEED = 35.
+  RESPONSE = .60  # rad/s
+  FILTER = .30    # seconds
+  KI = .05
+  LIMIT = .27     # feedback above the road arc, m/s²
+  RELEASE = .15   # maximum withdrawal on fresh but unmatched feedback
+
+  def __init__(self):
+    super().__init__()
+    self.bend_entry = False
+    self.widths = deque(maxlen=41)
+    self.disagreement = self.lane_goal = None
+    self.opening = False
+    self.holding = False
+    self._clear_tracking()
+
+  def _clear_tracking(self):
+    self.seen = self.last_direct = self.disputed_at = None
+    self.weight = self.integral = self.estimate = self.drift = 0.
+
+  def _reset(self):
+    super()._reset()
+    self.widths.clear()
+    self.opening = False
+    self._clear_tracking()
+
+  def _tracking_rate(self, heading_speed, lateral):
+    # Advance the measurements once per camera frame. The wheel's turn
+    # relative to an upcoming bend is not the car's current lateral speed.
+    if self.seen != self.stamp:
+      frame = self.frames[-1][1]
+      if self.seen is None:
+        self.estimate, self.drift = self.offset, heading_speed
+      else:
+        dt = self.stamp - self.seen
+        alpha = dt / (self.FILTER + dt)
+        self.estimate += self.drift * dt
+        residual = frame.lane_offset - self.estimate
+        self.estimate += alpha * residual
+        self.drift += alpha * (frame.lane_slope * self.speed - self.drift + 1.2*residual)
+    return self.drift
+
+  def _goal(self, wheel):
+    # Positive displacement and velocity are leftward, positive acceleration
+    # turns right. Soften the last two centimetres without losing the tangent.
+    self.projected = self.estimate + .42 * self.rate
+    x = min(1., max(0., (abs(self.projected)-.05)/.15)) if self.offset*self.projected > 0. else 0.
+    self.recovery_gain = x*x*(3.-2.*x)
+    error = self.estimate * min(1., abs(self.estimate)/.02)
+    self.feedback = self.RESPONSE**2 * error + 2.*self.RESPONSE * self.rate + self.integral
+    return _bound(self.arc + _bound(self.feedback, self.LIMIT), .85)
+
+  def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
+    reason = super()._target(model, speed, stamp, now, recovery, paired, blocked, measured)
+    if reason not in ('lane', recovery.feedback.blocked_by or 'feedback'):
+      return reason
+    g = recovery.geometry
+    if not (g.valid and recovery.frame == model.frameId and recovery.previous_stamp == stamp
+            and isfinite(model.action.desiredCurvature) and abs(g.path_bias) <= .50):
+      return 'path_bias'
+
+    # A single marking can move slowly enough to pass the short width
+    # window at a fork. Compare the observed span over two seconds too.
+    if not self.widths or self.widths[-1][0] != stamp:
+      self.widths.append((stamp, g.lane_width, g.lane_offset))
+      while stamp-self.widths[0][0] > 2.:
+        self.widths.popleft()
+      if len(self.widths) >= 10:
+        # Only veto a sustained widening with one nearly stationary edge.
+        # Narrowing and common motion of both lines are not a split.
+        old, new = list(self.widths)[:5], list(self.widths)[-5:]
+        growth = median(row[1] for row in new) - median(row[1] for row in old)
+        shift = median(row[2] for row in new) - median(row[2] for row in old)
+        self.opening = growth > .12 and abs(abs(shift) - .5*growth) < .06
+      else:
+        self.opening = False
+    if self.opening:
+      return 'changing_width'
+    if reason != 'lane':
+      return reason
+
+    model_accel = model.action.desiredCurvature * speed**2
+    self.lane_goal = self.goal
+    self.disagreement = abs(self.lane_goal-model_accel)
+    prior_disagreement = abs(self.prior-model.action.desiredCurvature)*speed**2
+    if prior_disagreement > .60 or self.disagreement > .50:
+      if self.disputed_at is None:
+        self.disputed_at = stamp
+      if (prior_disagreement > .60 or self.disagreement > .60
+          or stamp-self.disputed_at >= .30-1e-6):
+        return 'disagreement'
+    else:
+      self.disputed_at = None
+
+    if self.seen != stamp:
+      dt = min(.10, stamp-self.seen) if self.seen is not None else .05
+      self.seen = stamp
+      # Learn only a persistent disturbance on a settled, unrestricted
+      # approach. Do not integrate while handing over or rapidly closing.
+      if (self.weight == 1. and self.hysteresis is None and abs(self.rate) < .04
+          and abs(self.feedback) < self.LIMIT and abs(self.goal) < .85 and self.disputed_at is None):
+        self.integral = _bound(self.integral + self.KI * self.estimate * dt, .10)
+      self.weight = min(1., self.weight + dt)
+    if self.weight < 1.:
+      self.goal = _bound(model_accel + self.weight * (self.lane_goal-model_accel), .85)
+    return 'lane'
+
+  def choose(self, model, speed, stamp, now, recovery, **kwargs):
+    self.disagreement = self.lane_goal = None
+    self.prior = kwargs['previous']
+    selected = super().choose(model, speed, stamp, now, recovery, **kwargs)
+    f = recovery.feedback
+    previous = kwargs['previous']
+    # A fresh but unequal return cannot build any more lane authority.
+    # Unwind toward the current model for a short, bounded interval. A
+    # missing publication, stale packet or lane veto ends it immediately.
+    self.holding = bool(self.last_direct is not None and not self.active and self.ready
+                        and self.reason == (f.blocked_by or 'feedback') and self.disputed_at is None
+                        and f.checked_at == now and f.fresh_return and f.can_keep_observation
+                        and f.latest and f.older and .005 <= f.latest[0]-f.older[0] <= .015
+                        and .014 <= now-f.older[0] <= .026 and 0. < now-self.last_direct <= self.RELEASE
+                        and abs(previous-model.action.desiredCurvature)*speed**2 <= .50)
+    if self.active:
+      self.last_direct = now
+    elif self.holding:
+      selected = previous + _bound(selected-previous, .002/speed**2)
+      recovery.status.update(path_recovery_curvature_delta=selected-model.action.desiredCurvature,
+                             path_recovery_state='paused', centering_reference='midpoint')
+    else:
+      # A disagreement must clear before a new acquisition can begin.
+      disputed_at = self.disputed_at if self.reason == 'disagreement' else None
+      self._clear_tracking()
+      self.disputed_at = disputed_at
+    recovery.status.update(
+      path_recovery_version=61, lane_reference_weight=self.weight if self.active else 0., lane_reference_holding=self.holding,
+      lane_reference_disagreement_mps2=self.disagreement,
+      lane_reference_target_mps2=self.lane_goal, lane_reference_estimate_m=self.estimate if self.active else None,
+      lane_reference_drift_mps=self.drift if self.active else None, lane_reference_integral_mps2=self.integral,
+      lane_reference_feedforward_mps2=self.arc if self.active else None)
+    return selected
+
+
 class RagePilotController(FrogPilotCamryTorque):
   """Run the same torque loop and feedback check for every centering step."""
 
-  def __init__(self, CP, CI):
+  def __init__(self, CP, CI, *, mode='apex'):
     if CP.carFingerprint != TOADPILOT_FINGERPRINT or CP.carName != 'toyota' or CP.lateralTuning.which() != 'torque':
       raise ValueError('Camry TSS2 torque controller required')
+    self.mode = mode
     self.response = WheelResponse()
-    self.recovery = ModelPathRecovery()
-    self.lane = SteadyLaneReference()
+    self.recovery = ModelPathRecovery(ordinary_corrections=mode == 'pulse')
+    self.lane = LaneMidpointController() if mode == 'apex' else SteadyLaneReference()
     self.nearby = NearbyCorrections()
     super().__init__(CP, CI)
 
@@ -450,6 +611,10 @@ class RagePilotController(FrogPilotCamryTorque):
       self.error_filter.travel = -self.error_filter.ease*radians(change)*factor*v**2/vm.sR
 
   def steer(self, active, cs, stamp, vm, params, limited, curvature, target, clipped, delay, llk, model, toggles, fresh, limits):
+    if self.mode == 'solo':
+      # Keep the normal Camry torque loop, driver handoff and clipping.
+      # No lane-specific filtering, pacing or pending commands in Solo.
+      return self.update(active, cs, vm, params, limited, curvature, clipped, delay, llk, model, toggles, fresh_inputs=fresh)
     lane, recovery = self.lane, self.recovery
     f = recovery.feedback
     now = f.checked_at

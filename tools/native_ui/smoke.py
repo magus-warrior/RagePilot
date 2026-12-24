@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def main():
   selected = ['LanguageSetting', 'IsMetric', 'HasAcceptedTerms', 'CompletedTrainingVersion', 'TermsVersion', 'TrainingVersion',
-              'CarMake', 'CarModel', 'CarModelName',
+              'CarMake', 'CarModel', 'CarModelName', 'RainbowPath', 'RagePilotSteeringMode', 'RagePilotLaneConfidence',
               'CarParamsPersistent', 'PrimeType', 'Model', 'AvailableModels', 'AvailableModelNames',
               'ModelVersions', 'ExperimentalMode', 'ApiCache_DriveStats', 'TuningLevel', 'ToadPilotConfig', 'Version', 'GitBranch']
   persistent = Params()
@@ -28,13 +28,16 @@ def main():
   trip_stats = {key: tracking.get(key) for key in ('FrogPilotDrives', 'FrogPilotKilometers', 'FrogPilotMinutes')}
   # Read one parked device sample for the sidebar, before entering the preview namespace.
   panel = os.getenv('ABRASAX_PREVIEW_PANEL', 'offroad')
-  if panel not in ('offroad', 'models', 'gas', 'controls'):
+  if panel not in ('offroad', 'models', 'gas', 'controls', 'steering', 'theme'):
     raise ValueError('Unknown preview panel')
-  sample = None
+  samples = {}
   if panel == 'offroad':
     state = messaging.recv_one(messaging.sub_sock('deviceState', timeout=1500))
     if state is not None and state.valid and not state.deviceState.started:
-      sample = state.as_builder().to_bytes()
+      samples['deviceState'] = state.as_builder().to_bytes()
+      frog_state = messaging.recv_one(messaging.sub_sock('frogpilotDeviceState', timeout=1500))
+      if frog_state is not None and frog_state.valid:
+        samples['frogpilotDeviceState'] = frog_state.as_builder().to_bytes()
   prefix = 'abrasax-smoke-' + uuid.uuid4().hex[:8]
   os.environ['OPENPILOT_PREFIX'] = prefix
   queue_dir = Path('/dev/shm') / prefix
@@ -51,7 +54,7 @@ def main():
       for key, value in values.items():
         if value is not None:
           clone.put(key, value)
-    preview_bus = messaging.PubMaster(['deviceState']) if sample else None
+    preview_bus = messaging.PubMaster(list(samples)) if samples else None
     env = dict(os.environ, QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software',
                ABRASAX_SCREENSHOT=str(ROOT / f'.native-preview/{panel}.png'))
     screenshot = Path(env['ABRASAX_SCREENSHOT'])
@@ -65,7 +68,8 @@ def main():
         next_sample = 0.0
         while not screenshot.exists() and process.poll() is None and time.monotonic() < deadline:
           if preview_bus and time.monotonic() >= next_sample:
-            preview_bus.send('deviceState', sample)
+            for service, sample in samples.items():
+              preview_bus.send(service, sample)
             next_sample = time.monotonic() + .5
           time.sleep(.1)
         if not screenshot.exists() or process.wait(timeout=12) != 0:
