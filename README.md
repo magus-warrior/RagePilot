@@ -16,7 +16,7 @@
 >
 > Yes, it steers, accelerates and brakes. You are still the driver. If you want to stop paying attention, this is not for you.
 
-RAGE PILOT is a highly aggressive, experimental driver-assistance fork for the **2022 Toyota Camry Hybrid**. It builds on the work of [FrogPilot](https://github.com/FrogAi/FrogPilot) and [StarPilot](https://github.com/StarPilotHQ/StarPilot), with [openpilot](https://github.com/commaai/openpilot) at its foundation. Both lateral control (steering) and longitudinal control (acceleration and braking) are experimental.
+RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpilot. It builds on the work of [FrogPilot](https://github.com/FrogAi/FrogPilot) and [StarPilot](https://github.com/StarPilotHQ/StarPilot), with [openpilot](https://github.com/commaai/openpilot) at its foundation. Both lateral control (steering) and longitudinal control (acceleration and braking) are experimental.
 
 ![RAGE PILOT dashboard showing the active model, Camry, Rainbow Road artwork and driving controls](docs/assets/ragepilot/dashboard.png)
 
@@ -32,7 +32,9 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork for the *
 
 **So you can judge a model on what matters.** With centering handled separately, you can rate how a model handles curves, traffic, stops and overall feel. You don't have to give up on a good one, or put up with a worse drive, even a short one, because it can't stay centered.
 
-**The speed controller gets the same treatment.** It has its own Camry logic for closing gaps, following, slowing for traffic and pulling away from a stop, with an Aggressive setting for people who want it to keep up.
+**The speed controller gets the same treatment.** It has its own logic for closing gaps, following, slowing for traffic and pulling away from a stop, with an Aggressive setting for people who want it to keep up.
+
+**The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. Today it is developed and road-tested on a Camry Hybrid, and the new steering and speed logic only turns on there. Other cars need their own tuning and testing first. See [vehicle support](#hardware-and-vehicle-support).
 
 ## What makes RAGE PILOT different
 
@@ -54,7 +56,7 @@ When a lane opens up, RAGE PILOT can ask which side you want. A quick tug left o
 
 ## Also in this build
 
-- **Gas and braking** use the FrogPilot longitudinal planner with Camry-specific following, approach braking, stop finishing and restart behavior. Sudden stops can still produce hard braking.
+- **Gas and braking** use the FrogPilot longitudinal planner with its own following, approach braking, stop finishing and restart behavior. Sudden stops can still produce hard braking.
 - **A redesigned interface** pairs Rainbow Road with the Abrasax compass and red and yellow accents. The dashboard puts the active driving model, **Gas / Brake** and **Driving controls** up front. The [driving display](#driving-icons) shows when the controller is checking the lane, correcting or paused.
 
 ## Choosing a side in a wide lane
@@ -85,7 +87,7 @@ The development setup is a **C3 Lite clone running AGNOS 10.1** with road and wi
 | --- | --- |
 | 2022 Toyota Camry Hybrid | Development and test car |
 | 2021–2024 Camry Hybrid | Shared `TOYOTA_CAMRY_TSS2` platform. Verify each vehicle and its steering firmware separately. |
-| Other model years and other Toyota or Lexus vehicles | Outside the verified scope of this build |
+| Other cars | Not enabled yet. The RAGE PILOT steering and speed logic stays off. Help with testing and tuning is welcome. |
 
 This is supervised research software. The driver remains responsible for steering and stopping. See [limitations](docs/LIMITATIONS.md), [vehicle definitions](selfdrive/car/toyota/values.py) and [safety information](docs/SAFETY.md).
 
