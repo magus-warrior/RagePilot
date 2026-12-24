@@ -107,14 +107,14 @@ def test_keeps_room_to_correct_in_a_firm_bend(controller, side):
   assert max(abs(row[2]) for row in samples) <= 1.2
 
 
-def test_previewed_arc_moves_the_neutral_turn_only_by_its_change():
+def test_near_arc_moves_the_neutral_turn_only_by_its_change():
   lane = SteadyLaneReference()
-  lane.frames, lane.speed = [(0., NS(lane_offset=0., lane_slope=0.))], 20.
+  lane.frames, lane.speed = [(0., NS(lane_offset=0., lane_slope=0., lane_curvature=0.), 0.)], 20.
   lane.offset = lane.arc = 0.
   for i in range(1500):
     lane.tick_now, lane.stamp, lane.wheel = 10.+i*DT, 10.+(i//5)*.05, 0.
-    lane.frames = [(lane.stamp, NS(lane_offset=0., lane_slope=0.))]
     lane.arc = .10 if i >= 100 else 0.
+    lane.frames = [(lane.stamp, NS(lane_offset=0., lane_slope=0., lane_curvature=lane.arc/lane.speed**2), lane.arc/lane.speed**2)]
     lane._tracking_rate(0., 0.)
     if i == 100:
       assert lane.neutral == pytest.approx(.10, abs=.001)
@@ -122,6 +122,23 @@ def test_previewed_arc_moves_the_neutral_turn_only_by_its_change():
   assert abs(lane.neutral) < .02 and abs(lane.estimate) < .02
   assert lane.push == pytest.approx(-.10, abs=.02)
 
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_upcoming_bend_changes_the_target_without_inventing_drift(side):
+  lane = SteadyLaneReference()
+  lane.speed = 20.
+  lane.offset = lane.arc = 0.
+  for i in range(100):
+    lane.tick_now, lane.stamp, lane.wheel = 10.+i*DT, 10.+(i//5)*.05, 0.
+    lane.frames = [(lane.stamp, NS(lane_offset=0., lane_slope=0., lane_curvature=0.), 0.)]
+    lane.arc = side*.30 if i >= 10 else 0.
+    lane._tracking_rate(0., 0.)
+  assert lane.neutral == pytest.approx(0.)
+  assert lane.estimate == pytest.approx(0.)
+  assert lane.drift == pytest.approx(0.)
+  assert lane.push == pytest.approx(0.)
+  assert lane._goal(0.) == pytest.approx(side*.30*lane.PREVIEW_SHARE)
 
 def test_driver_and_signal_still_end_it_at_once():
   events = (('driver', 30., 34.), ('blinker', 45., 51.))

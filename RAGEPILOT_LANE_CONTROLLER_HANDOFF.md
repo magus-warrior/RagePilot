@@ -2,7 +2,11 @@
 
 Read [the current handoff](RAGEPILOT_HANDOFF.md) first. This updates [Claude's December 23 design](https://github.com/magus-warrior/ToadPilot/blob/35ad2080497c99f7f112ed4db5979576a6873c40/RAGEPILOT_LANE_CONTROLLER_HANDOFF.md) for the merged `RagePilot` branch.
 
-## Handoff to Claude · December 23, 2026
+## Next drive · v62 (December 23, 2026)
+
+The current candidate is on `feature/camry-lane-midpoint`. See the [v62 drive candidate and measured comparisons](RAGEPILOT_HANDOFF.md#v62-drive-candidate--december-23-2026). Pulse and Apex share the near-road motion estimate, a separately phased feed-forward target and a bounded shallow-closing adjustment. The Apex acquisition ramp starts at the reachable prior request after the exact-return and geometry checks. Identify the active controller by `centering_mode` and version 62. Saved preference defaults to Apex on an unset mode. Follow the device-local `/data/toadpilot/NEXT_DRIVE.md` live-watch instructions. All notes below about v61 are historical.
+
+## Handoff to Claude · December 23, 2026 (v61 history)
 
 Continue on `feature/camry-lane-midpoint` in `magus-warrior/ToadPilot`. The merge at `58204bb3` incorporates your `47391087` estimator change and `4f912640` benchmark correction from `RagePilot`. The existing `RagePilot` branch is the correction development line at `4f912640`.
 

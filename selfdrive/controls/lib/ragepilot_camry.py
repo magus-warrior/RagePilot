@@ -291,12 +291,13 @@ class LaneMotion:
   Each camera frame's midpoint and lane direction carry a centimetre or two
   of jitter. Here they are smoothed over several frames. The wheel's
   measured turn fills in between frames, relative to a neutral turn that is
-  itself learned from the measured lane direction. The previewed road arc
-  moves the neutral turn when it changes and never enters the motion
-  estimate as an absolute value, so a misread arc is corrected by the camera
-  within a second or two. Pulse and Apex share this estimate.
+  itself learned from the measured lane direction. Changes in the near-field
+  road arc move the neutral turn. The longer preview anticipates upcoming
+  curvature in the steering target without advancing the motion estimate
+  by the same amount. Pulse and Apex share this estimate.
   """
   LAG = .42         # steering delay used by the projection, seconds
+  PREVIEW_SHARE = .65  # interpolate between near and forward road arc
   FRAME = .05       # camera frame period, seconds
   POSITION = .09    # share of a frame's position error applied to position
   DRIFT = .054      # the same error applied to drift, per second
@@ -318,6 +319,7 @@ class LaneMotion:
 
   def _start_motion(self):
     self.estimate = self.drift = self.push = self.wheel = self.neutral = self.lean = self.arc_seen = 0.
+    self.near_arc = self.feedforward = 0.
     self.tick = self.seen = self.tick_now = None
 
   def _read_wheel(self, measured, speed, now):
@@ -326,6 +328,18 @@ class LaneMotion:
 
   def _tracking_rate(self, heading_speed, lateral):
     now, wheel = self.tick_now, self.wheel
+    self.near_arc = median(g.lane_curvature for _, g, _ in list(self.frames)[-3:]) * self.speed**2
+    self.feedforward = self.near_arc + self.PREVIEW_SHARE * (self.arc-self.near_arc)
+    # On a shallow approach where the wheel is already turning toward the
+    # midpoint, a late lane-heading measurement can hide closing motion.
+    # Give the wheel prediction more weight until the offset has fallen.
+    relative = wheel-self.near_arc
+    support = 0.
+    if self.offset*relative > 0. and self.offset*wheel > 0. and self.offset*lateral < 0. and self.offset*heading_speed < 0.:
+      support = max(0., min(1., (abs(relative)-.08)/.055, (abs(self.offset)-.10)/.05,
+                             (.04-max(abs(self.arc), abs(self.near_arc)))/.025,
+                             (abs(wheel)-.08)/.055, (.035-abs(self.push))/.02))
+    heading_share = 1.-support
     elapsed = now-self.tick if self.tick is not None else None
     state = self.estimate+self.drift+self.push+self.neutral+self.lean
     if elapsed is None or self.seen is None or not (.005 <= elapsed <= self.HOLD and isfinite(wheel) and isfinite(state)):
@@ -334,13 +348,14 @@ class LaneMotion:
       if elapsed is None or not (0. < elapsed <= self.REMEMBER and isfinite(self.push)):
         self.push = 0.
       self.estimate, self.drift, self.seen = self.offset, heading_speed, self.stamp
-      self.neutral, self.lean = self.arc+self.push, 0.
+      self.neutral, self.lean = self.near_arc+self.push, 0.
     else:
-      # A change in the previewed arc moves the neutral turn with it. Its
-      # absolute value stays out, so a constant preview error cannot
-      # masquerade as sideways motion.
-      self.neutral = _bound(self.neutral+self.arc-self.arc_seen, 1.)
+      # The wheel follows the road under the car. An upcoming bend should
+      # change the steering target before it changes the motion estimate.
+      self.neutral = _bound(self.neutral+self.near_arc-self.arc_seen, 1.)
       # Positive lateral acceleration turns right and slows leftward drift.
+      neutral = self.near_arc+self.push
+      self.neutral = neutral+heading_share*(self.neutral-neutral)
       turn = _bound(wheel-self.neutral, .5)
       self.estimate += elapsed*self.drift - .5*turn*elapsed**2
       self.drift -= elapsed*turn
@@ -355,13 +370,16 @@ class LaneMotion:
         scale = max(1., self.speed/20.)
         x = min(1., max(0., (abs(self.lean)/scale-self.LEAN[0])/(self.LEAN[1]-self.LEAN[0])))
         rate = self.SLOW/scale + (self.FAST-self.SLOW/scale)*x*x*(3.-2.*x)
+        rate = .3 + heading_share*(rate-.3)
         self.estimate += self.POSITION*error
         self.drift += self.DRIFT*error + 2.*rate*self.FRAME*turning
         # Drifting left faster than the wheel explains means the turn that
         # holds this lane is further right than assumed.
-        self.neutral = _bound(self.neutral + rate**2*self.FRAME*turning, 1.)
-        self.push = _bound(self.push + self.PUSH*error + self.FOLLOW*(self.neutral-self.arc-self.push), self.PUSH_LIMIT)
-    self.tick, self.arc_seen = now, self.arc
+        self.neutral = _bound(self.neutral + heading_share*rate**2*self.FRAME*turning, 1.)
+        self.push = _bound(self.push + self.PUSH*error + heading_share*self.FOLLOW*(self.neutral-self.near_arc-self.push), self.PUSH_LIMIT)
+    neutral = self.near_arc+self.push
+    self.neutral = neutral+heading_share*(self.neutral-neutral)
+    self.tick, self.arc_seen = now, self.near_arc
     self.rate_change = 0.
     return self.drift
 
@@ -375,7 +393,7 @@ class LaneMotion:
     x = min(1., max(0., (abs(forward)-.05)/.15)) if self.offset*forward > 0. else 0.
     self.recovery_gain = x*x*(3.-2.*x)
     self.feedback = self.push + self.RESPONSE**2*forward + 2.*self.RESPONSE*arriving
-    return _bound(self.arc+_bound(self.feedback, self.LIMIT), self.CEILING)
+    return _bound(self.feedforward+_bound(self.feedback, self.LIMIT), self.CEILING)
 
 
 class SteadyLaneReference(LaneMotion, DriftLaneReference):
@@ -411,7 +429,9 @@ class SteadyLaneReference(LaneMotion, DriftLaneReference):
                            lane_reference_estimate_m=self.estimate if self.active else None,
                            lane_reference_drift_mps=self.drift if self.active else None,
                            lane_reference_push_mps2=self.push if self.active else None,
-                           lane_reference_neutral_mps2=self.neutral if self.active else None)
+                           lane_reference_neutral_mps2=self.neutral if self.active else None,
+                           lane_reference_near_mps2=self.near_arc if self.active else None,
+                           lane_reference_feedforward_mps2=self.feedforward if self.active else None)
     if self.holding:
       return previous
     if not self.active:
@@ -499,6 +519,11 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       self.disputed_at = None
 
     if self.ramped != stamp:
+      if self.ramped is None and abs(self.lane_goal-model_accel) > 1e-6:
+        # If a brief feedback interruption left a reachable lane request,
+        # resume the ramp from that request rather than steering back toward
+        # the model first. The exact return and lane vetoes are checked above.
+        self.weight = min(1., max(0., (self.prior*speed**2-model_accel)/(self.lane_goal-model_accel)))
       dt = min(.10, stamp-self.ramped) if self.ramped is not None else .05
       self.ramped = stamp
       self.weight = min(1., self.weight + dt)
@@ -540,7 +565,8 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       lane_reference_drift_mps=self.drift if self.active else None,
       lane_reference_push_mps2=self.push if self.active else None,
       lane_reference_neutral_mps2=self.neutral if self.active else None,
-      lane_reference_feedforward_mps2=self.arc if self.active else None)
+      lane_reference_near_mps2=self.near_arc if self.active else None,
+      lane_reference_feedforward_mps2=self.feedforward if self.active else None)
     return selected
 
 

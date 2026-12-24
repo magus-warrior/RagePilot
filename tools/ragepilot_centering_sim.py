@@ -56,9 +56,11 @@ def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt
   # ahead in metres when the lines should show a bend before the car is in it.
   bend = ahead(curvature) if callable(curvature) else [.5 * curvature * x**2 for x in XS]
   center = [offset - .04 + noise + x * (heading + tilt) + y for x, y in zip(XS, bend)]
-  line = [offset - preferred + x * heading + y for x, y in zip(XS, bend)]
-  # A critically damped approach to the model's preferred line.
-  path = [y * (1. - (1. + x / reach) * 2.718281828**(-x / reach)) for x, y in zip(XS, line)]
+  # The model approaches its preferred line while following the road arc.
+  # Attenuating the arc with the offset correction drew a model path that
+  # crossed otherwise parallel painted lines in a firm bend.
+  path = [(offset - preferred + x * heading) * (1. - (1. + x / reach) * 2.718281828**(-x / reach)) + y
+          for x, y in zip(XS, bend)]
   series = lambda ys: NS(x=XS, y=ys)
   return NS(frameId=frame, meta=OFF, position=series(path),
             laneLines=[None, series([c - width / 2 for c in center]), series([c + width / 2 + widening for c in center]), None],

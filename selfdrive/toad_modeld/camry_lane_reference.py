@@ -53,6 +53,7 @@ def _preview(model, speed, geometry):
 class CamryLaneReference:
   """Keep camera history separate from the per-tick permission to steer."""
   MAX_SPEED = 25.
+  CEILING = .85  # maximum selected lateral acceleration, m/s²
 
   def __init__(self, *, bend_entry=False):
     self.bend_entry = bend_entry
@@ -252,7 +253,7 @@ class CamryLaneReference:
     # Keep a gentle pull inside 2 cm and restore full tracking by 5.5 cm.
     fraction = min(1., max(0., (reach-.02)/.035))
     correction *= .30 + .70*fraction**2*(3.-2.*fraction)
-    return _bound(self.arc+correction, .85)
+    return _bound(self.arc+correction, self.CEILING)
 
   def _entry_reduction(self, prior, wheel, feedback):
     """Reduce only the extra inward turn on acquisition of a shallow bend.
@@ -305,13 +306,13 @@ class CamryLaneReference:
     # of recovery, weak evidence, or a change of direction.
     step = .008
     if (self.hysteresis is None and abs(self.offset) >= .10 and self.offset*self.rate > 0.
-        and self.offset*self.arc > 0. and abs(self.goal) == .85 and self.goal*prior > .85**2
-        and self.goal*wheel > .85**2):
+        and self.offset*self.arc > 0. and abs(self.goal) == self.CEILING and self.goal*prior > self.CEILING**2
+        and self.goal*wheel > self.CEILING**2):
       step = .004
     # Below the ceiling, unwind more gradually only while the lane
     # arc, goal and wheel all oppose a fast crossing. A change of
     # direction or lost support restores the normal step immediately.
-    elif (self.hysteresis is None and abs(self.rate) > .25 and abs(prior) <= .85
+    elif (self.hysteresis is None and abs(self.rate) > .25 and abs(prior) <= self.CEILING
           and self.arc*self.rate > 0. and wheel*self.rate > 0. and self.goal*self.rate > 0.
           and self.goal*prior > self.goal**2):
       step *= 1. - .5 * min(1., (abs(self.rate)-.25)/.05)
