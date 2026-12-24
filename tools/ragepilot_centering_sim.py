@@ -30,7 +30,7 @@ from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
 from openpilot.tools.ragepilot_offline.steady_centering import SteadyPathRecovery
 
 DT = .01
-# Keep the old "current" benchmark name as an alias for v60.
+# Keep the historical "current" benchmark name as an alias for Pulse.
 LANES = dict(v21=None, v59=lambda: CamryLaneReference(bend_entry=True), pulse=SteadyLaneReference, apex=LaneMidpointController)
 XS = [192. * (i / 32.)**2 for i in range(33)]
 OFF = NS(laneChangeState='off', turnDirection='none')
@@ -39,9 +39,9 @@ OFF = NS(laneChangeState='off', turnDirection='none')
 def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt=0., curvature=0., widening=0.):
   """Lane lines and planned path in the car frame, positive right."""
   center = [offset - .04 + noise + x * (heading + tilt) + .5 * curvature * x**2 for x in XS]
-  line = [offset - preferred + x * heading for x in XS]
+  line = [offset - preferred + x * heading + .5 * curvature * x**2 for x in XS]
   # A critically damped approach to the model's preferred line.
-  path = [y * (1. - (1. + x / reach) * 2.718281828**(-x / reach)) + .5 * curvature * x**2 for x, y in zip(XS, line)]
+  path = [y * (1. - (1. + x / reach) * 2.718281828**(-x / reach)) for x, y in zip(XS, line)]
   series = lambda ys: NS(x=XS, y=ys)
   return NS(frameId=frame, meta=OFF, position=series(path),
             laneLines=[None, series([c - width / 2 for c in center]), series([c + width / 2 + widening for c in center]), None],
@@ -50,8 +50,21 @@ def scene(frame, offset, heading, preferred, width, reach, noise, prob=.97, tilt
 
 def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., seed=1,
         jitter=.015, wander=.03, mismatch=.03, enabled=True, events=(), controller="v21", tilt=0., push=0.,
-        road=0., trace=None):
-  """Return per-tick samples of (offset m, supplement m/s², total command m/s²)."""
+        road=0., trace=None, bend=None):
+  """Return per-tick samples of (offset m, supplement m/s², total command m/s²).
+
+  road is a curvature in 1/m, constant or a function of elapsed seconds.
+  bend optionally supplies separate actual and observed lateral-acceleration
+  functions in m/s², positive right, to test a misread or delayed preview.
+  """
+  if bend is not None:
+    if callable(road) or road != 0.:
+      raise ValueError("Specify road or bend, not both")
+    actual_accel, observed_accel = bend
+    road = lambda elapsed: actual_accel(elapsed) / speed**2
+    seen = lambda elapsed: observed_accel(elapsed) / speed**2
+  else:
+    seen = road if callable(road) else lambda _: road
   random = Random(seed)
   if controller == 'current':
     controller = 'pulse'
@@ -68,7 +81,8 @@ def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., 
   for n in range(round(seconds / DT)):
     t = 10. + n * DT
     elapsed = n * DT
-    bend = road(elapsed) if callable(road) else road
+    actual_curve = road(elapsed) if callable(road) else road
+    observed_curve = seen(elapsed)
     active = {kind: elapsed-a for kind, a, b in events if a <= elapsed < b}
     hands, blinker, faded = 'driver' in active, 'blinker' in active, 'paint' in active
     if n % 5 == 0 and ('stale' not in active or model is None):
@@ -77,11 +91,11 @@ def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., 
       noise = slow + jitter * random.gauss(0., 1.)
       # tilt is frame-to-frame error in the measured lane direction, in radians.
       model = scene(n // 5, offset, heading, preferred, 3.5, speed / rate, noise, .4 if faded else .97,
-                    tilt * random.gauss(0., 1.) if tilt else 0., bend, .10*active.get('widen', 0.))
+                    tilt * random.gauss(0., 1.) if tilt else 0., observed_curve, .10*active.get('widen', 0.))
       if 'depart' in active:
         model.position.y = [y + .9*min(1., x/12.) for x, y in zip(XS, model.position.y)]
       # Positive curvature is a right turn, which reduces a left offset.
-      raw = bend + (rate**2 * (offset - preferred) + .7*('depart' in active)) / speed**2 + 2. * damping * rate * heading / speed
+      raw = observed_curve + (rate**2 * (offset - preferred) + .7*('depart' in active)) / speed**2 + 2. * damping * rate * heading / speed
       action += (1. - 2.718281828**(-.05 / .1)) * (raw - action)
       stamp = t
     # Bursts of unequal request and return, as on a rate-limited ramp.
@@ -116,9 +130,9 @@ def run(speed=27., preferred=.22, rate=.6, damping=.9, delay=.25, seconds=120., 
     pipe.append(command)
     actual += DT / .15 * (pipe.popleft() - actual)
     if hands:
-      actual = bend
+      actual = actual_curve
     # push is a steady sideways acceleration to the left, such as road crown.
-    heading -= (speed * (actual-bend) - push / speed) * DT
+    heading -= (speed * (actual-actual_curve) - push / speed) * DT
     offset += speed * heading * DT
     samples.append((offset, (command - action) * speed**2, command * speed**2))
   return samples
@@ -182,6 +196,17 @@ def compare():
       print(f"{title:36s} {controller:8s} mean {result['mean_offset_cm']:5.1f} cm  mean absolute {result['mean_abs_cm']:5.2f} cm  "
             f"RMS {result['rms_offset_cm']:5.2f} cm  within 5 cm {result['inside_5cm_pct']:5.1f}%  "
             f"reversals/min {mean(map(swings, runs)):5.1f}")
+
+
+  print("Largest offset through an eight second bend at 20 m/s, 0.4 m/s² unless stated.")
+  ramp = lambda size, late=0.: lambda t: size * max(0., min(1., (t - late - 40.) / 1.5, (48. - t + late) / 1.5))
+  for title, bend in (("read correctly", (ramp(.4), ramp(.4))), ("read at 85%", (ramp(.4), ramp(.34))),
+                      ("read at 115%", (ramp(.4), ramp(.46))), ("read 0.2 s late", (ramp(.4), ramp(.4, .2))),
+                      ("straight road read as 0.10 m/s²", (ramp(0.), ramp(.10)))):
+    for controller in ("v59", "pulse", "apex"):
+      runs = [run(controller=controller, seed=seed, tilt=.002, speed=20., seconds=70., bend=bend) for seed in (1, 2, 3)]
+      peak = mean(max(abs(s[0]) for s in samples[round(40. / DT):round(60. / DT)]) for samples in runs)
+      print(f"{title:36s} {controller:8s} largest offset {100. * peak:5.1f} cm")
 
 
 def sweep():

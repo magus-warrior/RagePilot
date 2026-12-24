@@ -70,6 +70,48 @@ def test_holds_the_midpoint_at_highway_speed():
   assert mean(abs(s[0]) <= .05 for s in samples[SETTLE:]) > .75
 
 
+def bend(size, late=0.):
+  """Lateral acceleration of a bend from 40 to 48 s, easing over 1.5 s."""
+  return lambda t: size*max(0., min(1., (t-late-40.)/1.5, (48.-t+late)/1.5))
+
+
+def worst(samples):
+  return max(abs(s[0]) for s in samples[round(40. / DT):round(60. / DT)])
+
+
+@pytest.mark.parametrize('speed', [12., 20., 30.])
+def test_a_misread_road_arc_is_not_taken_for_sideways_motion(speed):
+  # The road is straight and the camera reads a gentle bend for eight seconds.
+  samples = run(controller='current', speed=speed, seconds=70., tilt=.002, bend=(bend(0.), bend(.10)))
+  assert worst(samples) < .26
+  assert mean(abs(s[0]) for s in samples[round(48. / DT):round(60. / DT)]) < .13
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+@pytest.mark.parametrize('read, late', [(1., 0.), (.85, 0.), (1.15, 0.), (1., .2)])
+def test_follows_a_bend_read_well_or_poorly(side, read, late):
+  road = bend(side*.4)
+  samples = run(controller='current', speed=20., seconds=70., tilt=.002, bend=(road, bend(side*.4*read, late)))
+  assert worst(samples) < .26
+  assert rms(samples[round(35. / DT):]) < .12
+
+
+def test_previewed_arc_moves_the_neutral_turn_only_by_its_change():
+  lane = SteadyLaneReference()
+  lane.frames, lane.speed = [(0., NS(lane_offset=0., lane_slope=0.))], 20.
+  lane.offset = lane.arc = 0.
+  for i in range(1500):
+    lane.tick_now, lane.stamp, lane.wheel = 10.+i*DT, 10.+(i//5)*.05, 0.
+    lane.frames = [(lane.stamp, NS(lane_offset=0., lane_slope=0.))]
+    lane.arc = .10 if i >= 100 else 0.
+    lane._tracking_rate(0., 0.)
+    if i == 100:
+      assert lane.neutral == pytest.approx(.10, abs=.001)
+  # The car held the midpoint with a straight wheel, so the reading was wrong.
+  assert abs(lane.neutral) < .02 and abs(lane.estimate) < .02
+  assert lane.push == pytest.approx(-.10, abs=.02)
+
+
 def test_driver_and_signal_still_end_it_at_once():
   events = (('driver', 30., 34.), ('blinker', 45., 51.))
   samples = run(controller='current', speed=20., seconds=60., events=events, jitter=0., wander=0., mismatch=0.)

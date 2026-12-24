@@ -8,6 +8,7 @@ from openpilot.selfdrive.controls.lib.ragepilot_camry import (LaneMidpointContro
                                                                STEERING_MODE_KEY, SteadyLaneReference, steering_mode)
 from openpilot.selfdrive.frogpilot.tests.test_camry_lane_reference import lane, record, setup, tick
 from openpilot.selfdrive.frogpilot.tests.test_ragepilot_camry import fixture
+from openpilot.selfdrive.toad_modeld.path_recovery import PathRecovery
 
 
 def setup_mode(mode):
@@ -47,6 +48,7 @@ def test_apex_acquires_absolute_lane_target(monkeypatch, side):
     assert isinstance(c.camry_lane, LaneMidpointController)
     assert c.camry_lane.active and c.camry_lane.weight == 1.
     assert c.starpilot_path_recovery.status['centering_mode'] == 'apex'
+    assert c.starpilot_path_recovery.status['path_recovery_version'] == PathRecovery.VERSION
     results.append(c.desired_curvature)
   assert results[0]*side > 0.
   assert results[0] == pytest.approx(results[1], abs=1e-10)
@@ -59,7 +61,13 @@ def test_model_only_or_existing_corrections(monkeypatch, mode):
     m = lane(i//5, offset=.20)
     c.desired_curvature = tick(monkeypatch, c, cs, i, m)
     record(c, i)
-  assert c.starpilot_path_recovery.status['centering_mode'] == mode
+  status = c.starpilot_path_recovery.status
+  assert status['centering_mode'] == mode
+  assert status['path_recovery_version'] == PathRecovery.VERSION
+  if mode == 'pulse':
+    assert status['lane_reference_neutral_mps2'] == c.camry_lane.neutral
+  else:
+    assert 'lane_reference_neutral_mps2' not in status
   assert isinstance(c.camry_lane, SteadyLaneReference)
   assert c.camry_lane.active == (mode == 'pulse')
   assert (c.desired_curvature == m.action.desiredCurvature) == (mode == 'solo')

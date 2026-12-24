@@ -35,7 +35,7 @@ from openpilot.selfdrive.controls.lib.longcontrol import LongControl, should_sto
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
 from openpilot.selfdrive.toad_modeld.single_line_clearance import clear_junction_until, localizer_ready
-from openpilot.selfdrive.toad_modeld.path_recovery import (LANE_CONFIDENCE_KEY, ModelPathRecovery, confidence_percent,
+from openpilot.selfdrive.toad_modeld.path_recovery import (LANE_CONFIDENCE_KEY, ModelPathRecovery, PathRecovery, confidence_percent,
                                                           recovery_enabled, recovery_inputs_valid)
 
 from openpilot.system.hardware import HARDWARE
@@ -897,7 +897,7 @@ class Controls:
     if mode == 'solo':
       self.starpilot_path_recovery.status = dict(
         centering_mode=mode, centering_reference='model', centering_condition='disabled',
-        path_recovery_version=61, path_recovery_enabled=False, path_recovery_active=False,
+        path_recovery_version=PathRecovery.VERSION, path_recovery_enabled=False, path_recovery_active=False,
         path_recovery_confirmed=False, path_recovery_state='gated', path_recovery_gate='model_only',
         path_recovery_curvature_delta=0., lane_reference_active=False, lane_reference_weight=0.,
         lane_confidence_pct=self.lane_confidence_pct)

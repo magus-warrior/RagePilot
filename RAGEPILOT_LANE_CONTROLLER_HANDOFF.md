@@ -6,7 +6,11 @@ Read [the current handoff](RAGEPILOT_HANDOFF.md) first. This updates [Claude's D
 
 On `feature/camry-lane-midpoint`, `LaneMidpointController` implements the experimental law below with ω = 0.60 rad/s, a 0.30 s filter, bounded conditional integral and a one-second authority ramp. It uses the existing two-line arc and per-tick achievable step. A sustained widening with one stationary boundary, a path bias above 0.50 m, or lane/model acceleration disagreement ends acquisition or tracking. Withdrawal on a fresh unequal steering return is limited to 150 ms and moves toward fallback. A driver or invalid-evidence veto is immediate.
 
-The first matched simulation at 20 and 27 m/s reduced mean absolute offset from 2.82 and 2.88 cm in Pulse to 2.47 and 2.59 cm in Apex. Request reversals increased. A steady 0.05 m/s² lateral disturbance increased the mean absolute error from 2.87 to 4.13 cm. Matched delayed-response tests improved some rightward peaks and worsened some left rebounds and slowdown recovery. These are open tuning problems for Apex. Three recorded freeway windows had zero >15-unit return mismatches during active direct tracking; there were added and removed mismatches during fallback. Use the same recorded windows when changing the gains.
+The first matched simulation against Pulse v60 at 20 and 27 m/s reduced mean absolute offset from 2.82 and 2.88 cm in Pulse to 2.47 and 2.59 cm in Apex. Request reversals increased. A steady 0.05 m/s² lateral disturbance increased the mean absolute error from 2.87 to 4.13 cm. Matched delayed-response tests improved some rightward peaks and worsened some left rebounds and slowdown recovery. These are open tuning problems for Apex. Three recorded freeway windows had zero >15-unit return mismatches during active direct tracking; there were added and removed mismatches during fallback. Use the same recorded windows when changing the gains.
+
+## Corrected Pulse comparison
+
+The merged Pulse v61 estimator from `47391087` learns a neutral lateral acceleration from measured lane direction and displacement. It propagates changes in preview curvature without using the absolute preview as motion evidence. Apex continues to estimate drift from the observed lane tangent and midpoint. Both use recovery version 61 and report their selected mode. Compare the controllers on separate actual and observed arc functions with the simulator's `bend=(road, seen)` argument.
 
 ## Goal and starting point
 

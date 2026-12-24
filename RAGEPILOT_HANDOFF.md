@@ -6,13 +6,13 @@ Updated December 23, 2026 for the Camry TSS2 Hybrid.
 
 ## Experimental branch
 
-The local branch `feature/camry-lane-midpoint` starts at RagePilot v60 (`7f50bb3f`). Open RAGE PILOT → Steering to select a mode for the next drive:
+The branch `feature/camry-lane-midpoint` starts at RagePilot v60 (`7f50bb3f`) and incorporates the corrected v61 estimator (`4f912640`). Open RAGE PILOT → Steering to select a mode for the next drive:
 
 - **Solo** uses the model's curvature through the existing Camry torque loop.
-- **Pulse** uses the existing v60 lane reference and path recovery.
+- **Pulse** uses the corrected v61 lane reference and path recovery described below.
 - **Apex** is the branch default. It uses the two-line road arc, filtered midpoint and heading to select the lane target, with a one-second acquisition and disagreement checks. It shares the existing Camry feedback checks, steering limits, single-line return and wide-lane selection.
 
-The preference is persistent. Apex publishes `centering_mode=apex`, `path_recovery_version=61`, `lane_reference_weight` and the independent lane target, estimate, drift, integral and disagreement. Use these fields with the returned command and measured offset. The direct two-line operating range is 10 to below 35 m/s. Pulse remains useful for comparison. See the [controller experiment](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md).
+The preference is persistent. Pulse publishes `centering_mode=pulse` and the shared `path_recovery_version=61`. Apex publishes `centering_mode=apex`, `path_recovery_version=61`, `lane_reference_weight` and the independent lane target, estimate, drift, integral and disagreement. Use these fields with the returned command and measured offset. The direct two-line operating range is 10 to below 35 m/s. Apex estimates motion directly from measured lane midpoint and heading. The two modes have distinct tracking laws and share the recovery version. See the [controller experiment](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md).
 
 Theme now offers Classic, Rainbow Road and Rage Road. The last two draw animated vector overlays in the projected path. Normal lane lines are green, the trusted single line is blue, and active split or wide-lane cues are yellow.
 
@@ -28,7 +28,37 @@ The common base was `727c1775`. The device history through `12206167` added 71 c
 * **Available for replay** is Claude's v21 `SteadyCentering` and `SteadyPathRecovery` in `tools/ragepilot_offline/steady_centering.py`. They share the current geometry, wide-lane and single-line helpers. The live control loop never imports this module. Its version number identifies the other development line. It keeps a learned correction against model bias. The v21 maximum is 0.30 m/s² and its rate is 0.10 m/s³. At full output the signal, inactive and stale gates take 0.60 s to release. Weak paint can take 11 s. Driver steering clears it on the same update. The older quarter-second example started at a lower output.
 * **Still open** are the remaining wheel reversals, ordinary highway drift, and validation of bend entry against fresh measurements. The tests preserve the live confirmation and handoff checks alongside the continuous-law tests. The merge retains the current longitudinal, wide-lane, driver, fault, Toyota and Panda behavior.
 
-## v60 smoothed lane reference (December 23, undriven)
+## Pulse v61 lane estimate from measured displacement and heading (December 24, undriven)
+
+Codex recommended rebuilding the motion estimate around measured lane displacement and current heading, with the road preview kept separate. The diagnosis held up. v60 predicted motion from the wheel's turn relative to the previewed arc, so a misread arc looked like sideways motion and was then stored as push. On a straight road read as a 0.10 m/s² bend for eight seconds, v60 reached 42 cm and averaged 16 cm off for the following 12 s.
+
+`SteadyLaneReference` now works as follows. The hold, eligibility, speed range, gains on position and drift, and push limit are unchanged from v60.
+
+* **Neutral turn.** A fourth state, `neutral`, is the wheel's lateral acceleration that holds the lane. Each camera frame's lane direction, compared with predicted drift, corrects both drift and `neutral`. Wheel turn relative to `neutral` predicts motion between frames. Read `lane_reference_neutral_mps2`.
+* **Preview as feed-forward.** The previewed arc is still the base of the target. A change in the arc moves `neutral` by the same amount. Its absolute value never enters the estimate. Complete separation was tried and rejected: with no arc change passed through, a correctly read 0.6 m/s² bend put the car out of the lane in the benchmark.
+* **Push follows the evidence.** Push moves 6% per frame toward `neutral` minus arc, in addition to the v60 position term. A preview error is cancelled in about a second.
+* **Two correction rates.** Lane direction corrects at 0.4 rad/s while it agrees with the prediction and up to 1.5 rad/s once the smoothed disagreement passes 0.015 to 0.04 m/s. Above 20 m/s the thresholds and the slow rate scale with speed, since direction jitter in m/s grows with it. A fixed fast rate cut bend error equally but brought reversals to 64 per minute.
+
+Benchmark, three seeds, lane direction error 0.002 rad per frame. The simulator now takes `bend=(road, seen)` for a real bend and the camera's reading of it.
+
+| Case at 20 m/s unless stated | v59 | v60 | v61 |
+| --- | ---: | ---: | ---: |
+| Straight, RMS offset | 4.1 cm | 3.5 cm | 2.5 cm |
+| Straight, within 5 cm | 79% | 85% | 95% |
+| Straight, request reversals per minute | 149 | 23 | 25 |
+| 27 m/s straight, RMS offset | 16.0 cm (fallback) | 3.6 cm | 2.9 cm |
+| 27 m/s straight, reversals per minute | 23 | 24 | 25 |
+| Largest offset, 0.4 m/s² bend read correctly | 13.6 cm | 15.2 cm | 11.2 cm |
+| Largest offset, bend read at 85% | 16.1 cm | 28.6 cm | 19.6 cm |
+| Largest offset, bend read at 115% | 16.2 cm | 31.1 cm | 13.5 cm |
+| Largest offset, bend read 0.2 s late | 18.6 cm | 26.6 cm | 19.3 cm |
+| Largest offset, straight road read as 0.10 m/s² | 12.5 cm | 42.1 cm | 17.6 cm |
+
+Known limits. v59's stiffer gains still do slightly better on a misread bend in three of the five cases, at six times the reversals. The bends are eight second ramps with assumed reading errors, not recorded roads. There is no torque or rack model. A steady bias in the measured lane direction, such as camera yaw, is absorbed only through the slow position term. Bend entry and `_step` pacing from v58 still run on top and were not retuned. Expect `path_recovery_version=61`.
+
+The merged branch was also checked on the earlier recorded Camry windows with 18 delayed-response variants each. Compared with Pulse v60, Pulse v61 reduced the 46 mph right peak from 33.17 to 22.99 cm and the subsequent left peak from 32.67 to 28.59 cm. Slowdown mean absolute error fell from 6.71 to 5.81 cm. The separate 38 mph crossing mean absolute error increased from 8.99 to 12.26 cm and time within 5 cm fell from 2.17 to 0.90 s. Three freeway windows had zero return mismatches above 15 units during direct tracking. The replay still shows additional mismatches outside direct tracking, including after gas and below 10 m/s. Apex reproduced its pre-merge fixed and delay traces across all 76 cases.
+
+## v60 smoothed lane reference (December 23, superseded by v61)
 
 `SteadyLaneReference` in `selfdrive/controls/lib/ragepilot_camry.py` now supplies the two-line target. It retains the two-line checks, bend entry, Toyota torque allowance and wheel-travel response. Its estimate replaces the v59 position and drift calculation.
 
@@ -75,7 +105,7 @@ Fixed-input replay covered 206 overlapping windows, 164,692 control ticks includ
 
 At 25 to below 35 m/s, compare v60 direct tracking with the v59 fallback. Trace held curvature and fallback separately. In an older v41 highway recording, clear two-line samples averaged 11.8 cm absolute offset with a left bias. Many correction runs ended on limited feedback or waiting for path bias. Replaying three fixed highway sections with v21 held its trim longer and also produced more paired steering discrepancies. Keep eligibility distinct from successful delivery.
 
-Run the v21, v59 and v60 comparison with lane direction noise from the device checkout.
+Run the v21, v59 and current comparison, including the bend cases, with lane direction noise from the device checkout.
 
 ```sh
 PYTHONPATH=. python3 tools/ragepilot_centering_sim.py --compare
@@ -102,6 +132,6 @@ PYTHONPATH=. python3 -m pytest -q -p no:cacheprovider \
   selfdrive/frogpilot/tests/test_starpilot_path_recovery.py
 ```
 
-The x86 desktop stand-ins are opt-in through `PYTHONPATH=tools/ragepilot_offline:.`. Use the real native modules on the device. Check the checkout, running manager revision, boot and fresh `ToadPilotSteeringStatus` separately. For v60 expect `steering_controller=RagePilotController` and `path_recovery_version=60`. See the device guide in `/data/toadpilot/NEXT_DRIVE.md`. Compare the first second, approach time, time inside 5 cm and outside 10 cm, rebound, reversals and handoff. Record gas and sub-10 m/s transitions separately.
+The x86 desktop stand-ins are opt-in through `PYTHONPATH=tools/ragepilot_offline:.`. Use the real native modules on the device. Check the checkout, running manager revision, boot and fresh `ToadPilotSteeringStatus` separately. For v61 expect `steering_controller=RagePilotController` and `path_recovery_version=61`. See the device guide in `/data/toadpilot/NEXT_DRIVE.md`. Compare the first second, approach time, time inside 5 cm and outside 10 cm, rebound, reversals and handoff. Record gas and sub-10 m/s transitions separately.
 
 The [original v21 notes](https://github.com/magus-warrior/ToadPilot/blob/35ad2080497c99f7f112ed4db5979576a6873c40/RAGEPILOT_HANDOFF.md) preserve its starting assumptions and historical results.
