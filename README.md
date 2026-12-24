@@ -2,20 +2,33 @@
 
 **by Abrasax Technologies**
 
-For the Camry steering experiment, use `feature/camry-lane-midpoint` and read the [current handoff](RAGEPILOT_HANDOFF.md). The current drive notes and live diagnostic commands are on the device in `/data/toadpilot/NEXT_DRIVE.md`. The source for the live monitor is in `tools/camry_drive_view.py`.
-
 RAGE PILOT is a highly aggressive, experimental driver-assistance fork for the **2022 Toyota Camry Hybrid**. It builds on the work of [FrogPilot](https://github.com/FrogAi/FrogPilot) and [StarPilot](https://github.com/StarPilotHQ/StarPilot), with [openpilot](https://github.com/commaai/openpilot) at its foundation. Both lateral control (steering) and longitudinal control (acceleration and braking) are experimental.
 
 ![RAGE PILOT dashboard showing the active model, Camry, Rainbow Road artwork and driving controls](docs/assets/ragepilot/dashboard.png)
 
 *Offroad dashboard with example trip data.*
 
-## What changes behind the wheel
+## What makes RAGE PILOT different
 
-- **Lane centering** compares the model’s predicted path with the lane markings. When both indicate that the Camry is riding left or right, the steering controller can apply a small correction toward center. With only one trusted marking it can add clearance away from the paint.
-- **Wide lanes** let you favor the left or right side of a single lane. The camera has to see two steady, nearly parallel markings at the car and ahead. The choice resets when the lane changes.
-- **Gas and braking** use the FrogPilot longitudinal planner with Camry-specific following, approach braking, stop finishing and restart behavior. Near the selected following gap, a closing or braking radar lead can temporarily increase the planned following time. Sudden stops can still produce hard braking.
-- **Navigation** gives direction at a routed fork or exit. The driver steers through the split. Route cues and wide-lane preferences cannot initiate a lane change.
+RAGE PILOT was inspired by FrogPilot and StarPilot. These three features are its own.
+
+### 1. Aggressive lane centering with its own controller
+
+**Apex** is the RAGE PILOT steering controller and the default mode. It reads both lane lines, estimates where the car is and how it is drifting, and steers for the middle of the lane. The driving model's path is used while Apex locks on and as a check afterward, so a model that likes to ride one side does not set the target. If the lines and the model disagree too much, Apex lets go.
+
+Change it in **Settings → RAGE PILOT → STEERING → Steering mode**. **CarrotPilot** and **Solo**, which follows the model without lane centering, are there for comparison.
+
+### 2. Single-lane-line driving
+
+When only one marking can be trusted, RAGE PILOT can still use it. It remembers the lane width it measured while both lines were clear, works out how close the car should be to the remaining line, and adds a small correction away from the paint when the car stays too close. The far road edge and any other paint can block that correction.
+
+### 3. Splits and wide lanes
+
+When a lane opens up, RAGE PILOT can ask which side you want. A quick tug left or right picks it, and with no tug it stays with the middle. At a routed fork or exit it shows which way to go and holds back its extra corrections. You steer through the split. [How wide lanes work](#choosing-a-side-in-a-wide-lane).
+
+## Also in this build
+
+- **Gas and braking** use the FrogPilot longitudinal planner with Camry-specific following, approach braking, stop finishing and restart behavior. Sudden stops can still produce hard braking.
 - **A redesigned interface** pairs Rainbow Road with the Abrasax compass and red and yellow accents. The dashboard puts the active driving model, **Gas / Brake** and **Driving controls** up front. The [driving display](#driving-icons) shows when the controller is checking the lane, correcting or paused.
 
 ## Choosing a side in a wide lane
@@ -143,7 +156,14 @@ The blue dial means automatic speed control is active. A blue car with two bars 
 
 Report problems in [this repository's issues](https://github.com/magus-warrior/ToadPilot/issues), including your vehicle year/trim, device, selected model, settings, and relevant logs. Do not post account tokens or private routes.
 
-Credit to [FrogPilot](https://github.com/FrogAi/FrogPilot) for the base fork, torque controller and longitudinal planner, and [StarPilot](https://github.com/StarPilotHQ/StarPilot) for model runtime and driving-control work. Thanks to [comma.ai](https://github.com/commaai/openpilot), tinygrad and the contributing communities. The [original FrogPilot README](README.frogpilot.md) preserves upstream information and credits. See [LICENSE](LICENSE) and individual component licenses. This is research software supplied without warranty.
+RAGE PILOT exists because of the projects that inspired it:
+
+- **[FrogPilot](https://github.com/FrogAi/FrogPilot)** is the base fork, and the source of the torque controller and longitudinal planner this build started from.
+- **[StarPilot](https://github.com/StarPilotHQ/StarPilot)** inspired the model runtime and driving-control work.
+- **[CarrotPilot](https://github.com/ajouatom/openpilot)** is the source of the optional CarrotPilot steering mode.
+- **[openpilot](https://github.com/commaai/openpilot)** by comma.ai is the foundation under all of it.
+
+Thanks also to tinygrad and the contributing communities. The [original FrogPilot README](README.frogpilot.md) preserves upstream information and credits. See [LICENSE](LICENSE) and individual component licenses. This is research software supplied without warranty.
 
 ## Offline steering experiments
 
