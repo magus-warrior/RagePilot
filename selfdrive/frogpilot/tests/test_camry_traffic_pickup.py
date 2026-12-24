@@ -673,3 +673,99 @@ def test_traffic_surplus_rejects_inconsistent_or_nonfinite_leads(tmp_path, field
   assert lp.traffic_surplus_weight(leads, 9., .35, .35, .35) > 0.
   setattr(leads[1], field, value)
   assert lp.traffic_surplus_weight(leads, 9., .35, .35, .35) == 0.
+
+
+@pytest.mark.parametrize('case', [
+  'clear', 'first', 'no_radar', 'missing', 'close', 'closing', 'stopped', 'other', 'weak', 'radar', 'bad_speed',
+  'lead_brake', 'model_brake', 'duplicate', 'stale', 'expired', 'blind_curve', 'stop', 'signal', 'gas', 'brake',
+  'off', 'inactive', 'standard', 'relaxed', 'short_path', 'not_rising', 'force', 'fault', 'no_cruise',
+])
+def test_aggressive_lead_exit_needs_a_confirmed_clear_path(tmp_path, monkeypatch, case):
+  p, sm, flags = traffic_inputs(tmp_path, speed=10., gap=17., relative=.3, accel=-1.)
+  cs, model, radar = (sm[k] for k in ('carState', 'modelV2', 'radarState'))
+  sm['frogpilotPlan'].trafficModeBlend = .5
+  model.position.x = [i*2. for i in range(33)]
+  model.action.desiredAcceleration = -1.6
+  radar.mdMonoTime = 950_000_000
+  radar.leadTwo.modelProb = .93
+  if case == 'no_radar': radar.leadOne.radar = False
+  plan(p, sm, flags, monkeypatch, 0)
+  for lead in (radar.leadOne, radar.leadTwo):
+    lead.radar, lead.radarTrackId = False, -1
+    lead.dRel, lead.vLead, lead.vLeadK, lead.vRel = 45., 6., 6., -4.
+    lead.aLeadK, lead.aLeadTau = -.1, .3
+  radar.leadTwo.modelProb = .8
+  for index in range(1, 4):
+    model.action.desiredAcceleration = -1.3 + .05*index
+    radar.mdMonoTime += 50_000_000
+    before = p.mpc.prev_a.copy()
+    plan(p, sm, flags, monkeypatch, index)
+    np.testing.assert_array_equal(p.mpc.params[:, 3], before)
+  if case == 'first': p.lead_exit = p.lead_exit._replace(clear_since=0)
+  if case == 'missing': radar.leadTwo.status = False
+  if case == 'close': radar.leadTwo.dRel = 12.
+  if case == 'closing': radar.leadOne.dRel = radar.leadTwo.dRel = 35.
+  if case == 'stopped': radar.leadTwo.vLead = 0.
+  if case == 'other': radar.leadTwo.dRel = 52.
+  if case == 'weak': radar.leadOne.modelProb = .88
+  if case == 'radar': radar.leadTwo.radar = True
+  if case == 'bad_speed': radar.leadOne.vRel = 2.
+  if case == 'lead_brake': radar.leadTwo.aLeadK = -1.
+  if case == 'model_brake': model.action.desiredAcceleration = -1.7
+  if case == 'expired': p.lead_exit = p.lead_exit._replace(radar_frame=-1_000_000_000)
+  if case == 'blind_curve': model.action.desiredCurvature = .02
+  if case == 'stop': model.action.shouldStop = True
+  if case == 'signal': cs.leftBlinker = True
+  if case == 'gas': cs.gasPressed = True
+  if case == 'brake': cs.brakePressed = True
+  if case == 'off': flags.toadpilot_responsive_takeoff = False
+  if case == 'inactive': sm['carControl'].longActive = False
+  if case in ('standard', 'relaxed'): sm['controlsState'].personality = case
+  if case == 'short_path': model.position.x = [i for i in range(33)]
+  if case == 'force': sm['controlsState'].forceDecel = True
+  if case == 'fault': radar.radarErrors = ['fault']
+  if case == 'no_cruise': p.mpc.source = 'lead0'
+  if case != 'duplicate': radar.mdMonoTime += 50_000_000
+  times = lp.T_IDXS_MPC
+  before = -.8 + (-.1 if case == 'not_rising' else 1.5) * times
+  p.mpc.prev_a = before.copy()
+  plan(p, sm, flags, monkeypatch, 7 if case == 'stale' else 4)
+  after = p.mpc.params[:, 3]
+  if case == 'clear':
+    assert np.any(after > before)
+    assert np.all(after >= before)
+    assert np.all(after <= np.maximum(before, 0.))
+    assert np.all(after[times >= 1.] == before[times >= 1.])
+    assert after[0] == before[0]
+    assert np.all(p.mpc.params[:, 4] == 1.)
+  else:
+    np.testing.assert_array_equal(after, before)
+
+
+@pytest.mark.parametrize('case', ['near', 'secondary', 'far', 'stronger', 'expired', 'stale', 'brake', 'standard'])
+def test_lead_exit_reversal_cannot_exceed_released_history(tmp_path, monkeypatch, case):
+  p, sm, flags = traffic_inputs(tmp_path, speed=10., gap=17., relative=-2., accel=-.4)
+  radar = sm['radarState']
+  radar.mdMonoTime = 950_000_000
+  if case in ('secondary', 'far'): radar.leadOne.dRel = 45.
+  if case == 'far': radar.leadTwo.dRel = 45.
+  if case == 'standard': sm['controlsState'].personality = case
+  if case == 'brake': sm['carState'].brakePressed = True
+  reference = np.full_like(lp.T_IDXS_MPC, -.8)
+  released = np.zeros_like(reference)
+  released[1:4] = [.02, .10, .20]
+  start = -100_000_000 if case == 'expired' else 850_000_000
+  frame = 950_000_000 if case == 'stale' else 900_000_000
+  p.exit_braking = lp.ExitBraking(start, frame, reference, released)
+  p.mpc.prev_a[:] = -.9 if case == 'stronger' else -.4
+  before = p.mpc.prev_a.copy()
+  plan(p, sm, flags, monkeypatch, 0)
+  after = p.mpc.params[:, 3]
+  if case in ('near', 'secondary'):
+    restored = before - after
+    assert restored[1] == pytest.approx(.02)
+    assert restored[2] == pytest.approx(.06)
+    assert np.all(restored <= released + 1e-9)
+    np.testing.assert_allclose(p.exit_braking.remaining, released - restored, atol=1e-9)
+  else:
+    np.testing.assert_array_equal(after, before)
