@@ -31,6 +31,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, S
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque
 from openpilot.selfdrive.controls.lib.ragepilot_camry import RagePilotController, steering_mode
+from openpilot.selfdrive.controls.lib.ragepilot_lane_assist import LaneAssist, assist_selected, assist_supported
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, should_stop_for_long_control
 from openpilot.selfdrive.controls.lib.vehicle_model import VehicleModel
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
@@ -211,6 +212,9 @@ class Controls:
         self.camry_torque_limits = ToyotaControllerParams(self.CP)
       else:
         self.LaC = LatControlTorque(self.CP, self.CI)
+
+    self.lane_assist = LaneAssist(assist_selected(self.params)) if assist_supported(self.CP) else None
+    self.lane_assist_selected = bool(self.lane_assist and self.lane_assist.selected)
 
     if isinstance(self.LaC, RagePilotController):
       self.starpilot_path_recovery = self.LaC.recovery
@@ -985,6 +989,22 @@ class Controls:
       status['centering_condition'] = 'brake' if CS.brakePressed else 'slow'
     return result
 
+  def _assist_curvature(self, CS, model, curvature, lateral_active, limited):
+    """Center other cars through their own steering controller."""
+    assist = self.lane_assist
+    if not lateral_active:
+      # A new selection waits until steering is released.
+      assist.selected = self.lane_assist_selected
+    fault = CS.steerFaultTemporary or CS.steerFaultPermanent
+    result = assist.update(
+      model, CS.vEgo, curvature, time.monotonic(), self.sm.logMonoTime['modelV2'] * 1e-9,
+      active=lateral_active and recovery_inputs_valid(self.sm, CS) and not fault,
+      override=CS.steeringPressed or CS.leftBlinker or CS.rightBlinker,
+      paused=limited or CS.brakePressed or CS.standstill, camera_offset=CAMERA_OFFSET)
+    if lateral_active and self.sm.frame % round(1. / DT_CTRL) == 0:
+      cloudlog.event("ragepilot_lane_assist", speed=round(CS.vEgo, 2), **assist.status())
+    return result
+
   def _apply_camry_steering_mode(self, CS, CC):
     # Toyota MAIN_ON is cruiseState.available. Cancel only clears enabled
     # and can leave Always-On Lateral in control.
@@ -1159,6 +1179,8 @@ class Controls:
           enabled=path_recovery_selected, active=CC.latActive, override=CS.steeringPressed,
           blinker=CS.leftBlinker or CS.rightBlinker, limited=centering_steer_saturated,
         )
+        if self.lane_assist is not None:
+          requested_curvature = self._assist_curvature(CS, model_v2, requested_curvature, CC.latActive, centering_steer_saturated)
         # Reset toward the measured curvature while lateral control is inactive so
         # engagement cannot bypass the curvature-rate limit. Keep RAGEPILOT's
         # requested curvature unchanged whenever lateral control is active.
@@ -1504,6 +1526,8 @@ class Controls:
         self.lane_confidence_pct = confidence_percent(self.params.get(LANE_CONFIDENCE_KEY))
         if isinstance(self.LaC, RagePilotController):
           self.requested_steering_mode = steering_mode(self.params, startup=False)
+      elif self.lane_assist is not None:
+        self.lane_assist_selected = assist_selected(self.params)
       if self.CP.notCar:
         self.joystick_mode = self.params.get_bool("JoystickDebugMode")
       time.sleep(0.1)

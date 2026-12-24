@@ -34,7 +34,7 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 **The speed controller gets the same treatment.** It has its own logic for closing gaps, following, slowing for traffic and pulling away from a stop, with an Aggressive setting for people who want it to keep up.
 
-**The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. Today it is developed and road-tested on a Camry Hybrid, and the new steering and speed logic only turns on there. Other cars need their own tuning and testing first. See [vehicle support](#hardware-and-vehicle-support).
+**The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. It is developed and road-tested on a Camry Hybrid, which gets the full Apex controller and speed logic. Other supported cars get a lighter [lane assist](#lane-assist-on-other-cars) that works through their own steering. It has only been tested in simulation. See [vehicle support](#hardware-and-vehicle-support).
 
 ## What makes RAGE PILOT different
 
@@ -87,9 +87,18 @@ The development setup is a **C3 Lite clone running AGNOS 10.1** with road and wi
 | --- | --- |
 | 2022 Toyota Camry Hybrid | Development and test car |
 | 2021–2024 Camry Hybrid | Shared `TOYOTA_CAMRY_TSS2` platform. Verify each vehicle and its steering firmware separately. |
-| Other cars | Not enabled yet. The RAGE PILOT steering and speed logic stays off. Help with testing and tuning is welcome. |
+| Other cars openpilot supports | Experimental [lane assist](#lane-assist-on-other-cars), off until you choose Apex. **Not road-tested.** Apex itself, single-line, wide-lane and the new speed logic stay off. |
 
 This is supervised research software. The driver remains responsible for steering and stopping. See [limitations](docs/LIMITATIONS.md), [vehicle definitions](selfdrive/car/toyota/values.py) and [safety information](docs/SAFETY.md).
+
+### Lane assist on other cars
+
+Lane assist learns how far the driving model rides from the middle of the lane and slowly shifts its path back. The car's own steering controller, tune and limits still do the steering.
+
+- **It starts in log-only mode.** It works out a correction and writes `ragepilot_lane_assist` to the log once a second, without steering. Check that `offset_m` and `correction_mps2` make sense for your car first. A positive offset means the lane center is to your right.
+- **To let it steer**, tap **Apex** in **Settings → RAGE PILOT → STEERING → Steering mode**, even if it already looks selected. **Solo** turns it off again. Changes apply once steering is inactive.
+- **It needs** two clear lane lines, 10 to 35 m/s (about 22 to 78 mph), a steady lane width and a fairly straight road. It adds at most 0.12 m/s².
+- **It lets go at once** when you steer or signal, and fades out within about a third of a second when the lines, lane width or model stop agreeing.
 
 ## Getting started
 
