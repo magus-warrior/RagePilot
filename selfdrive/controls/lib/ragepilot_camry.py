@@ -25,7 +25,7 @@ def steering_mode(params, *, startup=True):
   """Only explicit valid preferences can request a change during a drive."""
   value = params.get(STEERING_MODE_KEY)
   default = ('apex' if not value else 'solo') if startup else None
-  return {b'apex': 'apex', b'pulse': 'pulse', b'solo': 'solo'}.get(value, default)
+  return {b'apex': 'apex', b'pulse': 'carrot', b'carrot': 'carrot', b'solo': 'solo'}.get(value, default)
 
 
 class WheelResponse:
@@ -479,7 +479,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
   the paired return before computing a goal. Only acquisition mixes in the
   model. Disagreement can veto tracking, even after full acquisition.
   """
-  BALANCED_DIP = True
+  BALANCED_LINES = True
   MAX_SPEED = 35.
   RESPONSE = .70  # rad/s, critically damped
   RELEASE = .15   # maximum withdrawal on fresh but unmatched feedback
@@ -636,6 +636,9 @@ class RagePilotController(FrogPilotCamryTorque):
   def __init__(self, CP, CI, *, mode='apex'):
     if CP.carFingerprint != TOADPILOT_FINGERPRINT or CP.carName != 'toyota' or CP.lateralTuning.which() != 'torque':
       raise ValueError('Camry TSS2 torque controller required')
+    # FrogPilot mutates the CP tune in place. Keep CarrotPilot independent of mode history.
+    self.carrot_tune, self.camry_ci = CP.lateralTuning.torque, CI
+    self.carrot_stock = (self.carrot_tune.latAccelFactor, self.carrot_tune.friction)
     self.response = WheelResponse()
     self.set_mode(mode)
     self.nearby = NearbyCorrections()
@@ -643,6 +646,10 @@ class RagePilotController(FrogPilotCamryTorque):
 
   def set_mode(self, mode):
     """Start fresh lane and feedback histories, retaining the Camry torque tune."""
+    self.carrot = None
+    if mode == 'carrot':
+      from openpilot.selfdrive.controls.lib.carrot_camry import CarrotCamry
+      self.carrot = CarrotCamry(self.carrot_tune, self.camry_ci, self.carrot_stock)
     self.recovery = ModelPathRecovery(ordinary_corrections=mode == 'pulse')
     self.lane = LaneMidpointController() if mode == 'apex' else SteadyLaneReference()
     self.mode = mode
@@ -717,6 +724,9 @@ class RagePilotController(FrogPilotCamryTorque):
       self.error_filter.travel = -self.error_filter.ease*radians(change)*factor*v**2/vm.sR
 
   def steer(self, active, cs, stamp, vm, params, limited, curvature, target, clipped, delay, llk, model, toggles, fresh, limits):
+    if self.carrot is not None:
+      self._was_active = active
+      return self.carrot.steer(self, active, cs, vm, params, limited, curvature, clipped, delay)
     if self.mode == 'solo':
       # Keep the normal Camry torque loop, driver handoff and clipping.
       # No lane-specific filtering, pacing or pending commands in Solo.

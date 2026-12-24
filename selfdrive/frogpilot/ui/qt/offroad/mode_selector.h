@@ -129,7 +129,8 @@ protected:
 
 private:
   void reload() {
-    const auto value = params.get(key);
+    auto value = params.get(key);
+    if (std::string(key) == "RagePilotSteeringMode" && value == "pulse") value = "carrot";
     int id = value.empty() ? initial : 0;
     for (int i = 0; i < int(options.size()); ++i) {
       if (value == options[i].value) id = i;
@@ -150,7 +151,7 @@ public:
   explicit SteeringModeControl(QWidget *parent = nullptr)
       : ModeSelector("RagePilotSteeringMode", tr("Steering mode"), tr("Applies with cruise MAIN off"), {{
           {"solo", tr("Solo"), tr("Model only"), tr("Follow the driving model without extra lane adjustments.")},
-          {"pulse", tr("Pulse"), tr("Corrections"), tr("Use the existing lane tracking and path corrections.")},
+          {"carrot", tr("CarrotPilot"), tr("Model + torque"), tr("Follow the model with CarrotPilot smoothing and torque steering.")},
           {"apex", tr("Apex"), tr("Experimental"), tr("Steer from the midpoint, heading and bend of two clear lane lines.")}
         }}, 2, parent) {
     setObjectName("steeringMode");

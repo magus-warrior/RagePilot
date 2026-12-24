@@ -896,13 +896,15 @@ class Controls:
                                0. <= now - self.sm.logMonoTime['modelV2'] * 1e-9 <= .10 and
                                0. <= now - self.sm.logMonoTime['carOutput'] * 1e-9 <= .03)
     mode = getattr(self.LaC, 'mode', 'pulse')
-    if mode == 'solo':
+    if mode in ('carrot', 'solo'):
       self.starpilot_path_recovery.status = dict(
         centering_mode=mode, centering_reference='model', centering_condition='disabled',
         path_recovery_version=PathRecovery.VERSION, path_recovery_enabled=False, path_recovery_active=False,
         path_recovery_confirmed=False, path_recovery_state='gated', path_recovery_gate='model_only',
         path_recovery_curvature_delta=0., lane_reference_active=False, lane_reference_weight=0.,
         lane_confidence_pct=self.lane_confidence_pct)
+      if mode == 'carrot' and lateral_active:
+        return self.LaC.carrot.curvature(model, self.desired_curvature)
       return model.action.desiredCurvature
     output = self.sm['carOutput'].actuatorsOutput
     fault = getattr(CS, 'steerFaultTemporary', False) or getattr(CS, 'steerFaultPermanent', False)
@@ -1018,7 +1020,9 @@ class Controls:
     self.curvature = -self.VM.calc_curvature(steer_angle_without_offset, CS.vEgo, lp.roll)
 
     # Update Torque Params
-    if isinstance(self.LaC, FrogPilotCamryTorque):
+    if isinstance(self.LaC, RagePilotController) and self.LaC.carrot is not None:
+      self.LaC.carrot.update_tune(self.sm)
+    elif isinstance(self.LaC, FrogPilotCamryTorque):
       self.LaC.update_tune(self.sm, self.frogpilot_toggles)
     elif self.CP.lateralTuning.which() == 'torque':
       torque_params = self.sm['liveTorqueParameters']

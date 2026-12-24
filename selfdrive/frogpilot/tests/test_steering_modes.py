@@ -20,7 +20,7 @@ def setup_mode(mode):
   return controls, cs
 
 
-@pytest.mark.parametrize('value,expected', [(None, 'apex'), (b'apex', 'apex'), (b'pulse', 'pulse'),
+@pytest.mark.parametrize('value,expected', [(None, 'apex'), (b'apex', 'apex'), (b'pulse', 'carrot'), (b'carrot', 'carrot'),
                                             (b'solo', 'solo'), (b'unknown', 'solo')])
 def test_saved_mode(value, expected):
   assert steering_mode(NS(get=lambda _: value)) == expected
@@ -29,7 +29,7 @@ def test_saved_mode(value, expected):
 def test_preference_survives_manager_transition(tmp_path):
   params = Params(str(tmp_path))
   assert steering_mode(params) == 'apex'
-  for mode in ('solo', 'pulse', 'apex'):
+  for mode in ('solo', 'carrot', 'apex'):
     params.put(STEERING_MODE_KEY, mode)
     params.clear_all(ParamKeyType.CLEAR_ON_MANAGER_START)
     assert steering_mode(params) == mode
@@ -145,6 +145,135 @@ def test_apex_paired_dip_requires_recent_trusted_tracking(monkeypatch, veto):
     m.action.desiredCurvature = -.8/cs.vEgo**2
   tick(monkeypatch, c, cs, 60, m, stale=veto == 'stale')
   assert not c.camry_lane.active and not c.camry_lane.holding
+
+
+def precise_pair(frame, side=1., width=3.15):
+  m = lane(frame, offset=side*.17, width=width, k=-side*.00025)
+  m.laneLineProbs[1:] = [.82, .84] if side > 0 else [.84, .82]
+  m.laneLineStds[1:] = [.06, .07]
+  return m
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_apex_acquires_two_precise_lines_without_a_dominant_line(monkeypatch, side):
+  c, cs = setup_mode('apex')
+  cs.vEgo = 21.
+  ref = c.camry_lane
+  for i in range(180):
+    m = precise_pair(i//5, side)
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+    assert ref.active == (i >= 35)
+  assert ref.runs == 1 and ref.weight == 1. and ref.hysteresis is None
+  assert c.starpilot_path_recovery.status['lane_reference_precise_pair']
+  assert ref.offset == pytest.approx(side*.17)
+  assert side*(ref.goal-ref.arc) > 0.
+
+
+@pytest.mark.parametrize('veto', ['pulse', 'floor', 'weak', 'uncertain', 'wide', 'width_change', 'spread',
+                                  'missing_frame', 'driver', 'feedback', 'stale', 'disagreement', 'junction', 'slow'])
+def test_precise_pair_requires_full_history_and_normal_permission(monkeypatch, veto):
+  c, cs = setup_mode('pulse' if veto == 'pulse' else 'apex')
+  if veto == 'floor':
+    c.lane_confidence_pct = 85
+  for i in range(36):
+    frame = i//5
+    m = precise_pair(frame + int(veto == 'missing_frame' and frame >= 3))
+    # One bad observation earlier in the window still prevents entry.
+    if frame == 2:
+      if veto == 'weak':
+        m.laneLineProbs[1] = .69
+      elif veto == 'uncertain':
+        m.laneLineStds[2] = .11
+      elif veto == 'width_change':
+        m = precise_pair(frame, width=3.28)
+      elif veto == 'spread':
+        edge = m.laneLines[2]
+        edge.y = [y+.008*x for x, y in zip(edge.x, edge.y)]
+    if veto == 'wide':
+      m = precise_pair(frame, width=3.7)
+    if i == 35:
+      if veto == 'driver':
+        cs.steeringPressed = True
+      elif veto == 'disagreement':
+        m.action.desiredCurvature = -.9/cs.vEgo**2
+      elif veto == 'junction':
+        c.no_junction_until = 0.
+      elif veto == 'slow':
+        cs.vEgo = 9.9
+    tick(monkeypatch, c, cs, i, m, stale=i == 35 and veto == 'stale', returned=int(i == 35 and veto == 'feedback'))
+    record(c, i)
+    assert not c.camry_lane.active and not c.camry_lane.holding
+
+
+def test_precise_pair_dip_cannot_start_or_extend_tracking(monkeypatch):
+  c, cs = setup_mode('apex')
+  ref = c.camry_lane
+  for i in range(81):
+    m = precise_pair(i//5)
+    if 35 <= i < 40 or i >= 65:
+      m.laneLineProbs[1] = .72
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+    if i == 64:
+      trusted = ref.trusted_at
+    if i >= 65:
+      assert ref.trusted_at == trusted
+    assert ref.active == (40 <= i < 80)
+  assert ref.reason == 'confidence'
+  assert not c.starpilot_path_recovery.status['lane_reference_precise_pair']
+
+
+def test_precise_pair_requires_continuous_feedback_before_reentry(monkeypatch):
+  c, cs = setup_mode('apex')
+  for i in range(75):
+    m = precise_pair(i//5)
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m, returned=int(i == 50))
+    record(c, i)
+    if i == 49:
+      assert c.camry_lane.active
+    if 50 <= i <= 60:
+      assert not c.camry_lane.active
+  assert c.camry_lane.active and c.camry_lane.runs == 2
+
+
+@pytest.mark.parametrize('marking', [1, 2])
+def test_apex_tracks_repeated_short_dashed_line_dips(monkeypatch, marking):
+  c, cs = setup_mode('apex')
+  for i in range(300):
+    frame = i//5
+    m = precise_pair(frame)
+    # Three camera frames of lower confidence every half second.
+    if frame % 10 >= 7:
+      m.laneLineProbs[marking] = .72
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+    if i >= 50:
+      assert c.camry_lane.active
+  assert c.camry_lane.runs == 1 and c.camry_lane.weight == 1.
+  m = precise_pair(60)
+  m.laneLineProbs[marking] = .59
+  tick(monkeypatch, c, cs, 300, m)
+  assert not c.camry_lane.active and not c.camry_lane.holding
+
+
+def test_precise_pair_recenters_in_a_shallow_bend(monkeypatch):
+  from openpilot.tools import ragepilot_centering_sim as sim
+
+  original = sim.scene
+
+  def scene(*args, **kwargs):
+    m = original(*args, **kwargs)
+    m.laneLineProbs[1:3] = [.82, .84]
+    m.laneLineStds[1:3] = [.06, .07]
+    return m
+
+  monkeypatch.setattr(sim, 'scene', scene)
+  trace = []
+  samples = sim.run(controller='apex', speed=21., preferred=.22, delay=.42, seconds=10., road=-.00035,
+                    jitter=.008, wander=.008, tilt=.001, seed=2, mismatch=0., trace=trace)
+  assert all(row[1] for row in trace[35:])
+  assert max(abs(row[0]) for row in samples[round(6./sim.DT):]) < .05
 
 
 @pytest.mark.parametrize('side', [-1., 1.])

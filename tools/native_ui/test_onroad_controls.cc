@@ -40,7 +40,7 @@ static void checkSteeringMode() {
   check(buttons.size() == 3 && buttons[2]->isChecked() && buttons[2]->text() == "Apex" &&
         params.get(key).empty(), "Apex is the default without writing a preference");
   control.grab().save("steering-mode.png");
-  const std::string modes[] = {"solo", "pulse", "apex"};
+  const std::string modes[] = {"solo", "carrot", "apex"};
   for (int i = 0; i < 3; ++i) {
     QTest::mouseClick(buttons[i], Qt::LeftButton);
     check(params.get(key) == modes[i], "Save steering mode");
@@ -87,6 +87,13 @@ static void checkRoadStyles() {
   params.remove("RainbowPath");
 
   using road::Guide;
+  const float floor = drive_status::confidenceFloor(QJsonObject{{"lane_confidence_pct", 60}});
+  check(drive_status::lanePaint(.60f, .59f, floor, false) == Guide::LeftLine, "One reliable left line");
+  check(drive_status::lanePaint(.45f, .85f, floor, false) == Guide::RightLine, "One reliable right line");
+  check(drive_status::lanePaint(.65f, .60f, floor, false) == Guide::Normal &&
+        drive_status::lanePaint(.59f, .20f, floor, false) == Guide::Normal, "Both or neither keep normal colors");
+  check(drive_status::lanePaint(.90f, NAN, floor, false) == Guide::Normal, "No cue on invalid probability");
+  check(drive_status::lanePaint(.90f, .2f, floor, true) == Guide::Split, "Split remains yellow");
   QJsonObject status{{"path_recovery_active", true}, {"centering_reference", "line_return"},
                     {"line_return", QJsonObject{{"active", true}, {"side", 1}}}};
   check(drive_status::laneGuide(status, .1, drive_status::Lane::Correcting, false, .95, .25) == Guide::LeftLine,

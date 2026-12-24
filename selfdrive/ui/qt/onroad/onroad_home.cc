@@ -96,7 +96,8 @@ void OnroadWindow::updateState(const UIState &s) {
   const bool guideValid = show && valid && locationOk && cc.getLatActive() && fresh("carState") &&
                           car.getCanValid() && fresh("modelV2") && !car.getSteeringPressed() &&
                           !car.getBrakePressed() && !car.getLeftBlinker() && !car.getRightBlinker() && car.getVEgo() >= 5.;
-  if (!guideValid) nvg->laneGuide = road::Guide::Normal;
+  if (!guideValid) splitHighlight = false;
+  const auto probs = sm["modelV2"].getModelV2().getLaneLineProbs();
   if (show) {
     splitTug.sample(sm["carState"].getLogMonoTime() * 1e-9,
                     valid && locationOk && cc.getLatActive() && fresh("carState") && car.getCanValid() &&
@@ -115,7 +116,7 @@ void OnroadWindow::updateState(const UIState &s) {
     // A one-second controller heartbeat can outlive the lane estimate or driver override.
     const bool leftGap = lane == drive_status::Lane::LeftGap;
     const bool rightGap = lane == drive_status::Lane::RightGap;
-    const auto probs = sm["modelV2"].getModelV2().getLaneLineProbs();
+    laneConfidence = drive_status::confidenceFloor(steering);
     const bool returning = steering.value("centering_reference").toString() == "line_return";
     if (lane == drive_status::Lane::Correcting || leftGap || rightGap) {
       const float floor = drive_status::confidenceFloor(steering);
@@ -155,11 +156,7 @@ void OnroadWindow::updateState(const UIState &s) {
       acknowledged = !hint.isEmpty() && steering.value("wide_lane_cue").toString() != "choose";
       splitCue = !hint.isEmpty();
     }
-    if (guideValid && probs.size() >= 3) {
-      nvg->laneGuide = drive_status::laneGuide(steering, steeringAge, lane, splitCue, probs[1], probs[2]);
-    } else {
-      nvg->laneGuide = road::Guide::Normal;
-    }
+    splitHighlight = guideValid && splitCue;
     const auto icons = drive_status::icons(lane, speed, size, hint, acknowledged);
     if (toadStatus->property("statusKey").toLongLong() != icons.cacheKey()) {
       toadStatus->setPixmap(icons);
@@ -177,6 +174,9 @@ void OnroadWindow::updateState(const UIState &s) {
       laneName,
       hint.isEmpty() ? drive_status::speedName(speed) : hint, s.scene.model_name, mode, record));
   }
+  nvg->laneGuide = guideValid && probs.size() >= 3
+      ? drive_status::lanePaint(probs[1], probs[2], laneConfidence, splitHighlight)
+      : road::Guide::Normal;
   if (position) toadStatus->move(*position);
   toadStatus->setVisible(show);
 

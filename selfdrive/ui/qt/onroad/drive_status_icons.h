@@ -51,6 +51,17 @@ inline Speed speedState(bool valid, bool longitudinal, bool radarFresh, bool lea
   return radarFresh && lead ? Speed::Lead : Speed::Cruise;
 }
 
+// Paint is an observation of the two current lane boundaries. Keep it
+// independent of the correction icon and the controller's return checks.
+inline road::Guide lanePaint(float left, float right, float floor, bool split) {
+  using road::Guide;
+  if (split) return Guide::Split;
+  if (!(left >= 0.f && left <= 1.f && right >= 0.f && right <= 1.f)) return Guide::Normal;
+  if (left >= floor && right < floor) return Guide::LeftLine;
+  if (right >= floor && left < floor) return Guide::RightLine;
+  return Guide::Normal;
+}
+
 inline road::Guide laneGuide(const QJsonObject &status, double age, Lane lane, bool split, float left, float right) {
   using road::Guide;
   if (split) return Guide::Split;

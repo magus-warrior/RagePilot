@@ -62,7 +62,7 @@ class Observation:
 
 
 class PathRecovery:
-  VERSION = 66
+  VERSION = 67
   DEAD_BAND_M = .10
   CENTER_TARGET_M = .05
   PATH_RELEASE_BAND_M = .03
@@ -659,6 +659,7 @@ class LaneGeometry:
   near_lines: tuple[float, float] | None = None
   forward_midpoint: float | None = None
   slow_drift: bool = False
+  max_line_std: float = math.inf
 
 
 def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90, lane_only=False, continuing=False):
@@ -805,7 +806,7 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90, lane
       curves = (boundary_curvature(0), boundary_curvature(1))
     return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
                         strong and stable_shape, stable_shape, curves, parallel, clear_midpoint, max_bias <= 1e-6,
-                        min(widths), max(widths), boundaries[0], centers[-1]+camera_offset, slow_drift)
+                        min(widths), max(widths), boundaries[0], centers[-1]+camera_offset, slow_drift, max(uncertainty))
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 
