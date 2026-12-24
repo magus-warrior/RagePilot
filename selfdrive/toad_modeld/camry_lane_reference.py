@@ -255,6 +255,10 @@ class CamryLaneReference:
     correction *= .30 + .70*fraction**2*(3.-2.*fraction)
     return _bound(self.arc+correction, self.CEILING)
 
+  def _hold_arc(self):
+    """Lateral acceleration of the road under the car, for the torque allowance."""
+    return self.arc
+
   def _entry_reduction(self, prior, wheel, feedback):
     """Reduce only the extra inward turn on acquisition of a shallow bend.
 
@@ -415,8 +419,12 @@ class CamryLaneReference:
       return target+delta
     return target
 
-  def finish(self, steer, eps, limits, recovery, pid, before_i):
-    """Recompute one achievable packet. Never store a remainder or hold a release."""
+  def finish(self, steer, eps, limits, recovery, pid, before_i, hold=0.):
+    """Recompute one achievable packet. Never store a remainder or hold a release.
+
+    hold is the steering request that the road arc under the car needs by
+    itself, in the same units and sign as steer.
+    """
     f = recovery.feedback
     now = f.checked_at
     if self.line_return.trim:
@@ -445,7 +453,12 @@ class CamryLaneReference:
       # Only a request toward center can use extra steering. Allow a
       # buildup to Toyota's zero-motor envelope without waiting for EPS
       # to follow each step. The normal measured limit still applies.
-      tracking = max(2*reserve, round(support)+reserve)
+      # Holding the bend is not a correction. On the inside of a bend the
+      # arc's own torque points away from the midpoint, and a fixed floor
+      # there left the car turning less than the road. Allow the arc's
+      # torque plus the same reserve, within Toyota's zero-motor envelope.
+      arc = max(0., copysign(1., request)*hold*SCALE) if isfinite(hold) else 0.
+      tracking = max(2*reserve, round(support)+reserve, min(limits.STEER_ERROR_MAX, round(arc)+reserve))
       extra = max(0, limits.STEER_ERROR_MAX-tracking) if request*self.offset < 0. else 0
       allowance = tracking + round(self.recovery_gain*extra)
       request = _bound(request, allowance)
@@ -463,5 +476,6 @@ class CamryLaneReference:
         pid.i = before_i
     if self.active:
       recovery.status['centering_midpoint_check'].update(raw_can=raw, pending_can=pending, step_can=step,
-                                                        achievable_pending_can=achievable, allowance_can=allowance)
+                                                        achievable_pending_can=achievable, allowance_can=allowance,
+                                                        limited_can=raw-request)
     return step/SCALE if step != raw else steer

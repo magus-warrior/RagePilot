@@ -395,6 +395,11 @@ class LaneMotion:
     self.feedback = self.push + self.RESPONSE**2*forward + 2.*self.RESPONSE*arriving
     return _bound(self.feedforward+_bound(self.feedback, self.LIMIT), self.CEILING)
 
+  def _hold_arc(self):
+    # The wheel has to hold the road under the car. The preview falls away
+    # before the exit of a bend and rises before its entry.
+    return self.near_arc
+
 
 class SteadyLaneReference(LaneMotion, DriftLaneReference):
   """Pulse. Steer from the smoothed estimate of position and drift across the lane.
@@ -686,7 +691,10 @@ class RagePilotController(FrogPilotCamryTorque):
           self.pid.i = before_i
         request = adjusted
       prior = request
-      request = lane.finish(request, cs.steeringTorqueEps, limits, recovery, self.pid, before_i)
+      # Positive lateral acceleration turns right. Positive steer turns left.
+      factor = self.torque_params.latAccelFactor
+      hold = -lane._hold_arc()/factor if direct and isfinite(factor) and factor > 0. else 0.
+      request = lane.finish(request, cs.steeringTorqueEps, limits, recovery, self.pid, before_i, hold=hold)
       if direct and self.travel_deg is not None:
         revised = self.nearby.revise(lane, f, now, self.travel_deg, prior, request, cs.steeringTorqueEps, limits)
         if revised != request:

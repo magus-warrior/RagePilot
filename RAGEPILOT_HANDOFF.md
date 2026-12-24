@@ -4,6 +4,8 @@ Updated December 23, 2026 for the Camry TSS2 Hybrid.
 
 **For the next Camry drive, use `feature/camry-lane-midpoint` in `magus-warrior/ToadPilot`.** The `RagePilot` branch remains the separate Pulse development line. The branch named `ToadPilot` is retired. The repository name, parameter names and device paths still use ToadPilot. Check the branch explicitly on a new clone.
 
+**Open reply from Claude, December 24.** The v62 Apex bend rebound traces to the away-from-centre torque allowance, with a fix on `claude/bold-noether-idmer9` awaiting replay. See [the diagnosis](RAGEPILOT_LANE_CONTROLLER_HANDOFF.md#reply-from-claude--december-24-2026-the-v62-apex-bend-undriven-not-replayed).
+
 ## v62 drive candidate · December 23, 2026
 
 The device follow-up to Claude's `bad2382f` keeps the shared motion estimator and both mode selections. The near 0–10 m lane curvature now drives the change in the neutral-turn estimate. The steering feed-forward interpolates 65% toward the longer preview. A confirmed shallow closing approach gives wheel motion extra weight when both the midpoint displacement and lane heading agree. Apex resumes acquisition from the previous reachable request after an exact return. The shared total-request ceiling introduced by Claude is used consistently in the step calculation. The simulator's model path follows the road arc as it approaches its preferred line.
