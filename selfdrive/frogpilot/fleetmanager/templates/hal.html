@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hal · RagePilot</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#edf4ff;background:#0b1020;font:17px/1.45 system-ui,sans-serif}
+main{max-width:35rem;margin:auto;padding:22px}header,form,.row{display:flex;align-items:center;gap:10px}
+header{justify-content:space-between;letter-spacing:.12em;font-weight:700}a{color:#8debd8}svg{width:138px;display:block;margin:25px auto 10px}
+h1{text-align:center;margin:0;font-size:2rem}#state,small{color:#adbed6}#state{text-align:center;min-height:3em;margin:6px 0}
+button,input{font:inherit;min-height:54px;border:1px solid #405272;border-radius:15px;padding:11px;background:#19243c;color:inherit}
+button{cursor:pointer;font-weight:600;flex:1}button:active{border-color:white}button:disabled{opacity:.5}input{min-width:0;flex:1}
+#talk,#yes,form button{background:#8debd8;color:#071927;border:0}form button{flex:0 0 76px}
+#reply{border-left:3px solid #8debd8;padding:12px 16px;background:#151f35;border-radius:0 14px 14px 0;font-size:1.16rem}
+#heard{color:#bac6fb;overflow-wrap:anywhere}#pending{padding:15px;border:2px solid #f5c467;border-radius:18px;margin-bottom:12px}
+#pending p{margin:0 0 12px}.row,form{margin-bottom:12px}small{display:block;margin-top:12px}
+#talk{display:block;width:100%;min-height:135px;border-radius:28px;font-size:1.65rem;font-weight:750;margin:10px 0}
+#talk.active{background:#321932;border-color:#f2769f;color:#ffcadb}
+.switch{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0}
+.switch input{appearance:none;flex:none;min-height:0;height:34px;width:62px;border-radius:24px;background:#303e5b;padding:4px;cursor:pointer}
+.switch input:before{display:block;content:"";width:24px;height:24px;border-radius:50%;background:white}
+.switch input:checked{background:#298e83}.switch input:checked:before{transform:translateX(28px)}
+body.listening svg{filter:drop-shadow(0 0 10px #74f6db)}
+#pending{border:0;border-top:3px solid #ffc35e;border-radius:0;padding:10px 0}
+#pending button{font-size:1.1rem}
+</style></head><body><main>
+<header>RAGE PILOT <a href="/tools">Tools</a></header>
+<svg viewBox="0 0 160 76" aria-hidden="true"><defs><linearGradient id="s"><stop stop-color="#a989ff"/><stop offset=".25" stop-color="#61e7ea"/><stop offset=".5" stop-color="#eaff78"/><stop offset=".8" stop-color="#ff8353"/><stop offset="1" stop-color="#ff5790"/></linearGradient></defs>
+<path d="M8 67 80 8 152 67 116 67 80 39 44 67Z" stroke="url(#s)" stroke-width="5" fill="none"/><path d="M65 60 80 50 95 60 80 70Z" fill="#8debd8"/></svg>
+<h1>Hey Hal</h1><p id="state" role="status">Microphone off</p>
+<label class="switch">Hands-free · Hey Hal<input type="checkbox" role="switch" id="wake" autocomplete="off"></label>
+<button id="talk">Tap to talk</button>
+<div id="heard"></div><p id="reply" aria-live="polite">Ask about the selected model, storage, temperature or speed controller settings.</p>
+<section id="pending" hidden><p id="question"></p><div class="row"><button id="no">× Cancel</button><button id="yes">✓ Confirm</button></div></section>
+<form id="ask"><input id="words" aria-label="Ask Hal" placeholder="Ask Hal…" autocomplete="off" maxlength="180"><button>Send</button></form>
+<div class="row"><button data-ask="Device status">Device status</button><button data-ask="List models">List models</button></div>
+<div class="row"><button data-ask="Open driving settings">Settings</button><button data-ask="Open diagnostics">Diagnostics</button></div>
+<label class="switch">Speak replies locally<input type="checkbox" id="spoken" checked></label>
+<label class="switch">Mix with music if supported<input type="checkbox" id="mix" checked></label>
+<small>Use while parked. Microphone access requires HTTPS and supported local English recognition. Keep this page visible. Hal stops listening when hidden. No audio or transcripts are sent to Fleet Manager.</small>
+<small>Hal can read status and open pages. Driving settings and cruise speed stay under manual control.</small>
+</main><script src="/static/hal.js"></script></body></html>

@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from cereal import messaging
+from cereal import custom
 
 from openpilot.selfdrive.frogpilot.model_reboot import ModelReboot, disengagement_snapshot
 
@@ -23,9 +23,10 @@ class Params:
 
 class State(dict):
   def __init__(self):
-    packet = messaging.new_message('frogpilotCarState').frogpilotCarState
+    packet = custom.FrogPilotCarState.new_message()
     car = packet.init('vehicleState')
     car.canValid = True
+    car.init("cruiseState")
     car.gearShifter = 'park'
     car.standstill = True
     super().__init__(deviceState=NS(started=True), frogpilotCarState=packet,
@@ -59,7 +60,7 @@ def test_reboot_requires_a_valid_vehicle_sample(blocker):
   state = State()
   car = state['frogpilotCarState'].vehicleState
   if blocker == 'legacy_packet':
-    state['frogpilotCarState'] = messaging.new_message('frogpilotCarState').frogpilotCarState
+    state['frogpilotCarState'] = custom.FrogPilotCarState.new_message()
   if blocker == 'invalid_can': car.canValid = False
   assert not disengagement_snapshot(state, 10., Params())[0]
 
@@ -201,3 +202,58 @@ def test_http_request_only_queues_and_get_is_read_only():
     start.assert_called_once()
     assert not client.post('/toadpilot/model-reboot', json={'cancel': True}).json['pending']
     assert client.post('/toadpilot/model-reboot', json={'cancel': 'yes'}).status_code == 400
+
+
+@pytest.mark.parametrize('device', [True, False])
+@pytest.mark.parametrize('started', [True, False])
+def test_reboot_waits_for_cruise_main_even_in_park(device, started):
+  state, params = State(), Params()
+  state['deviceState'].started = started
+  params.data.update(IsOnroad=started, IsOffroad=not started)
+  control = ModelReboot(params, lambda mid: mid == 'new', clock=lambda: 10.)
+  if device:
+    control.submit_device(start_thread=False)
+  else:
+    control.submit('new', start_thread=False)
+  car = state['frogpilotCarState'].vehicleState
+  for tick in range(17):
+    now = 10. + tick * .25
+    state.recv_time = dict.fromkeys(state, now)
+    state.logMonoTime = dict.fromkeys(state, int(now * 1e9))
+    car.cruiseState.enabled = tick < 3
+    car.cruiseState.available = tick < 6
+    state.alive['frogpilotCarState'] = tick != 9
+    state['carControl'].longActive = tick == 11
+    ready, msg = disengagement_snapshot(state, now, params)
+    assert ready == (tick >= 6 and tick not in (9, 11))
+    control.step(control.generation, ready, msg, now)
+    assert params.get_bool('DoReboot') == (tick == 16)
+    assert params.get('Model') == (b'old' if device or tick < 16 else 'new')
+  assert params.get_bool('ModelRandomizer') == device
+
+
+def test_device_reboot_already_off_never_prompts_for_cruise():
+  state, params = State(), Params()
+  ready, message = disengagement_snapshot(state, 10., params)
+  assert ready and 'cruise' not in message.lower()
+  control = ModelReboot(params, lambda _: False, clock=lambda: 10.)
+  control.submit_device(start_thread=False)
+  for tick in range(5):
+    control.step(control.generation, ready, message, 10. + .25*tick)
+  assert params.get_bool('DoReboot')
+  assert params.get('Model') == b'old'
+
+
+def test_device_request_queues_and_cannot_cancel_model():
+  from openpilot.selfdrive.frogpilot.fleetmanager.fleet_manager import app
+  control = ModelReboot(Params(), lambda mid: mid == 'new')
+  with patch('openpilot.selfdrive.frogpilot.model_reboot.coordinator', return_value=control), patch('threading.Thread.start'):
+    client = app.test_client()
+    result = client.post('/reboot_device', json={})
+    assert result.status_code == 202 and result.json['pending']
+    assert not control.params.get_bool('DoReboot')
+    assert client.post('/reboot_device', json={}).status_code == 409
+    assert not client.post('/toadpilot/model-reboot', json={'cancelDevice': True}).json['pending']
+    assert client.post('/toadpilot/model-reboot', json={'model': 'new'}).json['pending']
+    assert client.post('/toadpilot/model-reboot', json={'cancelDevice': True}).status_code == 400
+    assert control.status()['pending']

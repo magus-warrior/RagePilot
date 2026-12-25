@@ -40,6 +40,8 @@ from openpilot.selfdrive.navd.helpers import DIRECTIONS_DIR
 app = Flask(__name__)
 from openpilot.selfdrive.frogpilot.window_control.web import register as register_vehicle_controls
 register_vehicle_controls(app)
+from openpilot.selfdrive.frogpilot.fleetmanager.hal import register as register_hal
+register_hal(app, lambda: fleet._get_ragepilot_road_state()['offroad_confirmed'])
 
 @app.route("/")
 def home_page():
@@ -306,6 +308,35 @@ def find_previewgif(file_path):
   directory = "/data/media/0/realdata/"
   return send_from_directory(directory, file_path, as_attachment=True)
 
+@app.get('/hal')
+def hal_page():
+  response = Response(render_template('hal.html'))
+  response.headers['Cache-Control'] = 'no-store'
+  response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; object-src 'none'"
+  response.headers['Permissions-Policy'] = 'microphone=(self), camera=()'
+  return response
+
+
+@app.get('/hal/status')
+def hal_status():
+  import time
+  from openpilot.selfdrive.frogpilot.diagnostics import HEALTH_KEY
+  from openpilot.selfdrive.frogpilot.ragepilot import read_json_status
+  catalog = fleet.get_ragepilot_models()
+  health = read_json_status(HEALTH_KEY, fleet.params_memory)
+  live = 0 <= time.time() - health.get('published_at_unix', 0) <= 5
+  installed = {item['id']: item['name'] for item in catalog['models'] if item['installed']}
+  saved = fleet.params.get('SpeedLimitController')
+  response = jsonify(selected=installed.get(catalog['selected']), models=list(installed.values()),
+                     speed_limit={b'1': True, b'0': False}.get(saved), fresh=live,
+                     temp=health.get('max_cpu_temp_c') if live else None,
+                     memory=health.get('memory_percent') if live else None,
+                     free=health.get('free_space_percent') if live else None,
+                     recording=health.get('recording') if live else None)
+  response.headers['Cache-Control'] = 'no-store'
+  return response
+
+
 def render_tools(**context):
   response = Response(render_template("tools.html", keys=fleet.mapbox_key_status(), driving_settings=fleet.tools_driving_settings(),
                                       writable=fleet._get_ragepilot_road_state()["settings_writable"], **context))
@@ -423,6 +454,8 @@ def model_reboot_route():
         raise ValueError('Expected a model reboot request.')
       if set(data) == {'cancel'} and data['cancel'] is True:
         result = control.cancel()
+      elif set(data) == {'cancelDevice'} and data['cancelDevice'] is True:
+        result = control.cancel(device_only=True)
       elif set(data) == {'model'}:
         result = control.submit(data['model'])
       else:
@@ -544,11 +577,11 @@ def unlock_doors_route():
 
 @app.route("/reboot_device", methods=['POST'])
 def reboot_device_route():
+  from openpilot.selfdrive.frogpilot.model_reboot import coordinator
   try:
-    fleet.reboot_device()
-    return jsonify({"message": "Successfully rebooted!"}), 200
-  except Exception as error:
-    return jsonify({"error": "Failed to reboot...", "details": str(error)}), 400
+    return jsonify(coordinator().submit_device()), 202
+  except ValueError as error:
+    return jsonify(error=str(error)), 409
 
 def main():
   try:

@@ -533,7 +533,7 @@ int main(int argc, char **argv) {
     const auto ack = light.acknowledgement();
     check(ack.contains(side > 0 ? "Left tug" : "Right tug"), "Show light nudge after release");
     const auto tile = drive_status::icons(drive_status::Lane::Paused, drive_status::Speed::Lead, 160, ack, true);
-    check(tile.toImage().pixelColor(172 + 43, 98).green() > 200, "Draw green acknowledgement check");
+    check(tile.toImage().pixelColor(tile.width() - 480 + 43, 98).green() > 200, "Draw green acknowledgement check");
     light.setCue(health, 1.6);
     check(light.acknowledgement().isEmpty(), "Clear acknowledgement with stale cue");
   }

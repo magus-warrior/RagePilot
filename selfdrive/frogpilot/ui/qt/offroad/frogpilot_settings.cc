@@ -55,11 +55,11 @@ void FrogPilotSettingsWindow::createPanelButtons(FrogPilotListWidget *list, Sett
   };
 
   std::vector<std::tuple<QString, QString, QString>> panelInfo = {
-    {tr("Driving Controls"), tr("FrogPilot settings for acceleration, braking, and steering."), "../frogpilot/assets/toggle_icons/icon_steering.png"},
-    {tr("Alerts and Sounds"), tr("FrogPilot settings for alert volumes and custom notifications to stay informed about important driving events."), "../frogpilot/assets/toggle_icons/icon_sound.png"},
+    {tr("Driving Controls"), tr("Choose a driving model and review acceleration, braking and steering."), "../frogpilot/assets/toggle_icons/icon_steering.png"},
+    {tr("Alerts and Sounds"), tr("Adjust alert volume and notifications."), "../frogpilot/assets/toggle_icons/icon_sound.png"},
     {tr("Navigation"), tr("Download map data for <b>Curve Speed Control</b>, <b>Speed Limit Controller</b>, and set up <b>Navigate on openpilot (NOO)</b>."), "../frogpilot/assets/toggle_icons/icon_map.png"},
-    {tr("System Management"), tr("Data storage management, debugging tools, device settings, screen behavior settings, system backups, and utilities to maintain, optimize, and troubleshoot FrogPilot."), "../frogpilot/assets/toggle_icons/icon_system.png"},
-    {tr("Theme and Appearance"), tr("FrogPilot settings for the current theme, driving-screen, and the overall user interface."), "../frogpilot/assets/toggle_icons/icon_display.png"},
+    {tr("System Management"), tr("Manage backups, storage, screen behavior and diagnostics."), "../frogpilot/assets/toggle_icons/icon_system.png"},
+    {tr("Theme and Appearance"), tr("Customize the road display, colors and theme."), "../frogpilot/assets/toggle_icons/icon_display.png"},
     {tr("Vehicle Controls"), tr("Options unique to supported manufacturers and vehicle fingerprint management."), "../frogpilot/assets/toggle_icons/icon_vehicle.png"}
   };
 
@@ -113,6 +113,15 @@ void FrogPilotSettingsWindow::createPanelButtons(FrogPilotListWidget *list, Sett
       openPanel();
     };
     connect(panelButton, &FrogPilotButtonsControl::buttonClicked, this, openSelectedPanel);
+    if (driving || title == tr("Theme and Appearance")) {
+      connect(settings, &SettingsWindow::openQuickControl, this, [this,driving,panelButton](int action) {
+        if ((action < 3) != driving) return;
+        auto *group = panelButton->findChild<QButtonGroup *>();
+        auto *button = group ? group->button(driving ? action : 0) : nullptr;
+        if (button && !button->isHidden() && button->isEnabled()) button->click();
+        else ConfirmationDialog::alert(tr("This control is unavailable for your vehicle or tuning level."), this);
+      });
+    }
     if (driving) {
       connect(settings, &SettingsWindow::openDrivingResponse, this, [this, openSelectedPanel] {
         if (hasOpenpilotLongitudinal) openSelectedPanel(1);

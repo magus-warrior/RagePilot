@@ -217,7 +217,7 @@ void Sidebar::mouseReleaseEvent(QMouseEvent *event) {
     msg.initEvent().initUserFlag();
     pm->send("userFlag", msg);
   } else if (settings_btn.contains(event->pos())) {
-    emit openSettings();
+    emit openSettings(5);
   }
 }
 

@@ -5,6 +5,9 @@
 #include <vector>
 
 #include <QDebug>
+#include "selfdrive/ui/qt/offroad/rage_overview.h"
+#include "selfdrive/ui/qt/offroad/reboot_dialog.h"
+#include "selfdrive/ui/qt/offroad/toadpilot_api.h"
 
 #include "common/watchdog.h"
 #include "common/util.h"
@@ -332,16 +335,35 @@ void DevicePanel::updateCalibDescription() {
 }
 
 void DevicePanel::reboot() {
-  if (!uiState()->engaged()) {
-    if (ConfirmationDialog::confirm(tr("Are you sure you want to reboot?"), tr("Reboot"), this)) {
-      // Check engaged again in case it changed while the dialog was open
-      if (!uiState()->engaged()) {
-        params.putBool("DoReboot", true);
-      }
+  if (!confirmGatedReboot(this, tr("Reboot device?"))) return;
+  auto *api = new ToadPilotApi(this);
+  api->request("/reboot_device", {}, true, [this, api](const QJsonObject &, const QString &error) {
+    api->deleteLater();
+    if (!error.isEmpty()) {
+      ConfirmationDialog::alert(error, this);
+      return;
     }
-  } else {
-    ConfirmationDialog::alert(tr("Disengage to Reboot"), this);
-  }
+    ConfirmationDialog waiting(tr("Checking vehicle state…"), "", tr("Cancel"), false, this, true);
+    auto *label = waiting.findChild<QLabel *>();
+    ToadPilotApi status;
+    QTimer poll;
+    bool busy = false;
+    QObject::connect(&poll, &QTimer::timeout, &waiting, [&] {
+      if (busy) return;
+      busy = true;
+      status.request("/toadpilot/model-reboot", {}, false, [&](const QJsonObject &state, const QString &err) {
+        busy = false;
+        if (label) label->setText(err.isEmpty() ? state.value("message").toString() : err);
+        if (err.isEmpty() && !state.value("pending").toBool()) waiting.accept();
+      });
+    });
+    poll.start(300);
+    if (!waiting.exec()) {
+      auto *cancel = new ToadPilotApi(this);
+      cancel->request("/toadpilot/model-reboot", {{"cancelDevice", true}}, true,
+                      [cancel](const QJsonObject &, const QString &) { cancel->deleteLater(); });
+    }
+  });
 }
 
 void DevicePanel::poweroff() {
@@ -376,7 +398,7 @@ void SettingsWindow::hideEvent(QHideEvent *event) {
 }
 
 void SettingsWindow::showEvent(QShowEvent *event) {
-  setCurrentPanel(0);
+  setCurrentPanel(5);
 }
 
 void SettingsWindow::setCurrentPanel(int index, const QString &param) {
@@ -445,9 +467,9 @@ SettingsWindow::SettingsWindow(QWidget *parent) : QFrame(parent) {
   QList<QPair<QString, QWidget *>> panels = {
     {tr("Device"), device},
     {tr("Network"), new Networking(this)},
-    {tr("Toggles"), toggles},
+    {tr("Preferences"), toggles},
     {tr("Software"), new SoftwarePanel(this)},
-    {QStringLiteral("RAGE PILOT"), frogpilotSettingsWindow},
+    {tr("Controls"), frogpilotSettingsWindow},
   };
 
   nav_btns = new QButtonGroup(this);
@@ -525,6 +547,83 @@ SettingsWindow::SettingsWindow(QWidget *parent) : QFrame(parent) {
       panel_widget->setCurrentWidget(w);
     });
   }
+  // Append the overview to keep external deep links (0–4) stable.
+  auto *overview = new RageOverview([this,device](RageOverview::Action action) {
+    if (action == RageOverview::Restart) {
+      nav_btns->button(0)->click();
+      device->findChild<QPushButton *>("reboot_btn")->click();
+      return;
+    }
+    nav_btns->button(4)->click();
+    emit openQuickControl(static_cast<int>(action));
+  });
+  auto *overviewTab = new QPushButton(tr("Overview"));
+  overviewTab->setObjectName("settingsTab");
+  overviewTab->setCheckable(true);
+  overviewTab->setMinimumHeight(86);
+  nav_btns->addButton(overviewTab, panel_widget->addWidget(overview));
+  navigation->insertWidget(2, overviewTab, 1);
+  connect(overviewTab, &QPushButton::clicked, this, [this] {
+    if (mapboxInstructionsOpen) emit closeMapBoxInstructions();
+    if (mapSelectionOpen) emit closeMapSelection();
+    if (subParentToggleOpen) emit closeSubParentToggle();
+    if (parentToggleOpen) emit closeParentToggle();
+    if (panelOpen) emit closePanel();
+    mapboxInstructionsOpen = mapSelectionOpen = subParentToggleOpen = parentToggleOpen = panelOpen = false;
+    setCurrentPanel(5);
+  });
+  auto refresh = [this,overview] {
+    if (panel_widget->currentWidget()!=overview || !isVisible()) return;
+    auto read = [this](const char *key) { return QString::fromStdString(params.get(key)); };
+    const QString model = read("Model");
+    const int index = read("AvailableModels").split(',').indexOf(model);
+    QString name = read("AvailableModelNames").split(',').value(index).section(" (",0,0);
+    if (name.isEmpty()) name = model.isEmpty() ? tr("Unavailable") : model;
+    bool metric = params.getBool("IsMetric");
+    auto tracked = [this](const char *key) { return QString::fromStdString(paramsTracking.get(key)); };
+    bool hasKm, hasMin;
+    double km = tracked("FrogPilotKilometers").toDouble(&hasKm);
+    int minutes = int(tracked("FrogPilotMinutes").toDouble(&hasMin));
+    QString trips = tracked("FrogPilotDrives");
+    overview->summary(name, trips.isEmpty() ? "—" : trips,
+      hasKm ? locale().toString(qRound(km * (metric ? 1. : .621371))) + (metric ? " km" : " mi") : "—",
+      hasMin ? tr("%1 h %2 m").arg(minutes/60).arg(minutes%60) : "—");
+    RageOverview::Sample value;
+    auto &sm = *uiState()->sm;
+    const uint64_t now = nanos_since_boot();
+    auto recent = [now](uint64_t t) { return t<=now && now-t<=1500000000ULL; };
+    if (sm.valid("deviceState") && sm.alive("deviceState") && recent(sm.rcv_time("deviceState")) &&
+        recent(sm["deviceState"].getLogMonoTime())) {
+      const auto state = sm["deviceState"].getDeviceState();
+      double sum=0;
+      int count=0;
+      for (auto load : state.getCpuUsagePercent()) {
+        if (load>=0 && load<=100) { sum+=load; ++count; }
+      }
+      value = {count ? sum/count : -1., double(state.getMemoryUsagePercent()),
+               double(state.getMaxTempC()), double(state.getFreeSpacePercent()), true};
+    }
+    overview->sample(now/1000000000ULL, value);
+  };
+  auto *hal = new ToadPilotApi(overview);
+  overview->answer = [hal](QString id, bool yes) {
+    if (!uiState()->scene.started)
+      hal->request("/hal/question", {{"id",id},{"answer",yes}}, true, [](const QJsonObject &,const QString &) {});
+  };
+  auto *sampling = new QTimer(overview);
+  connect(sampling, &QTimer::timeout, overview, [overview,hal] {
+    if (!overview->isVisible() || uiState()->scene.started) {
+      overview->question({}, {}, 0);
+      return;
+    }
+    hal->request("/hal/question", {}, false, [overview](const QJsonObject &q,const QString &error) {
+      const bool valid = error.isEmpty() && q.value("active").toBool() && overview->isVisible() && !uiState()->scene.started;
+      overview->question(q.value("id").toString(), q.value("page").toString(), valid ? q.value("remaining").toInt()-800 : 0);
+    },800);
+  });
+  connect(sampling, &QTimer::timeout, overview, refresh);
+  connect(panel_widget, &QStackedWidget::currentChanged, overview, refresh);
+  sampling->start(1000);
   auto *spectrum = new QFrame(this);
   spectrum->setObjectName("settingsSpectrum");
   spectrum->setFixedHeight(4);
@@ -544,7 +643,7 @@ SettingsWindow::SettingsWindow(QWidget *parent) : QFrame(parent) {
         stop:.40 #ebf981,stop:.60 #66f3d6,stop:.80 #68a7ff,stop:1 #c377ff);
     }
     QPushButton#settingsTab, QPushButton#settingsBack { color: #d8ceee; background: #211b36;
-      border: 2px solid #4b405f; border-radius: 16px; padding: 0 16px; font-size: 38px; font-weight: 600; }
+      border: 2px solid #4b405f; border-radius: 16px; padding: 0 16px; font-size: 32px; font-weight: 600; }
     QPushButton#settingsBack { color: #86f6e7; background: #122329; border-color: #385b61; }
     QPushButton#settingsTab:checked { color: #110c23; background: qlineargradient(x1:0,y1:0,x2:1,y2:1,
       stop:0 #72fff1, stop:.5 #6edeff, stop:1 #ce91ff); border-color: #aeffff; }

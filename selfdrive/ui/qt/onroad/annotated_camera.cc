@@ -1,3 +1,4 @@
+#include "selfdrive/ui/qt/onroad/rage_marker.h"
 #include "selfdrive/ui/qt/onroad/annotated_camera.h"
 
 #include <QPainter>
@@ -530,6 +531,9 @@ void AnnotatedCameraWidget::drawLaneLines(QPainter &painter, const UIState *s, f
   for (int i = 0; i < std::size(scene.lane_line_vertices); ++i) {
     painter.setBrush(road::laneColor(i, scene.lane_line_probs[i], laneGuide));
     painter.drawPolygon(scene.lane_line_vertices[i]);
+    if ((i==1 || i==2) && !alertHeight && laneGuide==road::Guide::Normal &&
+        scene.lane_line_probs[i]>=.5f && scene.lane_line_probs[i]<=1.f)
+      drive_status::laneAccent(painter, scene.lane_line_vertices[i], i==1 ? -1 : 1, height(), laneStatus);
   }
 
   // road edges
@@ -780,21 +784,9 @@ void AnnotatedCameraWidget::drawLead(QPainter &painter, const cereal::RadarState
   float x = std::clamp((float)vd.x(), 0.f, width() - sz / 2);
   float y = std::fmin(height() - sz * .6, (float)vd.y());
 
-  float g_xo = sz / 5;
-  float g_yo = sz / 10;
-
-  QPointF glow[] = {{x + (sz * 1.35) + g_xo, y + sz + g_yo}, {x, y - g_yo}, {x - (sz * 1.35) - g_xo, y + sz + g_yo}};
-  painter.setBrush(QColor(218, 202, 37, 255));
-  painter.drawPolygon(glow, std::size(glow));
-
-  // chevron
-  QPointF chevron[] = {{x + (sz * 1.25), y + sz}, {x, y}, {x - (sz * 1.25), y + sz}};
-  if (!adjacent && useStockColors) {
-    painter.setBrush(redColor(fillAlpha));
-  } else {
-    painter.setBrush(QColor(lead_marker_color.red(), lead_marker_color.green(), lead_marker_color.blue(), fillAlpha));
-  }
-  painter.drawPolygon(chevron, std::size(chevron));
+  QColor fill = (!adjacent && useStockColors) ? redColor(fillAlpha) :
+    QColor(lead_marker_color.red(), lead_marker_color.green(), lead_marker_color.blue(), fillAlpha);
+  drawRageMarker(painter, x, y, sz, fill, millis_since_boot() * .001, adjacent);
 
   if (leadInfo) {
     float lead_speed = std::max(v_rel + v_ego, 0.0f);
@@ -821,11 +813,11 @@ void AnnotatedCameraWidget::drawLead(QPainter &painter, const cereal::RadarState
     }
 
     QFontMetrics metrics(painter.font());
-    int middle_x = (chevron[2].x() + chevron[0].x()) / 2;
+    int middle_x = int(x);
     int textHeight = metrics.height();
     int textWidth = metrics.horizontalAdvance(text);
     int text_x = middle_x - textWidth / 2;
-    int text_y = chevron[0].y() + textHeight + 5;
+    int text_y = int(y + sz) + textHeight + 5;
 
     if (!adjacent) {
       int xMargin = textWidth * 0.25;

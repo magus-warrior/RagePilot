@@ -1,6 +1,6 @@
 #include "selfdrive/frogpilot/ui/qt/offroad/model_settings.h"
 #include <QJsonArray>
-#include "common/timing.h"
+#include "selfdrive/ui/qt/offroad/reboot_dialog.h"
 
 FrogPilotModelPanel::FrogPilotModelPanel(FrogPilotSettingsWindow *parent) : FrogPilotListWidget(parent), parent(parent) {
   QStackedLayout *modelLayout = new QStackedLayout();
@@ -25,7 +25,7 @@ FrogPilotModelPanel::FrogPilotModelPanel(FrogPilotSettingsWindow *parent) : Frog
     {"ModelRandomizer", tr("Model Randomizer"), tr("Driving models are chosen at random each drive and feedback prompts are used to find the model that best suits your needs."), ""},
     {"ManageBlacklistedModels", tr("Manage Model Blacklist"), tr("Add or remove models from the <b>Model Randomizer</b>'s blacklist list."), ""},
     {"ManageScores", tr("Manage Model Ratings"), tr("Reset or view the saved ratings for the driving models."), ""},
-    {"SelectModel", tr("Select Driving Model"), tr("Select an installed model. Offroad changes apply next drive. With the ignition on, the device can restart automatically once cruise, steering assist, and acceleration control are off."), ""}
+    {"SelectModel", tr("Select Driving Model"), tr("Select an installed model. Confirm a restart. The switch waits for verified cruise, steering assist and acceleration control disengagement."), ""}
   };
 
   for (const auto &[param, title, desc, icon] : modelToggles) {
@@ -379,27 +379,7 @@ void FrogPilotModelPanel::loadInstalledModels(bool choose) {
     const QString name = MultiOptionDialog::getSelection(tr("Select an installed driving model"), nameToId.keys(), currentModel, this);
     if (name.isEmpty() || !nameToId.contains(name) || !isVisible()) return;
     const QString id = nameToId.value(name);
-    if (uiState()->scene.started || onroad) {
-      queueModelReboot(id, name);
-      return;
-    }
-    modelRequestPending = true;
-    selectModelBtn->setEnabled(false);
-    selectModelBtn->setValue(tr("Saving…"));
-    modelApi.request("/toadpilot/models", {{"model", id}}, true, [this, id, name](const QJsonObject &saved, const QString &saveError) {
-      modelRequestPending = false;
-      selectModelBtn->setEnabled(!uiState()->scene.started);
-      if (!saveError.isEmpty() || saved.value("selected").toString() != id) {
-        selectModelBtn->setValue(tr("Not confirmed"));
-        if (isVisible()) ConfirmationDialog::alert(saveError.isEmpty() ? tr("Model selection was not confirmed.") : saveError, this);
-        return;
-      }
-      currentModel = name;
-      selectModelBtn->setValue(name);
-      // The backend also disables randomization when a model is explicitly chosen.
-      static_cast<ParamControl *>(toggles["ModelRandomizer"])->refresh();
-      updateToggles();
-    });
+    queueModelReboot(id, name);
   });
 }
 
@@ -409,34 +389,7 @@ void FrogPilotModelPanel::hideEvent(QHideEvent *event) {
 }
 
 void FrogPilotModelPanel::queueModelReboot(const QString &id, const QString &name) {
-  ConfirmationDialog dialog(tr("Reboot with %1?\n\nTap Reboot to queue the switch, or switch cruise and driving controls off to confirm. The device restarts automatically after cruise, steering assist, and acceleration control are off.").arg(name),
-                            tr("Reboot"), tr("Cancel"), false, this, true);
-  QTimer watcher(&dialog);
-  watcher.setInterval(100);
-  uint64_t readySince = 0;
-  QObject::connect(&watcher, &QTimer::timeout, &dialog, [&dialog, &readySince] {
-    auto &sm = *uiState()->sm;
-    const uint64_t now = nanos_since_boot();
-    bool fresh = true;
-    for (const char *service : {"carState", "carControl", "controlsState"}) {
-      const uint64_t received = sm.rcv_time(service);
-      const uint64_t timestamp = sm[service].getLogMonoTime();
-      fresh &= sm.alive(service) && sm.valid(service) && received <= now && now - received < 500000000ULL &&
-               timestamp <= now && now - timestamp < 500000000ULL;
-    }
-    bool ready = false;
-    if (fresh) {
-      const auto command = sm["carControl"].getCarControl();
-      ready = !sm["carState"].getCarState().getCruiseState().getEnabled() &&
-              !sm["controlsState"].getControlsState().getEnabled() &&
-              !command.getEnabled() && !command.getLatActive() && !command.getLongActive();
-    }
-    if (!ready) readySince = 0;
-    else if (!readySince) readySince = now;
-    else if (now - readySince >= 1000000000ULL) dialog.accept();
-  });
-  watcher.start();
-  if (!dialog.exec()) return;
+  if (!confirmGatedReboot(this, tr("Reboot with %1?").arg(name))) return;
   modelRequestPending = true;
   selectModelBtn->setEnabled(false);
   modelApi.request("/toadpilot/model-reboot", {{"model", id}}, true, [this](const QJsonObject &state, const QString &error) {

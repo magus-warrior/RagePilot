@@ -95,14 +95,69 @@ inline std::optional<QPoint> iconPosition(QSize camera, int alertHeight, bool fu
   return QPoint(30, top);
 }
 
+inline QColor laneInk(Lane lane) {
+  if (lane == Lane::Correcting || lane == Lane::LeftGap || lane == Lane::RightGap) return QColor("#51f1a5");
+  if (lane == Lane::Paused || lane == Lane::Weak || lane == Lane::Limited) return QColor("#ffc35e");
+  if (lane == Lane::Checking) return QColor("#63d6ff");
+  return QColor(lane == Lane::Standby ? "#e6f1ff" : "#9aacc3");
+}
+
+// Follow the measured lane at a fixed screen height. Do not extrapolate
+// beyond the projection or invent a missing boundary.
+inline void laneAccent(QPainter &p, const QPolygonF &line, int side, int height, Lane lane) {
+  if (lane == Lane::Off || lane == Lane::Unknown || lane == Lane::Standby ||
+      (lane == Lane::LeftGap && side > 0) || (lane == Lane::RightGap && side < 0)) return;
+  const int count = line.size()/2;
+  const auto point = [&](int i) { return (line[count+i]+line[count-i-1])*.5; };
+  const double y = height*.73;
+  for (int i=1; i<count; ++i) {
+    const auto a=point(i-1), b=point(i);
+    if (!(a.y()>=y && b.y()<y && a.y()-b.y()>1)) continue;
+    const QPointF anchor = a + (b-a)*((a.y()-y)/(a.y()-b.y()));
+    if (!std::isfinite(anchor.x())) return;
+    p.save();
+    p.translate(anchor);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(-side,1);
+    for (bool outline : {true,false}) {
+      p.setPen(QPen(outline ? QColor(4,9,23,220) : laneInk(lane), outline ? 10 : 5,
+                    Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      if (lane==Lane::Correcting || lane==Lane::LeftGap || lane==Lane::RightGap) {
+        p.drawPolyline(QPolygon({{14,-12},{27,0},{14,12}}));
+      } else if (lane==Lane::Checking) {
+        for (int x : {12,23,34}) p.drawPoint(x,0);
+      } else if (lane==Lane::Weak) {
+        for (int y : {-13,0,13}) p.drawLine(15,y,23,y);
+      } else if (lane==Lane::Limited) {
+        p.drawLine(19,-12,19,3);
+        p.drawPoint(19,13);
+      } else {
+        for (int x : {13,24}) p.drawLine(x,-10,x,10);
+      }
+    }
+    p.restore();
+    return;
+  }
+}
+
+inline QString modelCode(QString name) {
+  name = name.toLower();
+  if (name.contains("macrostiff")) return "MS";
+  if (name.contains("watermelon")) return "WM11";
+  if (name.contains("pop model")) return "POP2";
+  if (name.contains("regret driven")) return "RDF"+name.section(" v",1,1).section(" ",0,0).left(1);
+  if (name.contains("north dakota")) return "ND";
+  if (name.contains("south carolina")) return "SC";
+  return name.isEmpty() ? QStringLiteral("—") : name.left(4).toUpper();
+}
+
 inline void tile(QPainter &p, QColor color) {
-  p.setBrush(QColor(7, 21, 36, 246));
-  p.setPen(QPen(QColor(0, 7, 15, 200), 4));
-  p.drawRoundedRect(QRectF(3, 3, 94, 94), 23, 23);
-  p.setPen(QPen(color, 3));
-  p.drawRoundedRect(QRectF(4, 4, 92, 92), 22, 22);
+  p.setPen(Qt::NoPen);
+  p.setBrush(QColor(6,13,27,160));
+  p.drawRoundedRect(QRectF(4,7,92,86),16,16);
   p.setBrush(Qt::NoBrush);
-  p.setPen(QPen(color, 5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  p.setPen(QPen(color, 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  p.drawLine(23,92,77,92);
 }
 
 inline void slash(QPainter &p) {
@@ -156,8 +211,7 @@ inline void drawLane(QPainter &p, Lane lane) {
     return;
   }
   const bool paused = lane == Lane::Paused || lane == Lane::Weak || lane == Lane::Limited;
-  const QColor ink(lane == Lane::Correcting ? "#51f1a5" : paused ? "#ffc35e" :
-                   lane == Lane::Checking ? "#63d6ff" : lane == Lane::Standby ? "#e6f1ff" : "#9aacc3");
+  const QColor ink = laneInk(lane);
   tile(p, ink);
   for (int side : {-1, 1}) {
     QLineF rail(50 + side*21, 20, 50 + side*35, 80);
@@ -219,23 +273,46 @@ inline QString speedName(Speed speed) {
   return QObject::tr("Speed control unavailable");
 }
 
-inline QPixmap icons(Lane lane, Speed speed, int size, const QString &hint = {}, bool acknowledged = false) {
-  const QString key = QString("ragepilot-status-%1-%2-%3").arg(int(lane)).arg(int(speed)).arg(size) + (acknowledged ? "-ack-" : "-cue-") + hint;
+inline QPixmap icons(Lane lane, Speed speed, int size, const QString &hint = {}, bool acknowledged = false,
+                     const QString &model = {}, int mode = 0, bool recording = false) {
+  const QString key = QString("ragepilot-status-%1-%2-%3").arg(int(lane)).arg(int(speed)).arg(size) + (acknowledged ? "-ack-" : "-cue-") + hint + "|" + model + QString::number(mode) + (recording ? "R" : "N");
   QPixmap pair;
   if (QPixmapCache::find(key, &pair)) return pair;
-  const int rightWidth = hint.isEmpty() ? size : 480;
-  pair = QPixmap(size + 12 + rightWidth, size);
+  const int glyph = size >= 180 ? 80 : 68;
+  const int rightWidth = 480;
+  const int meta = model.isEmpty() ? 0 : 124;
+  pair = QPixmap(hint.isEmpty() ? 2*glyph+meta : glyph+rightWidth, hint.isEmpty() ? glyph : size);
   pair.fill(Qt::transparent);
   QPainter p(&pair);
   p.setRenderHint(QPainter::Antialiasing);
   p.save();
-  p.scale(size/100., size/100.);
+  p.translate(0,pair.height()-glyph);
+  p.scale(glyph/100., glyph/100.);
   drawLane(p, lane);
   p.restore();
-  p.translate(size + 12, 0);
+  p.translate(glyph, 0);
   if (hint.isEmpty()) {
-    p.scale(size/100., size/100.);
+    p.save();
+    p.scale(glyph/100., glyph/100.);
     drawSpeed(p, speed);
+    p.restore();
+    if (meta) {
+      p.translate(glyph,0);
+      p.setPen(Qt::NoPen);
+      p.setBrush(QColor(6,13,27,170));
+      p.drawRoundedRect(QRectF(4,6,116,glyph-12),12,12);
+      QFont f=p.font();
+      f.setBold(true);
+      f.setPixelSize(26);
+      p.setFont(f);
+      p.setPen(Qt::white);
+      p.drawText(QRect(4,0,90,glyph-3),Qt::AlignCenter,model);
+      p.setPen(QPen(QColor("#e3ebff"),2));
+      p.setBrush(recording ? QColor("#ff647c") : QColor(Qt::transparent));
+      p.drawEllipse(QPoint(103,glyph/2),6,6);
+      p.setPen(QPen(QColor(mode==2 ? "#ffc35e" : mode==1 ? "#c896ff" : "#70caff"),4,Qt::SolidLine,Qt::RoundCap));
+      for (int n=0;n<=mode;++n) p.drawLine(22+n*28,glyph-9,40+n*28,glyph-9);
+    }
   } else {
     // Navigation temporarily replaces only the speed icon. Keep the manual
     // steering instruction visible, even on a split map.

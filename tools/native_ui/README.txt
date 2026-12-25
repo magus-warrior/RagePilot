@@ -33,19 +33,17 @@ TOADPILOT_API may point at an isolated Fleet Manager while developing.
 
 The extra RagePilot page was removed. FrogPilot's Driving Controls / Driving
 Model page uses its original full-screen touch dialog, with the validated Fleet
-Manager installed-model API. Direct selection requires confirmed offroad state
-and a matching runtime. Explicit model selection disables randomization. The dialog
-uses the same Wayland rotation as the main window and never rebuilds on a timer.
-Onroad selection opens a reboot confirmation. It accepts either a tap on Reboot
-or one second of fresh cruise-off / control-inactive data. The request is then
-queued in Fleet Manager, whose independent watcher verifies device state,
-cruise-off, controls disabled, and both lateral/longitudinal actuation inactive
-for a continuous second before saving the model and setting the normal DoReboot
-request. Stale/invalid/future data or sampling gaps reset that confirmation.
-It sends no cruise-cancel commands and makes no live model change. A pending
-request can be cancelled in the model row and expires after 120 seconds. Fleet
-Manager restart also cancels pending requests. No moving-vehicle reboot has been
-performed during validation; tests inject all control states and mock writes.
+Manager installed-model API. Both the model selector and Device > Reboot ask for confirmation.
+The prompt asks to turn off cruise only when fresh data shows main or active
+cruise. Fleet Manager queues the confirmed request and checks fresh device,
+vehicle and control data for a full second before setting DoReboot. Main cruise
+and active cruise must both be off. Steering and longitudinal control must be
+inactive. Park and offroad flags alone cannot establish this. Without fresh
+telemetry the request expires after 120 seconds. No cruise command is sent.
+Device reboot leaves model preferences intact. A model selection saves only
+after the checks pass. Restarting Fleet Manager cancels pending requests.
+Rebuild ui-abrasax and deploy it together with the updated Fleet Manager.
+Test on a powered, stationary device with fresh telemetry before use.
 Gas / Brake > Driving response offers Planner or Saved boost for takeoff from a
 stop. It displays the saved launch acceleration from Fleet Manager.
 Pickup above 10 mph offers Off, Gentle (+0.10 m/s²) and Brisk
@@ -91,3 +89,44 @@ the original artwork by tools/native_ui/render_boot_logo.cc with a white
 background and the compositor's portrait orientation. setup_frogpilot installs
 it to /usr/comma/bg.jpg. The previous boot image and executable are backed up
 under /data/toadpilot/ui-fix-backup-20261105-151819.
+
+RagePilot overview and road display
+----------------------------------
+Open Settings from the sidebar for historical drive totals, the selected model
+and up to two minutes of device samples while the overview is visible. Gaps
+indicate missing readings. The shortcuts use the same controls as the menus.
+The HUD uses green inward marks for centering corrections, blue dots for
+checking, amber bars for pauses, broken bars for weak boundaries, and a steering
+symbol for a limit. A slash means off and a question mark means unavailable.
+Blue speed symbols show cruise or a lead. The model code is underlined once
+for cruise, twice for experimental and three times for traffic mode. A filled
+red dot means diagnostics recording. Navigation instructions take priority.
+The marker's side highlights stop at high warning opacity and for adjacent cars.
+
+Desktop checks from the repository root:
+  tools/native_ui/preview_components.sh  # Qt5Widgets headers, pkg-config, g++
+  python3 tools/native_ui/run_assistant_host.py  # pytest, pycapnp, requests, Flask
+  node tools/native_ui/test_hal.cjs  # jsdom 24 installed in the Node search path
+The desktop harness uses synthetic inputs. Rebuild and test the full native UI
+on a stationary AGNOS system. Check signs, blind spots, map splits, alert
+priority, night contrast, frame timing and all navigation and cancel paths.
+
+Hal and the phone
+-----------------
+Open Fleet Manager /tools and choose Hey Hal. Use a trusted private network.
+The stock HTTP listener on port 8082 supports text. For microphone access,
+serve the page on a trusted private HTTPS origin and use a browser with local
+English recognition. Do not expose Fleet Manager to the public internet.
+Install an English speech pack and local voice before losing connectivity.
+Start a foreground session with the hands-free switch or tap for one utterance.
+Use "Hey Hal, what model is selected?" or "Hey Hal, open diagnostics".
+Say "confirm" or "cancel" during the eight-second window or use the phone
+buttons. Offroad, the overview can also answer with the check or cross.
+Only Tools, driving settings and diagnostics pages can be opened. No vehicle
+commands are sent. The wake phrase is filtered after local transcription.
+The phone may interrupt other audio or suspend speech when locked.
+
+Four static MP3 prompts ship under static/hal. Dynamic responses use a local
+English voice if available. Speech falls back to text. Local Wi-Fi to the comma
+is still required to load the page, clips and data. Test without cellular data,
+over Bluetooth, with music playing, and with denied microphone permission.

@@ -1,0 +1,263 @@
+'use strict';
+(() => {
+  const el = id => document.getElementById(id);
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const synth = window.speechSynthesis;
+  const options = {langs: ['en-US'], processLocally: true};
+  let mode = '', mic, pending, timer, restart, generation = 0, sequence = 0, speaking = false;
+  const supported = window.isSecureContext && Recognition && 'processLocally' in Recognition.prototype;
+  const recordings = new Map([
+    ['Open driving settings on this phone? Confirm or cancel.', 'settings'],
+    ['Open trip diagnostics on this phone? Confirm or cancel.', 'diagnostics'],
+    ['Open tools on this phone? Confirm or cancel.', 'tools'],
+    ['Device readings are unavailable or out of date.', 'stale']
+  ]);
+  const player = new Audio();
+  function silence() {
+    player.onended = player.onerror = null;
+    player.pause();
+    synth?.cancel();
+  }
+  let previousAudio;
+  function audioMode(type) {
+    try {
+      const session = navigator.audioSession;
+      if (!session) return;
+      if (!el('mix').checked || !type) {
+        if (previousAudio !== undefined) session.type = previousAudio;
+        previousAudio = undefined;
+        return;
+      }
+      if (previousAudio === undefined) previousAudio = session.type;
+      session.type = type;
+    } catch { /* Hints are optional. Never touch another app's playback. */ }
+  }
+  el('mix').onchange = () => audioMode(speaking ? 'transient' : mode ? 'ambient' : null);
+  function idle() {
+    el('state').textContent = supported ? 'Microphone off' : 'Local recognition unavailable. Type a question or use a shortcut.';
+    el('talk').disabled = el('wake').disabled = !supported;
+    el('talk').textContent = supported ? 'Tap to talk' : 'Voice unavailable';
+    el('wake').checked = false;
+    el('talk').classList.remove('active');
+    document.body.classList.remove('listening');
+    audioMode(null);
+  }
+  function pause() {
+    clearTimeout(restart);
+    const old = mic;
+    mic = null;
+    document.body.classList.remove('listening');
+    if (old) old.abort();
+  }
+  // Share an allowlisted page ID only. Neither speech nor arbitrary commands
+  // leave the phone. A missing dashboard never prevents local cancellation.
+  async function mirror(action, data) {
+    const res = await fetch('/hal/question', {method:'POST',keepalive:true,
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({id:action.id,...data})});
+    if (!res.ok) throw Error();
+    return res.json();
+  }
+  async function watch(action, first=true) {
+    if (action!==pending || document.hidden || performance.now()>=action.expires) return;
+    try {
+      const result = await mirror(action,first ? {path:action.path} : {});
+      if (action!==pending) {
+        if (first) mirror(action,{clear:true}).catch(()=>{});
+        return;
+      }
+      if (!result.active) return;
+      if (typeof result.answer==='boolean') return confirm(result.answer);
+      action.poll=setTimeout(()=>watch(action,false),350);
+    } catch { /* The phone still has its own confirm and cancel buttons. */ }
+  }
+  function clearQuestion() {
+    if (pending?.id) {
+      clearTimeout(pending.poll);
+      mirror(pending,{clear:true}).catch(()=>{});
+    }
+    clearTimeout(timer);
+    pending = null;
+    el('pending').hidden = true;
+  }
+  function stop() {
+    generation++;
+    sequence++;
+    mode = '';
+    pause();
+    clearQuestion();
+    speaking = false;
+    silence();
+    idle();
+  }
+  function resume() {
+    if (!mode || speaking || document.hidden || mic) return;
+    clearTimeout(restart);
+    restart = setTimeout(listen, 250);
+  }
+  function reply(text, after) {
+    pause();
+    const id = ++sequence;
+    el('reply').textContent = text;
+    speaking = false;
+    silence();
+    let done = false;
+    const finish = () => {
+      if (done || sequence !== id) return;
+      done = true;
+      speaking = false;
+      audioMode(mode ? 'ambient' : null);
+      if (after) after();
+      resume();
+    };
+    if (!el('spoken').checked) return finish();
+    speaking = true;
+    if (mode) el('state').textContent = 'Speaking · microphone paused';
+    audioMode('transient');
+    let attempted = false;
+    const localVoice = () => {
+      if (sequence !== id || done || attempted) return;
+      attempted = true;
+      const voice = synth?.getVoices().find(v => v.localService && /^en/i.test(v.lang));
+      if (!voice) return finish();
+      const speech = new SpeechSynthesisUtterance(text);
+      speech.voice = voice;
+      speech.lang = voice.lang;
+      speech.onend = speech.onerror = finish;
+      try { synth.speak(speech); } catch { finish(); }
+    };
+    const clip = recordings.get(text);
+    if (!clip) return localVoice();
+    player.src = '/static/hal/'+clip+'.mp3';
+    player.onended = finish;
+    player.onerror = localVoice;
+    player.play().catch(localVoice);
+  }
+  function confirm(yes) {
+    const action = pending;
+    clearQuestion();
+    if (!action || !action.ready || performance.now() >= action.expires || document.hidden)
+      return reply('No request is awaiting confirmation.');
+    if (!yes) return reply('Cancelled.');
+    stop();
+    location.assign(action.path);
+  }
+  function propose(label, path) {
+    const question = 'Open '+label+' on this phone?';
+    const action = pending = {path, ready:false};
+    el('question').textContent = question;
+    el('pending').hidden = false;
+    el('yes').disabled = true;
+    timer = setTimeout(() => { clearQuestion(); reply('Request expired.'); }, 20000);
+    reply(question+' Confirm or cancel.', () => {
+      if (pending !== action) return;
+      clearTimeout(timer);
+      action.ready = true;
+      action.expires = performance.now()+8000;
+      el('yes').disabled = false;
+      if (window.isSecureContext && crypto.randomUUID) {
+        action.id = crypto.randomUUID().replaceAll('-','');
+        watch(action);
+      }
+      timer = setTimeout(() => { clearQuestion(); reply('Request expired.'); }, 8000);
+    });
+  }
+  async function ask(raw, voice=false) {
+    let q = raw.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/ +/g,' ').trim();
+    if (voice && mode==='wake' && !pending && !/^hey hal( |$)/.test(q)) return resume();
+    q = q.replace(/^hey hal( |$)/,'');
+    if (voice && mode==='once') { mode=''; idle(); }
+    el('heard').textContent = raw;
+    if (q==='stop listening') return stop();
+    if (pending && q==='cancel') { clearQuestion(); return reply('Cancelled.'); }
+    if (pending && q==='confirm') return confirm(true);
+    clearQuestion();
+    const id = ++sequence;
+    if (speaking) { speaking=false; silence(); audioMode(mode ? 'ambient' : null); }
+    if (/^(open|show) (the )?(driving )?settings$/.test(q)) return propose('driving settings','/tools#driving-settings');
+    if (/^(open|show) (trip )?diagnostics$/.test(q)) return propose('trip diagnostics','/diagnostics');
+    if (/^(open|show) tools$/.test(q)) return propose('tools','/tools');
+    if (/\b(cruise|speed|accelerate|brake|steer|engage)\b/.test(q) && !/^(is (the )?speed (limit )?controller (on|enabled)|speed controller status)$/.test(q))
+      return reply('No change made. Use the vehicle controls for cruise speed. While parked, find Speed Limit Controller under Controls, Gas and Brake.');
+    if (!q || q==='help') return reply('Ask about models, temperature, memory or storage. Say open diagnostics to view trip data.');
+    if (!/\b(model|models|temperature|hot|memory|storage|space|status|speed|recording)\b/.test(q))
+      return reply('I did not recognize that request. No change made.');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
+    try {
+      const res = await fetch('/hal/status',{cache:'no-store',signal:controller.signal});
+      if (!res.ok) throw Error();
+      const s = await res.json();
+      if (sequence!==id || document.hidden) return;
+      if (q.includes('speed')) return reply(s.speed_limit===null ? 'No speed controller preference is saved.' :
+        'The saved speed limit controller preference is '+(s.speed_limit?'on':'off')+'. This does not indicate active control.');
+      if (q.includes('models')) return reply(s.models.length ? 'Installed models include '+s.models.join(', ')+'.' : 'No installed models reported.');
+      if (q.includes('model')) return reply(s.selected ? 'The selected model is '+s.selected+'.' : 'No model selection available.');
+      if (!s.fresh) return reply('Device readings are unavailable or out of date.');
+      if (q.includes('recording')) return reply(s.recording ? 'Trip diagnostics are recording.' : 'Trip diagnostics are not recording.');
+      const parts = [];
+      if (s.temp!=null) parts.push('CPU temperature '+Math.round(s.temp)+' degrees Celsius');
+      if (s.memory!=null) parts.push('Memory use '+Math.round(s.memory)+' percent');
+      if (s.free!=null) parts.push('Free storage '+Math.round(s.free)+' percent');
+      reply(parts.length ? parts.join('. ')+'.' : 'No readings available.');
+    } catch { if (sequence===id) reply('I cannot reach RagePilot. No changes made.'); }
+    finally { clearTimeout(timeout); }
+  }
+  function listen() {
+    if (!mode || speaking || document.hidden || mic) return;
+    const r = mic = new Recognition();
+    r.lang='en-US'; r.processLocally=true; r.interimResults=false; r.continuous=false;
+    r.onresult = e => {
+      if (mic!==r || !e.results[0].isFinal) return;
+      pause();
+      ask(e.results[0][0].transcript,true);
+    };
+    r.onend = () => {
+      if (mic!==r) return;
+      mic=null;
+      if (mode==='wake') resume(); else { mode=''; idle(); }
+    };
+    r.onerror = e => {
+      if (mic!==r || e.error==='no-speech') return;
+      stop();
+      el('state').textContent='Local listening stopped. Check permissions and language support.';
+    };
+    try {
+      if (r.processLocally!==true) throw Error();
+      audioMode('ambient');
+      r.start();
+      document.body.classList.add('listening');
+      el('state').textContent = pending ? 'Say confirm or cancel' : mode==='wake' ? 'Listening for “Hey Hal”' : 'Listening…';
+    } catch { stop(); el('state').textContent='Could not start local recognition.'; }
+  }
+  async function start(next) {
+    if (mode) return stop();
+    const id=++generation;
+    mode=next;
+    if (speaking) { sequence++; speaking=false; silence(); }
+    el('talk').textContent='Stop listening';
+    el('talk').classList.add('active');
+    el('wake').checked=next==='wake';
+    el('wake').disabled=next==='once';
+    try {
+      if (Recognition.available) {
+        const state=await Recognition.available(options);
+        if (id!==generation) return;
+        if (state==='downloadable' && Recognition.install && window.confirm('Download the English speech pack to this phone?')) {
+          if (!await Recognition.install(options)) throw Error();
+        } else if (state!=='available') throw Error();
+      }
+      if (generation===id) listen();
+    } catch {
+      if (generation===id) { stop(); el('state').textContent='Local English recognition unavailable. Use text instead.'; }
+    }
+  }
+  el('talk').onclick=()=>start('once');
+  el('wake').onchange=()=>el('wake').checked ? start('wake') : stop();
+  el('yes').onclick=()=>confirm(true);
+  el('no').onclick=()=>{ clearQuestion(); reply('Cancelled.'); };
+  el('ask').onsubmit=e=>{ e.preventDefault(); ask(el('words').value); el('words').value=''; };
+  document.querySelectorAll('[data-ask]').forEach(b=>b.onclick=()=>ask(b.dataset.ask));
+  document.addEventListener('visibilitychange',()=>{ if (document.hidden) stop(); });
+  window.addEventListener('pagehide',stop);
+  idle();
+})();

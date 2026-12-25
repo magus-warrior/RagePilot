@@ -1,3 +1,9 @@
+# Next drive · UI, reboot and Hal
+
+- **Parked first.** The checked-in `ui-abrasax` predates these UI edits. Build and verify the [native UI](tools/native_ui/README.txt) on AGNOS 10.1, retain the working binary and confirm the selected model, camera streams and inference before driving. Skip the drive if startup or alerts look wrong.
+- **Still parked.** With fresh telemetry, check both reboot paths. Cruise MAIN on must block them even after Cancel. Cancel the pending request and verify the model stays put. With MAIN and assistance off, check the prompt clears and a confirmed restart works. Missing telemetry should time out. Check Hal at Tools → Hey Hal over trusted HTTPS, including cancellation and music playback.
+- **During a normal drive**, leave controls and phone alone. Have a passenger observe the smaller centering symbols, lane marks and lead marker. Check alert visibility and UI lag. After parking, note time, model and any mismatches for log review. No steering or safety changes in this update.
+
 # Camry steering handoff · v66
 
 After acquisition, Apex gives measured lane motion more weight when both the midpoint and the filtered motion disagree with the estimated position and the fitted bend opposes the correction. Inside the bend it can also reduce the bend contribution by up to 0.12 m/s² within the existing feedback limit. Brief confidence and width dips keep the v65 response. Pulse, Solo, driver override, lane checks and Toyota limits are unchanged.

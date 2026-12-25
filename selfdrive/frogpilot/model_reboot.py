@@ -21,17 +21,18 @@ def disengagement_snapshot(sm, now, params):
     return False, 'Waiting for fresh device state'
   if not sm['deviceState'].started:
     offroad = params.get_bool('IsOffroad') and not params.get_bool('IsOnroad')
-    return offroad, 'Offroad' if offroad else 'Waiting for confirmed road state'
+    if not offroad:
+      return False, 'Waiting for confirmed road state'
   for name in SERVICES:
     if not (sm.valid[name] and sm.alive[name] and 0 <= now - sm.recv_time[name] <= .5 and
             0 <= now - sm.logMonoTime[name] / 1e9 <= .5):
       return False, 'Waiting for fresh control state'
   car = diagnostic_car_state(sm)
-  if car is None or not car.canValid:
+  if car is None or not car.canValid or not car._has('cruiseState'):
     return False, 'Waiting for fresh vehicle state'
   command = sm['carControl']
-  if car.cruiseState.enabled:
-    return False, 'Switch cruise off to continue'
+  if car.cruiseState.enabled or car.cruiseState.available:
+    return False, 'Turn off cruise to continue'
   if sm['controlsState'].enabled or command.enabled or command.latActive or command.longActive:
     return False, 'Waiting for steering and acceleration control to disengage'
   return True, 'Disengagement confirmed'
@@ -57,6 +58,12 @@ class ModelReboot:
   def submit(self, model, *, start_thread=True):
     if not isinstance(model, str) or not self.installed(model):
       raise ValueError('Choose one installed model with its matching runtime.')
+    return self._queue(model, start_thread)
+
+  def submit_device(self, *, start_thread=True):
+    return self._queue(None, start_thread)
+
+  def _queue(self, model, start_thread):
     with self.lock:
       if self.state['state'] == 'rebooting':
         raise ValueError('Reboot has already started.')
@@ -74,8 +81,10 @@ class ModelReboot:
         self.work.set()
       return dict(self.state)
 
-  def cancel(self):
+  def cancel(self, *, device_only=False):
     with self.lock:
+      if device_only and self.state.get('model') is not None:
+        raise ValueError('No pending device reboot.')
       if self.state['state'] == 'rebooting':
         raise ValueError('Reboot has already started.')
       self.generation += 1
@@ -89,7 +98,7 @@ class ModelReboot:
       if generation != self.generation or not self.state['pending']:
         return False
       if now - self.state['requested_at'] >= TIMEOUT:
-        self.state.update(state='expired', pending=False, message=f'Model switch timed out. {self.state["message"]}. Select again to retry.')
+        self.state.update(state='expired', pending=False, message=f'Reboot timed out. {self.state["message"]}. Try again.')
         return False
       if self.last_check is not None and (now < self.last_check or now - self.last_check > .5):
         self.ready_since = None
@@ -104,6 +113,14 @@ class ModelReboot:
       if now - self.ready_since < STABLE_TIME:
         return True
       model = self.state['model']
+      if model is None:
+        try:
+          self.params.put_bool('DoReboot', True)
+        except Exception:
+          self.state.update(state='failed', pending=False, message='Could not request reboot')
+        else:
+          self.state.update(state='rebooting', pending=False, message='Rebooting device')
+        return False
       if not self.installed(model):
         self.state.update(state='failed', pending=False, message='Model runtime is no longer installed')
         return False

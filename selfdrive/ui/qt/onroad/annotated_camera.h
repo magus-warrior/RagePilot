@@ -4,7 +4,7 @@
 #include <memory>
 
 #include "selfdrive/ui/qt/onroad/buttons.h"
-#include "selfdrive/ui/qt/onroad/road_style.h"
+#include "selfdrive/ui/qt/onroad/drive_status_icons.h"
 #include "selfdrive/ui/qt/widgets/cameraview.h"
 
 #include "selfdrive/frogpilot/screenrecorder/screenrecorder.h"
@@ -40,6 +40,7 @@ class AnnotatedCameraWidget : public CameraWidget {
 public:
   explicit AnnotatedCameraWidget(VisionStreamType type, QWidget* parent = 0);
   void updateState(int alert_height, const UIState &s);
+  drive_status::Lane laneStatus = drive_status::Lane::Unknown;
   road::Guide laneGuide = road::Guide::Normal;
 
   MapSettingsButton *map_settings_btn;

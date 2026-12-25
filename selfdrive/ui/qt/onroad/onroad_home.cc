@@ -106,7 +106,7 @@ void OnroadWindow::updateState(const UIState &s) {
   } else {
     splitTug.reset();
   }
-  if (show && (sm.frame % (UI_FREQ / 4) == 0 || toadStatus->isHidden() || size != toadStatus->height())) {
+  if (show && (sm.frame % (UI_FREQ / 4) == 0 || toadStatus->isHidden() || size != toadStatus->property("layoutSize").toInt())) {
     const auto health = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotHealth"))).object();
     const auto steering = QJsonDocument::fromJson(QByteArray::fromStdString(params_memory.get("ToadPilotSteeringStatus"))).object();
     const double now = QDateTime::currentMSecsSinceEpoch() / 1000.;
@@ -157,7 +157,11 @@ void OnroadWindow::updateState(const UIState &s) {
       splitCue = !hint.isEmpty();
     }
     splitHighlight = guideValid && splitCue;
-    const auto icons = drive_status::icons(lane, speed, size, hint, acknowledged);
+    nvg->laneStatus = lane;
+    toadStatus->setProperty("layoutSize", size);
+    const auto icons = drive_status::icons(lane, speed, size, hint, acknowledged,
+      drive_status::modelCode(s.scene.model_name), s.scene.traffic_mode_active ? 2 : s.scene.experimental_mode ? 1 : 0,
+      age >= 0 && age < 5 && health.value("recording").toBool());
     if (toadStatus->property("statusKey").toLongLong() != icons.cacheKey()) {
       toadStatus->setPixmap(icons);
       toadStatus->setFixedSize(icons.size());
@@ -177,7 +181,11 @@ void OnroadWindow::updateState(const UIState &s) {
   nvg->laneGuide = guideValid && probs.size() >= 3
       ? drive_status::lanePaint(probs[1], probs[2], laneConfidence, splitHighlight)
       : road::Guide::Normal;
-  if (position) toadStatus->move(*position);
+  if (!show || !valid || !locationOk || !cc.getLatActive() || !fresh("modelV2") ||
+      !fresh("carState") || !car.getCanValid() || car.getSteeringPressed() || car.getBrakePressed() ||
+      car.getLeftBlinker() || car.getRightBlinker() || car.getVEgo()<5.)
+    nvg->laneStatus = drive_status::Lane::Unknown;
+  if (position) toadStatus->move(*position + QPoint(0,size-toadStatus->height()));
   toadStatus->setVisible(show);
 
   bool shouldUpdate = false;

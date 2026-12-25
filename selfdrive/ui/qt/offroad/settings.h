@@ -34,6 +34,7 @@ signals:
   void showDriverView();
   void expandToggleDescription(const QString &param);
   void openDrivingResponse();
+  void openQuickControl(int action);
 
   // FrogPilot signals
   void closeMapBoxInstructions();
