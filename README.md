@@ -59,7 +59,9 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 2. **Try another driving model.** Some lean more than others, and it can change from road to road.
 3. **Adjust the camera offset**, if your fork has one. A fixed offset can help with a constant lean. It can't adapt when the lean changes with the road.
 
-**What RAGE PILOT does:** on the Camry Hybrid, **Apex** makes the middle of the lane lines the target and uses the driving model as a check. It keeps measuring where the car is and which way it is drifting. If the lines and the model disagree too much, it lets go. When only one line can be trusted, a smaller correction uses the remembered lane width to keep the car off it.
+**What RAGE PILOT does:** most lane centering starts with the driving model's path, then smooths it or nudges it. The model's lean can still come through. **Apex**, our controller for the Camry Hybrid, steers for the middle of the lane lines instead. Once it locks on, the model's path is no longer part of the steering target.
+
+The model stays on as a safety check. If it and the lines disagree too much, or the lines aren't clear, Apex lets go and the model takes over. When only one line can be trusted, a smaller correction uses the remembered lane width to keep the car off it.
 
 **See it for yourself:** drive the same road with the same model in **Solo**, then in **Apex**. Switch under **Settings → RAGE PILOT → STEERING → Steering mode**.
 
