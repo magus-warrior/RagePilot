@@ -31,7 +31,7 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 *Offroad dashboard with example trip data.*
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## The idea
 
@@ -47,7 +47,7 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 **The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. RAGE PILOT has been developed over thousands of miles in a Camry Hybrid. [Other supported cars](#other-cars) now get centering, single-line, wide lanes and the speed logic too, through their own steering and brakes. That part is new and has only run in simulation so far. See [vehicle support](#hardware-and-vehicle-support).
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## How to solve lane hugging on openpilot
 
@@ -65,16 +65,16 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 **How well does it work?** Development driving has been good on clear roads, but it isn't perfect. On [other cars](#other-cars), centering is gentler and has not been road-tested yet.
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## What makes RAGE PILOT different
 
 RAGE PILOT was inspired by FrogPilot and StarPilot. These three features are its own.
 
 <p align="center">
-  <a href="#1-aggressive-lane-centering-with-its-own-controller"><img src="docs/assets/ragepilot/card-centering.webp" width="32%" alt="1. Aggressive centering with its own controller, Apex"></a>
-  <a href="#2-single-lane-line-driving"><img src="docs/assets/ragepilot/card-single-line.webp" width="32%" alt="2. Single-lane-line driving: works with the line it can trust"></a>
-  <a href="#3-splits-and-wide-lanes"><img src="docs/assets/ragepilot/card-splits.webp" width="32%" alt="3. Splits and wide lanes: tug left or right to pick"></a>
+  <a href="#1-aggressive-lane-centering-with-its-own-controller"><img src="docs/assets/ragepilot/card-centering.png" width="32%" alt="1. Aggressive centering with its own controller, Apex"></a>
+  <a href="#2-single-lane-line-driving"><img src="docs/assets/ragepilot/card-single-line.png" width="32%" alt="2. Single-lane-line driving: works with the line it can trust"></a>
+  <a href="#3-splits-and-wide-lanes"><img src="docs/assets/ragepilot/card-splits.png" width="32%" alt="3. Splits and wide lanes: tug left or right to pick"></a>
 </p>
 
 ### 1. Aggressive lane centering with its own controller
@@ -122,7 +122,7 @@ On the development Camry, the experimental Toyota diagnostic service supports al
 
 The [authenticated service](selfdrive/frogpilot/window_control/server.py) must be installed and running. It requires fresh vehicle data, Park, standstill and inactive driving controls. **Diagnostic motor commands bypass factory jam protection.** Keep openings clear. The interface requires confirmation for closing and percentage moves.
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## Hardware and vehicle support
 
@@ -163,7 +163,7 @@ Standard and Relaxed also speed up and slow down a little more gently. If you se
 
 **Automatic Traffic Mode** is on by default. It tightens up in slow traffic and eases back out as things get moving. Turn it off under **Driving settings → Automatic traffic mode** on the device's web page.
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## Getting started
 
@@ -254,7 +254,7 @@ The [driving display](docs/assets/ragepilot/drive-display.jpg) shows a pair of i
 
 The blue dial means automatic speed control is active. A blue car with two bars means the radar service also reports a lead. The two bars have a fixed size regardless of following distance. A gray slash means speed control is off. A question mark means current control data is unavailable.
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## Help, credits, and license
 
