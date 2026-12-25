@@ -31,7 +31,7 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 *Offroad dashboard with example trip data.*
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## The idea
 
@@ -47,7 +47,7 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 **The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. RAGE PILOT has been developed over thousands of miles in a Camry Hybrid. [Other supported cars](#other-cars) now get centering, single-line, wide lanes and the speed logic too, through their own steering and brakes. That part is new and has only run in simulation so far. See [vehicle support](#hardware-and-vehicle-support).
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## How to solve lane hugging on openpilot
 
@@ -59,29 +59,31 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 2. **Try another driving model.** Some lean more than others, and it can change from road to road.
 3. **Adjust the camera offset**, if your fork has one. A fixed offset can help with a constant lean. It can't adapt when the lean changes with the road.
 
-**What RAGE PILOT does:** on the Camry Hybrid, **Apex** makes the middle of the lane lines the target and uses the driving model as a check. It keeps measuring where the car is and which way it is drifting. If the lines and the model disagree too much, it lets go. When only one line can be trusted, a smaller correction uses the remembered lane width to keep the car off it.
+**What RAGE PILOT does:** most lane centering starts with the driving model's path, then smooths it or nudges it. The model's lean can still come through. **Apex**, our controller for the Camry Hybrid, steers for the middle of the lane lines instead. Once it locks on, the model's path is no longer part of the steering target.
+
+The model stays on as a safety check. If it and the lines disagree too much, or the lines aren't clear, Apex lets go and the model takes over. When only one line can be trusted, a smaller correction uses the remembered lane width to keep the car off it.
 
 **See it for yourself:** drive the same road with the same model in **Solo**, then in **Apex**. Switch under **Settings → RAGE PILOT → STEERING → Steering mode**.
 
-**How well does it work?** Development driving has been good on clear roads, but it isn't perfect. In our [short simulated comparison](docs/CAMRY_APEX_V66_COMPARISON.md), the controllers scored close together and StarPilot's lane centering at full strength had the lowest average error. Longer side-by-side road tests are still needed. On [other cars](#other-cars), centering is gentler and has not been road-tested yet.
+**How well does it work?** Development driving has been good on clear roads, but it isn't perfect. On [other cars](#other-cars), centering is gentler and has not been road-tested yet.
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## What makes RAGE PILOT different
 
 RAGE PILOT was inspired by FrogPilot and StarPilot. These three features are its own.
 
 <p align="center">
-  <a href="#1-aggressive-lane-centering-with-its-own-controller"><img src="docs/assets/ragepilot/card-centering.webp" width="32%" alt="1. Aggressive centering with its own controller, Apex"></a>
-  <a href="#2-single-lane-line-driving"><img src="docs/assets/ragepilot/card-single-line.webp" width="32%" alt="2. Single-lane-line driving: works with the line it can trust"></a>
-  <a href="#3-splits-and-wide-lanes"><img src="docs/assets/ragepilot/card-splits.webp" width="32%" alt="3. Splits and wide lanes: tug left or right to pick"></a>
+  <a href="#1-aggressive-lane-centering-with-its-own-controller"><img src="docs/assets/ragepilot/card-centering.png" width="32%" alt="1. Aggressive centering with its own controller, Apex"></a>
+  <a href="#2-single-lane-line-driving"><img src="docs/assets/ragepilot/card-single-line.png" width="32%" alt="2. Single-lane-line driving: works with the line it can trust"></a>
+  <a href="#3-splits-and-wide-lanes"><img src="docs/assets/ragepilot/card-splits.png" width="32%" alt="3. Splits and wide lanes: tug left or right to pick"></a>
 </p>
 
 ### 1. Aggressive lane centering with its own controller
 
 **Apex** is the RAGE PILOT steering controller and the default mode. It reads both lane lines, estimates where the car is and how it is drifting, and steers for the middle of the lane. The driving model's path is used while Apex locks on and as a check afterward, so a model that likes to ride one side does not set the target. If the lines and the model disagree too much, Apex lets go.
 
-Change it in **Settings → RAGE PILOT → STEERING → Steering mode**. **CarrotPilot** and **Solo**, which follows the model without lane centering, are there for comparison.
+Change it in **Settings → RAGE PILOT → STEERING → Steering mode**. **Solo**, which follows the model without lane centering, and **CarrotPilot** are also available.
 
 ### 2. Single-lane-line driving
 
@@ -100,7 +102,7 @@ When a lane opens up, RAGE PILOT can ask which side you want. A quick tug left o
 
 While porting StarPilot's steering response, we found that a quick turn in one direction could be mistaken for a turn that was ending. That paused the built-up steering correction at the wrong time. RAGE PILOT [compares the size of the turn](selfdrive/toad_modeld/starpilot_response.py#L139-L141), so both directions are treated the same.
 
-StarPilot has made the same fix for some cars, including the [Corolla](https://github.com/StarPilotHQ/StarPilot/blob/b30674c9d9f14757ab8899d3749056b8e16559b5/openpilot/starpilot/lateral/corolla_tss2_policy.py#L166-L167). As of December 25, 2026, its [shared version](https://github.com/StarPilotHQ/StarPilot/blob/b30674c9d9f14757ab8899d3749056b8e16559b5/openpilot/starpilot/lateral/hkg_torque_policy.py#L125) still uses the older check. This applies to our StarPilot-based steering response. Apex has its own controller and doesn't use that check.
+This applies to the StarPilot-based steering response. Apex has its own controller and doesn't use that check.
 
 ## Choosing a side in a wide lane
 
@@ -122,7 +124,7 @@ On the development Camry, the experimental Toyota diagnostic service supports al
 
 The [authenticated service](selfdrive/frogpilot/window_control/server.py) must be installed and running. It requires fresh vehicle data, Park, standstill and inactive driving controls. **Diagnostic motor commands bypass factory jam protection.** Keep openings clear. The interface requires confirmation for closing and percentage moves.
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## Hardware and vehicle support
 
@@ -163,7 +165,7 @@ Standard and Relaxed also speed up and slow down a little more gently. If you se
 
 **Automatic Traffic Mode** is on by default. It tightens up in slow traffic and eases back out as things get moving. Turn it off under **Driving settings → Automatic traffic mode** on the device's web page.
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## Getting started
 
@@ -254,7 +256,7 @@ The [driving display](docs/assets/ragepilot/drive-display.jpg) shows a pair of i
 
 The blue dial means automatic speed control is active. A blue car with two bars means the radar service also reports a lead. The two bars have a fixed size regardless of following distance. A gray slash means speed control is off. A question mark means current control data is unavailable.
 
-<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+<img src="docs/assets/ragepilot/rainbow.png" width="100%" alt="">
 
 ## Help, credits, and license
 
