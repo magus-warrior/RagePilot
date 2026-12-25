@@ -1,6 +1,9 @@
 <p align="center"><img src="docs/assets/ragepilot/banner.png" width="100%" alt="RAGE PILOT by Abrasax Technologies. openpilot, reimagined. It drives with you, not instead of you."></p>
 
+<h1 align="center">RAGE PILOT: lane centering for openpilot</h1>
+
 <p align="center">
+  <a href="#how-to-solve-lane-hugging-on-openpilot"><b>🎯 Fix lane hugging</b></a> ·
   <a href="#the-idea"><b>💡 The idea</b></a> ·
   <a href="#what-makes-rage-pilot-different"><b>🔥 What's different</b></a> ·
   <a href="#hardware-and-vehicle-support"><b>🚗 Vehicles</b></a> ·
@@ -43,6 +46,24 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 **The speed controller gets the same treatment.** It has its own logic for closing gaps, following, slowing for traffic and pulling away from a stop, with an Aggressive setting for people who want it to keep up.
 
 **The idea is not tied to one car.** Lane lines and models work the same way everywhere, and the goal is to bring this to more cars. RAGE PILOT has been developed over thousands of miles in a Camry Hybrid. [Other supported cars](#other-cars) now get centering, single-line, wide lanes and the speed logic too, through their own steering and brakes. That part is new and has only run in simulation so far. See [vehicle support](#hardware-and-vehicle-support).
+
+<img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
+
+## How to solve lane hugging on openpilot
+
+**Lane hugging** (also called lane bias) is when openpilot keeps riding too close to the left or right lane line instead of the center. Common causes are the driving model's own preference, an off-center camera mount and bad calibration.
+
+**Try the simple fixes first:**
+
+1. **Check the mount.** Make sure the device is straight and centered, then reset calibration.
+2. **Try another driving model.** Some lean more than others, and it can change from road to road.
+3. **Adjust the camera offset**, if your fork has one. A fixed offset can help with a constant lean. It can't adapt when the lean changes with the road.
+
+**What RAGE PILOT does:** on the Camry Hybrid, **Apex** makes the middle of the lane lines the target and uses the driving model as a check. It keeps measuring where the car is and which way it is drifting. If the lines and the model disagree too much, it lets go. When only one line can be trusted, a smaller correction uses the remembered lane width to keep the car off it.
+
+**See it for yourself:** drive the same road with the same model in **Solo**, then in **Apex**. Switch under **Settings → RAGE PILOT → STEERING → Steering mode**.
+
+**How well does it work?** Development driving has been good on clear roads, but it isn't perfect. In our [short simulated comparison](docs/CAMRY_APEX_V66_COMPARISON.md), the controllers scored close together and StarPilot's lane centering at full strength had the lowest average error. Longer side-by-side road tests are still needed. On [other cars](#other-cars), centering is gentler and has not been road-tested yet.
 
 <img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
 
