@@ -63,7 +63,7 @@ RAGE PILOT is a highly aggressive, experimental driver-assistance fork of openpi
 
 **See it for yourself:** drive the same road with the same model in **Solo**, then in **Apex**. Switch under **Settings → RAGE PILOT → STEERING → Steering mode**.
 
-**How well does it work?** Development driving has been good on clear roads, but it isn't perfect. In our [short simulated comparison](docs/CAMRY_APEX_V66_COMPARISON.md), the controllers scored close together and StarPilot's lane centering at full strength had the lowest average error. Longer side-by-side road tests are still needed. On [other cars](#other-cars), centering is gentler and has not been road-tested yet.
+**How well does it work?** Development driving has been good on clear roads, but it isn't perfect. On [other cars](#other-cars), centering is gentler and has not been road-tested yet.
 
 <img src="docs/assets/ragepilot/rainbow.svg" width="100%" alt="">
 
@@ -81,7 +81,7 @@ RAGE PILOT was inspired by FrogPilot and StarPilot. These three features are its
 
 **Apex** is the RAGE PILOT steering controller and the default mode. It reads both lane lines, estimates where the car is and how it is drifting, and steers for the middle of the lane. The driving model's path is used while Apex locks on and as a check afterward, so a model that likes to ride one side does not set the target. If the lines and the model disagree too much, Apex lets go.
 
-Change it in **Settings → RAGE PILOT → STEERING → Steering mode**. **CarrotPilot** and **Solo**, which follows the model without lane centering, are there for comparison.
+Change it in **Settings → RAGE PILOT → STEERING → Steering mode**. **Solo**, which follows the model without lane centering, and **CarrotPilot** are also available.
 
 ### 2. Single-lane-line driving
 
@@ -100,7 +100,7 @@ When a lane opens up, RAGE PILOT can ask which side you want. A quick tug left o
 
 While porting StarPilot's steering response, we found that a quick turn in one direction could be mistaken for a turn that was ending. That paused the built-up steering correction at the wrong time. RAGE PILOT [compares the size of the turn](selfdrive/toad_modeld/starpilot_response.py#L139-L141), so both directions are treated the same.
 
-StarPilot has made the same fix for some cars, including the [Corolla](https://github.com/StarPilotHQ/StarPilot/blob/b30674c9d9f14757ab8899d3749056b8e16559b5/openpilot/starpilot/lateral/corolla_tss2_policy.py#L166-L167). As of December 25, 2026, its [shared version](https://github.com/StarPilotHQ/StarPilot/blob/b30674c9d9f14757ab8899d3749056b8e16559b5/openpilot/starpilot/lateral/hkg_torque_policy.py#L125) still uses the older check. This applies to our StarPilot-based steering response. Apex has its own controller and doesn't use that check.
+This applies to the StarPilot-based steering response. Apex has its own controller and doesn't use that check.
 
 ## Choosing a side in a wide lane
 
