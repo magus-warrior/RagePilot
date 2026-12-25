@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/assets/ragepilot/banner.webp" width="100%" alt="RAGE PILOT by Abrasax Technologies. openpilot, reimagined. It drives with you, not instead of you."></h1>
+<p align="center"><img src="docs/assets/ragepilot/banner.png" width="100%" alt="RAGE PILOT by Abrasax Technologies. openpilot, reimagined. It drives with you, not instead of you."></p>
 
 <p align="center">
   <a href="#the-idea"><b>💡 The idea</b></a> ·
@@ -74,6 +74,21 @@ When a lane opens up, RAGE PILOT can ask which side you want. A quick tug left o
 
 - **Gas and braking** use the FrogPilot longitudinal planner with its own following, approach braking, stop finishing and restart behavior. Sudden stops can still produce hard braking.
 - **A redesigned interface** pairs Rainbow Road with the Abrasax compass and red and yellow accents. The dashboard puts the active driving model, **Gas / Brake** and **Driving controls** up front. The [driving display](#driving-icons) shows when the controller is checking the lane, correcting or paused.
+
+### The petty corner: we fixed StarPilot's unwind 💅
+
+StarPilot's shared steering code treats left and right turns differently, and it's a bug.
+
+When a turn is ending ("unwinding"), the controller is meant to pause its built-up steering correction. StarPilot checks whether the *signed* cornering number is dropping. Turns one way are positive and turns the other way are negative, so near straight-ahead a quick change can fool it:
+
+| | Turning one way | Turning the other way |
+| --- | --- | --- |
+| **Going into the turn** | Keeps correcting ✅ | Pauses, as if the turn were ending ❌ |
+| **Coming out of the turn** | Pauses ✅ | Doesn't pause ❌ |
+
+RAGE PILOT found this while porting that code and [compares the size of the turn instead](selfdrive/toad_modeld/starpilot_response.py#L139-L141), so both directions get the same answer.
+
+Fair's fair: StarPilot has fixed it for some cars, including the [Corolla](https://github.com/StarPilotHQ/StarPilot/blob/b30674c9d9f14757ab8899d3749056b8e16559b5/openpilot/starpilot/lateral/corolla_tss2_policy.py#L166-L167). As of December 25, 2026, the [shared version](https://github.com/StarPilotHQ/StarPilot/blob/b30674c9d9f14757ab8899d3749056b8e16559b5/openpilot/starpilot/lateral/hkg_torque_policy.py#L125) still has it. Our fix is in the StarPilot-based steering response. Apex has its own controller and never used that check. Love you, StarPilot. 💜
 
 ## Choosing a side in a wide lane
 
