@@ -48,7 +48,17 @@
     ['Device readings are unavailable or out of date.', 'stale']
   ]);
   const player = new Audio();
+  let audioDeadline, listenDeadline, followTimer, followUntil = 0, retries = 0;
+  function listeningLabel() {
+    return pending ? 'Say confirm or cancel' : mode !== 'wake' ? 'Listening…'
+      : performance.now() < followUntil ? 'Go ahead · Listening for your question' : 'Listening for “Hey Hal”';
+  }
+  function clearFollow() {
+    clearTimeout(followTimer);
+    followUntil = 0;
+  }
   function silence() {
+    clearTimeout(audioDeadline);
     player.onended = player.onerror = null;
     player.pause();
     synth?.cancel();
@@ -85,13 +95,14 @@
   }
   function pause() {
     clearTimeout(restart);
+    clearTimeout(listenDeadline);
     const old = mic;
     mic = null;
     document.body.classList.remove('listening');
     if (old) { try { old.abort(); } catch { /* Already stopped. */ } }
   }
-  // Share an allowlisted page ID only. Neither speech nor arbitrary commands
-  // leave the phone. A missing dashboard never prevents local cancellation.
+  // Share only the page ID and prompt state with Fleet Manager.
+  // A missing dashboard never prevents local cancellation.
   async function mirror(action, data) {
     const res = await fetch('/hal/question', {method:'POST',keepalive:true,
       headers:{'Content-Type':'application/json'},body:JSON.stringify({id:action.id,...data})});
@@ -121,6 +132,7 @@
     el('pending').hidden = true;
   }
   function stop() {
+    clearFollow();
     generation++;
     sequence++;
     mode = '';
@@ -130,10 +142,11 @@
     silence();
     idle();
   }
-  function resume() {
+  function resume(delay=250) {
     if (!mode || speaking || document.hidden || mic) return;
     clearTimeout(restart);
-    restart = setTimeout(listen, 250);
+    if (delay===250) el('state').textContent = 'Resuming microphone…';
+    restart = setTimeout(listen, delay);
   }
   function reply(text, after) {
     pause();
@@ -144,6 +157,7 @@
     let done = false;
     const finish = () => {
       if (done || sequence !== id) return;
+      clearTimeout(audioDeadline);
       done = true;
       speaking = false;
       audioMode(mode ? 'ambient' : null);
@@ -154,6 +168,12 @@
     speaking = true;
     if (mode) el('state').textContent = 'Speaking · microphone paused';
     audioMode('transient');
+    // Mobile audio engines can lose the completion event during interruptions.
+    audioDeadline = setTimeout(() => {
+      if (done || sequence !== id) return;
+      finish();
+      silence();
+    }, Math.min(45000, 6000 + text.length * 90));
     let attempted = false;
     const localVoice = () => {
       if (sequence !== id || done || attempted) return;
@@ -171,7 +191,7 @@
     player.src = '/static/hal/'+clip+'.mp3';
     player.onended = finish;
     player.onerror = localVoice;
-    player.play().catch(localVoice);
+    try { player.play()?.catch(localVoice); } catch { localVoice(); }
   }
   function confirm(yes) {
     const action = pending;
@@ -206,8 +226,24 @@
   }
   async function ask(raw, voice=false) {
     let q = raw.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/ +/g,' ').trim();
-    if (voice && mode==='wake' && !pending && !/^hey hal( |$)/.test(q)) return resume();
-    q = q.replace(/^hey hal( |$)/,'');
+    const wake = /^hey hall?(?: |$)/;
+    if (voice && mode==='wake' && !pending) {
+      if (!wake.test(q) && performance.now() >= followUntil) return;
+      if (wake.test(q) && !q.replace(wake,'')) {
+        clearFollow();
+        followUntil = performance.now()+7000;
+        el('heard').textContent = raw;
+        el('state').textContent = listeningLabel();
+        followTimer = setTimeout(() => {
+          clearFollow();
+          if (mic) el('state').textContent = listeningLabel();
+        }, 7000);
+        return;
+      }
+    }
+    clearFollow();
+    if (voice) { pause(); el('state').textContent='Checking request…'; }
+    q = q.replace(wake,'');
     if (voice && mode==='once') { mode=''; idle(); }
     el('heard').textContent = raw;
     if (q==='stop listening') return stop();
@@ -256,20 +292,64 @@
         if (r.processLocally!==true) throw Error();
       }
       r.interimResults=false;
-      r.continuous=false;
+      r.continuous=mode==='wake';
     } catch { stop(); el('state').textContent='Cannot initialize speech recognition in this browser.'; return; }
-    r.onresult = e => {
-      if (mic!==r || !e.results[0].isFinal) return;
+    const started = performance.now();
+    function deadline(ms) {
+      clearTimeout(listenDeadline);
+      listenDeadline = setTimeout(() => {
+        if (mic!==r) return;
+        if (mode==='wake' && ms===90000) {
+          pause();
+          retries=0;
+          return resume();
+        }
+        interrupted('timeout');
+      },ms);
+    }
+    function interrupted(reason) {
+      if (mic!==r) return;
       pause();
-      ask(e.results[0][0].transcript,true);
+      if (mode==='wake' && ++retries<=3) {
+        el('state').textContent = 'Reconnecting microphone ('+reason+') · '+retries+'/3';
+        return resume(500 * 2**(retries-1));
+      }
+      stop();
+      el('state').textContent = 'Listening stopped ('+reason+'). Check your connection and tap to retry.';
+    }
+    r.onstart = () => {
+      if (mic!==r) return;
+      document.body.classList.add('listening');
+      el('state').textContent = listeningLabel();
+      deadline(90000);
+    };
+    r.onresult = e => {
+      if (mic!==r) return;
+      retries=0;
+      deadline(90000);
+      const final = [];
+      for (let i=e.resultIndex || 0; i<e.results.length; i++) {
+        if (e.results[i].isFinal) final.push(e.results[i][0].transcript);
+      }
+      if (final.length) ask(final.join(' '),true);
     };
     r.onend = () => {
       if (mic!==r) return;
+      if (mode==='wake' && performance.now()-started<500) return interrupted('ended early');
+      clearTimeout(listenDeadline);
       mic=null;
+      retries=0;
+      document.body.classList.remove('listening');
       if (mode==='wake') resume(); else { mode=''; idle(); }
     };
     r.onerror = e => {
-      if (mic!==r || e.error==='no-speech') return;
+      if (mic!==r) return;
+      if (e.error==='no-speech' && mode==='wake' && performance.now()-started>=500) {
+        pause();
+        retries=0;
+        return resume();
+      }
+      if (['network','aborted','no-speech','audio-capture'].includes(e.error) && mode==='wake') return interrupted(e.error);
       stop();
       const errors = {
         'not-allowed':'Microphone blocked. Allow microphone access for this site and browser in phone settings.',
@@ -282,14 +362,19 @@
     };
     try {
       audioMode('ambient');
+      el('state').textContent='Starting microphone…';
+      deadline(15000);
       r.start();
-      document.body.classList.add('listening');
-      el('state').textContent = pending ? 'Say confirm or cancel' : mode==='wake' ? 'Listening for “Hey Hal”' : 'Listening…';
-    } catch { stop(); el('state').textContent='Could not start recognition. Check microphone access.'; }
+    } catch (err) {
+      if (err.name==='InvalidStateError') return interrupted('microphone busy');
+      stop();
+      el('state').textContent='Could not start recognition. Check microphone access.';
+    }
   }
   async function start(next) {
     if (mode) return stop();
     const id=++generation;
+    retries=0;
     mode=next;
     if (speaking) { sequence++; speaking=false; silence(); }
     el('talk').textContent='Stop listening';

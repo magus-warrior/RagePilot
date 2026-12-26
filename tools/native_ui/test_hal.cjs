@@ -82,7 +82,82 @@ async function phoneSpeech(hasLocal) {
   }
   dom.window.close();
 }
+async function interruptions() {
+  const dom = new JSDOM(html,{url:'https://car.test/hal',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window, el=id=>w.document.getElementById(id);
+  w.isSecureContext=true;
+  let active=null, starts=0, clock=1000, status=0;
+  Object.defineProperty(w.performance,'now',{value:()=>clock});
+  const tasks=new Map();
+  let serial=0;
+  w.setTimeout=(fn,ms)=>{tasks.set(++serial,{fn,ms});return serial};
+  w.clearTimeout=id=>tasks.delete(id);
+  function fire(delay) {
+    const entry=[...tasks].find(([,task])=>delay===task.ms);
+    assert.ok(entry,'expected timer '+delay);
+    tasks.delete(entry[0]);
+    clock+=delay;
+    entry[1].fn();
+  }
+  w.SpeechRecognition=class {
+    start(){assert.equal(this.continuous,true);starts++;active=this;this.onstart()}
+    abort(){active=null;this.onend()}
+  };
+  w.SpeechRecognition.prototype.processLocally=false;
+  w.Audio=class {pause(){}};
+  w.SpeechSynthesisUtterance=class {};
+  w.speechSynthesis={cancel(){},getVoices:()=>[{lang:'en-US',localService:true}],speak(){}};
+  w.fetch=async url=>{
+    assert.equal(url,'/hal/status');status++;
+    return {ok:true,json:async()=>({selected:'Test'})};
+  };
+  w.eval(js);
+  const say=(...words)=>active.onresult({resultIndex:words.length-1,
+    results:words.map(transcript=>({isFinal:true,0:{transcript}}))});
+  el('wake').click();
+  say('background noise');
+  say('background noise','Hey Hal');
+  assert.match(el('state').textContent,/Go ahead/);
+  clock+=900;
+  active.onend();
+  fire(250);
+  say('what model is selected');
+  await wait(5);
+  assert.equal(status,1);
+  assert.equal(active,null);
+  assert.match(el('reply').textContent,/Test/);
+  fire(6000+el('reply').textContent.length*90);
+  fire(250);
+  say('hey Hal');
+  fire(7000);
+  say('model');
+  assert.equal(status,1);
+  const stale=active;
+  active.onerror({error:'no-speech'});
+  fire(250);
+  stale.onend();
+  assert.ok(active);
+  active.onerror({error:'network'});
+  fire(500);
+  for(let i=0;i<5;i++){fire(90000);fire(250)}
+  assert.equal(starts,10);
+  active.onerror({error:'aborted'});
+  el('wake').click();
+  assert.equal(tasks.size,0);
+  assert.equal(active,null);
+  el('wake').click();
+  for (const delay of [500,1000,2000]) {
+    active.onerror({error:'network'});
+    fire(delay);
+  }
+  active.onerror({error:'network'});
+  assert.equal(active,null);
+  assert.equal(el('wake').checked,false);
+  assert.equal(tasks.size,0);
+  dom.window.close();
+}
 async function run() {
+  await interruptions();
   await phoneSpeech(false);
   await phoneSpeech(true);
   await httpPhone();
