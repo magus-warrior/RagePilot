@@ -34,9 +34,11 @@
   }
   el('mix').onchange = () => audioMode(speaking ? 'transient' : mode ? 'ambient' : null);
   function idle() {
-    el('state').textContent = supported ? 'Microphone off' : 'Local recognition unavailable. Type a question or use a shortcut.';
-    el('talk').disabled = el('wake').disabled = !supported;
-    el('talk').textContent = supported ? 'Tap to talk' : 'Voice unavailable';
+    el('state').textContent = supported ? 'Microphone off' : window.isSecureContext
+      ? 'Local speech recognition unavailable. Use your keyboard or a shortcut.'
+      : 'HTTP blocks hands-free listening. You can still ask questions and open settings.';
+    el('wake').disabled = !supported;
+    el('talk').textContent = supported ? 'Tap to talk' : 'Type or dictate a question';
     el('wake').checked = false;
     el('talk').classList.remove('active');
     document.body.classList.remove('listening');
@@ -154,8 +156,10 @@
       action.ready = true;
       action.expires = performance.now()+8000;
       el('yes').disabled = false;
-      if (window.isSecureContext && crypto.randomUUID) {
-        action.id = crypto.randomUUID().replaceAll('-','');
+      // getRandomValues also works on the device's LAN HTTP address.
+      if (window.crypto?.getRandomValues) {
+        const bytes = window.crypto.getRandomValues(new Uint8Array(16));
+        action.id = Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
         watch(action);
       }
       timer = setTimeout(() => { clearQuestion(); reply('Request expired.'); }, 8000);
@@ -251,8 +255,13 @@
       if (generation===id) { stop(); el('state').textContent='Local English recognition unavailable. Use text instead.'; }
     }
   }
-  el('talk').onclick=()=>start('once');
-  el('wake').onchange=()=>el('wake').checked ? start('wake') : stop();
+  el('words').setAttribute('enterkeyhint','send');
+  function keyboard() {
+    el('words').focus();
+    el('state').textContent = 'Type or tap the microphone on your keyboard, then tap Send.';
+  }
+  el('talk').onclick=()=>supported ? start('once') : keyboard();
+  el('wake').onchange=()=>supported && el('wake').checked ? start('wake') : stop();
   el('yes').onclick=()=>confirm(true);
   el('no').onclick=()=>{ clearQuestion(); reply('Cancelled.'); };
   el('ask').onsubmit=e=>{ e.preventDefault(); ask(el('words').value); el('words').value=''; };

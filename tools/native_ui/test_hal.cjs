@@ -6,7 +6,37 @@ const root = 'selfdrive/frogpilot/fleetmanager/';
 const html = fs.readFileSync(root+'templates/hal.html','utf8');
 const js = fs.readFileSync(root+'static/hal.js','utf8');
 const wait = ms => new Promise(resolve=>setTimeout(resolve,ms));
+async function httpPhone() {
+  const dom = new JSDOM(html,{url:'http://192.0.2.1:8082/hal',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window, el=id=>w.document.getElementById(id);
+  w.isSecureContext=false;
+  w.Audio=class {pause(){}};
+  const messages=[], nav=[];
+  w.fetch=async (url,opts)=>{
+    assert.equal(url,'/hal/question');
+    messages.push(JSON.parse(opts.body));
+    return {ok:true,json:async()=>({active:false})};
+  };
+  w.navigate=path=>nav.push(path);
+  w.eval(js.replace('location.assign(action.path)','window.navigate(action.path)'));
+  assert.equal(el('wake').disabled,true);
+  el('spoken').checked=false;
+  el('talk').click();
+  assert.equal(w.document.activeElement,el('words'));
+  el('words').value='Hey Hal, open settings.';
+  el('ask').dispatchEvent(new w.Event('submit',{cancelable:true}));
+  assert.equal(el('words').value,'');
+  assert.equal(el('pending').hidden,false);
+  assert.deepEqual(nav,[]);
+  assert.match(messages[0].id,/^[a-f0-9]{32}$/);
+  assert.deepEqual(messages[0],{id:messages[0].id,path:'/tools#driving-settings'});
+  el('yes').click();
+  assert.deepEqual(nav,['/tools#driving-settings']);
+  assert.deepEqual(messages[1],{id:messages[0].id,clear:true});
+  dom.window.close();
+}
 async function run() {
+  await httpPhone();
   const dom = new JSDOM(html,{url:'https://car.test/hal',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window, el=id=>w.document.getElementById(id);
   w.isSecureContext = true;
