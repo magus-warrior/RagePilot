@@ -100,7 +100,7 @@ async function interruptions() {
     entry[1].fn();
   }
   w.SpeechRecognition=class {
-    start(){assert.equal(this.continuous,true);starts++;active=this;this.onstart()}
+    start(){assert.equal(this.continuous,false);starts++;active=this;this.onstart()}
     abort(){active=null;this.onend()}
   };
   w.SpeechRecognition.prototype.processLocally=false;
@@ -124,10 +124,11 @@ async function interruptions() {
   say('what model is selected');
   await wait(5);
   assert.equal(status,1);
-  assert.ok(active);
+  assert.equal(active,null);
   assert.match(el('reply').textContent,/Test/);
   fire(6000+el('reply').textContent.length*90);
-  assert.equal(starts,2);
+  fire(250);
+  assert.equal(starts,3);
   say('hey Hal');
   fire(7000);
   say('model');
@@ -140,12 +141,12 @@ async function interruptions() {
   active.onerror({error:'network'});
   fire(500);
   for(let i=0;i<5;i++){fire(90000);fire(250)}
-  assert.equal(starts,9);
+  assert.equal(starts,10);
   active.onaudioend();
   say('background speech');
   fire(1500);
   fire(250);
-  assert.equal(starts,10);
+  assert.equal(starts,11);
   active.onerror({error:'aborted'});
   el('wake').click();
   assert.equal(tasks.size,0);
@@ -187,23 +188,27 @@ async function repeatCommands() {
     active.onresult({results,resultIndex:results.length-1});
   };
   for(let n=1;n<=5;n++) {
+    const retired=active;
     say('Hey Hal, what model is selected?');
     await wait(5);
     assert.equal(el('reply').textContent,'The selected model is Model '+n+'.');
-    assert.equal(starts,1);
-    assert.ok(active);
-    say('Hey Hal status');
+    assert.equal(starts,n);
+    assert.equal(active,null);
+    retired.onresult({results:[{isFinal:true,0:{transcript:'Hey Hal status'}}]});
     assert.equal(requests,n);
     utterance.onend();
+    await wait(300);
+    assert.notEqual(active,retired);
     assert.match(el('state').textContent,/Listening for/);
   }
-  assert.match(el('voice-counts').textContent,/Mic sessions 1 · Phrases 5 · Commands 5/);
+  assert.match(el('voice-counts').textContent,/Mic sessions 6 · Phrases 5 · Commands 5/);
+  const old=active;
   say('Hey Hal model');
   await wait(5);
-  active.onend();
+  old.onend();
   utterance.onend();
   await wait(300);
-  assert.equal(starts,2);
+  assert.equal(starts,7);
   say('Hey Hal model');
   await wait(5);
   assert.equal(requests,7);
@@ -258,12 +263,15 @@ async function run() {
   assert.equal(el('pending').hidden,true);
   say('Hey Hal, set cruise to fifty.');
   assert.match(el('reply').textContent,/50 mph.*unchanged/);
+  await wait(300);
   say('Hey Hal set cruise to fifty-five kilometers per hour');
   assert.match(el('reply').textContent,/55 km\/h.*unchanged/);
   for (const invalid of ['-50','5.0','50 or 60','150','0']) {
+    await wait(300);
     say('Hey Hal set cruise to '+invalid);
     assert.match(el('reply').textContent,/No change/);
   }
+  await wait(300);
   assert.equal(calls.length,1);
   say('Hey Hal open diagnostics');
   await wait(300);

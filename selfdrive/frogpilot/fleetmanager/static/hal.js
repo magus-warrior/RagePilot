@@ -162,9 +162,9 @@
     restart = setTimeout(listen, delay);
   }
   function reply(text, after) {
-    // Keep the original user-initiated session across turns. Some phone
-    // browsers won't grant a second start after an explicit abort.
-    if (mode!=='wake') pause();
+    // Phones can silently lose capture during playback without sending onend.
+    // Retire this recognizer before playback and start a fresh one in finish.
+    pause();
     const id = ++sequence;
     el('reply').textContent = text;
     speaking = false;
@@ -338,7 +338,7 @@
         if (r.processLocally!==true) throw Error();
       }
       r.interimResults=false;
-      r.continuous=mode==='wake';
+      r.continuous=false;
     } catch { stop(); el('state').textContent='Cannot initialize speech recognition in this browser.'; return; }
     const started = performance.now();
     let audioEnded = false;
@@ -375,7 +375,7 @@
     r.onresult = e => {
       if (mic!==r) return;
       retries=0;
-      if (!audioEnded) deadline(90000);
+
       const final = [];
       for (let i=e.resultIndex || 0; i<e.results.length; i++) {
         if (e.results[i].isFinal) final.push(e.results[i][0].transcript);
@@ -384,6 +384,9 @@
       if (!final.length || speaking) return;
       phrases++;
       showCounts();
+      // A wake word alone, ignored noise or a slow status request may not
+      // produce a reply. Recover if the browser also omits audioend/end.
+      if (mode==='wake' && !audioEnded) r.onaudioend();
       ask(final.join(' '),true);
     };
     // Some phones release audio capture without ever delivering onend.
@@ -400,7 +403,7 @@
     };
     r.onend = () => {
       if (mic!==r) return;
-      if (mode==='wake' && !speaking && performance.now()-started<500) return interrupted('ended early');
+      if (mode==='wake' && !speaking && !audioEnded && performance.now()-started<500) return interrupted('ended early');
       clearTimeout(listenDeadline);
       mic=null;
       retries=0;
