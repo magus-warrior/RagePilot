@@ -239,8 +239,7 @@
       timer = setTimeout(() => { clearQuestion(); reply('Request expired.'); }, 8000);
     });
   }
-  // Read back the requested value locally. Never leave a pending action
-  // that could be mistaken for a confirmed change to the car.
+  // Voice can preselect a value. Only the separate Set button can submit it.
   function cruiseRequest(raw) {
     const phrase = raw.toLowerCase().trim().replace(/^hey hall?[, ]+/, '').replace(/[.!?]$/, '').trim();
     const match = phrase.match(/^set (?:the )?cruise(?: control)?(?: speed)?(?: to| at)? (.+)$/);
@@ -260,6 +259,10 @@
     if (!['mph','km/h'].includes(unit)) return 'Specify miles per hour or kilometers per hour. No change made.';
     const kph = unit==='mph' ? speed*1.609344 : speed;
     if (kph<8 || kph>145) return 'That speed is outside the cruise range. No change made.';
+    if (location.protocol==='https:' && location.port==='8443' && window.openCruise) {
+      window.openCruise(unit,speed);
+      return 'I heard '+speed+' '+unit+'. Review cruise MAX and tap Set to confirm.';
+    }
     return 'I heard '+speed+' '+unit+'. Cruise is unchanged. Use the steering wheel controls.';
   }
   async function ask(raw, voice=false) {

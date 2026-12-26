@@ -25,6 +25,12 @@ def test_phone_status_and_confirmation():
     road.return_value = dict(offroad_confirmed=True)
     def send(**data):
       return phone.post('/hal/question',json=dict(id=key, **data)).json
+    assert not send(pair=True)['active']
+    assert local.post('/hal/question', json=dict(id=key, pair=True)).json['active']
+    assert local.get('/hal/question').json['page'] == 'cruise MAX · aaaa'
+    assert send(answer=True)['answer'] is None
+    assert local.post('/hal/question', json=dict(id=key, answer=True)).json['answer'] is True
+    send(clear=True)
     assert not send(path='/reboot_device')['active']
     assert send(path='/tools')['active']
     assert not phone.get('/hal/question').json['active']

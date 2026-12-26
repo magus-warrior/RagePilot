@@ -21,15 +21,19 @@ def register(app, offroad):
       if request.method == 'GET':
         if not local or not pending or pending.get('answer') is not None:
           return jsonify(active=False)
-        return jsonify(active=True, id=pending['id'], page=PAGES[pending['path']],
+        return jsonify(active=True, id=pending['id'], page=pending['page'],
                        remaining=int(1000*(pending['until']-now)))
       data = request.get_json(silent=True)
       if not isinstance(data, dict) or not isinstance(data.get('id'), str) or len(data['id']) != 32:
         return jsonify(error='Invalid request'), 400
       if not offroad():
         return jsonify(active=False)
+      # Only the local HTTPS service can initiate a MAX pairing request.
+      # The approval itself is the native Overview's loopback-only answer.
+      if local and set(data) == {'pair', 'id'} and data['pair'] is True and not pending:
+        pending.update(id=data['id'], page='cruise MAX · ' + data['id'][:4], until=now+8., answer=None)
       if set(data) == {'path', 'id'} and isinstance(data['path'], str) and data['path'] in PAGES and not pending:
-        pending.update(id=data['id'], path=data['path'], until=now+8., answer=None)
+        pending.update(id=data['id'], page=PAGES[data['path']], until=now+8., answer=None)
       if not pending or pending['id'] != data['id']:
         return jsonify(active=False)
       if data.get('clear') is True:

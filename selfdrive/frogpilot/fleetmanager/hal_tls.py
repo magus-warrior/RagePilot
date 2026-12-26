@@ -17,6 +17,7 @@ import psutil
 import requests
 from werkzeug.serving import make_server
 
+from openpilot.selfdrive.frogpilot.fleetmanager.cruise import register as register_cruise
 from openpilot.selfdrive.frogpilot.fleetmanager.hal import PAGES, cruise_units
 from openpilot.third_party.qrcode.qrcodegen import QrCode
 
@@ -109,6 +110,7 @@ def setup_app(address, cert):
 def voice_app(address):
   app = Flask(__name__)
   app.config['MAX_CONTENT_LENGTH'] = 512
+  register_cruise(app, address, STORE)
 
   @app.before_request
   def check_host():

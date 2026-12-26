@@ -37,6 +37,7 @@
     scale();
     render(last);
   };
+  $('cruise-tile').onclick=()=>window.openCruise(metric()?'km/h':'mph');
   const plots = [
     ['CPU temperature','max_cpu_temp_c','°C',100], ['Memory use','memory_percent','%',100],
     ['CPU load','cpu','%',100], ['Model latency','model_ms',' ms',80],

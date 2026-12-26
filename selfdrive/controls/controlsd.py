@@ -41,6 +41,7 @@ from openpilot.selfdrive.toad_modeld.path_recovery import (LANE_CONFIDENCE_KEY, 
 
 from openpilot.system.hardware.ragepilot import CABIN_SERVICES, STANDARD, missing_hardware_processes
 
+from openpilot.selfdrive.frogpilot.phone_cruise import PhoneCruise
 from openpilot.selfdrive.frogpilot.controls.lib.frogpilot_acceleration import get_max_allowed_accel
 from openpilot.selfdrive.frogpilot.frogpilot_variables import ERROR_LOGS_PATH, get_frogpilot_toggles, params_memory
 from openpilot.selfdrive.frogpilot.ragepilot import (
@@ -281,6 +282,12 @@ class Controls:
     self.experimental_mode = self.experimental_mode_param
     self.personality = self.read_personality_param()
     self.v_cruise_helper = VCruiseHelper(self.CP)
+    self.phone_cruise = None
+    if self.CP.carFingerprint == RAGEPILOT_FINGERPRINT and self.CP.openpilotLongitudinalControl and not (SIMULATION or REPLAY):
+      try:
+        self.phone_cruise = PhoneCruise()
+      except OSError:
+        cloudlog.warning("Phone cruise unavailable")
     self.recalibrating_seen = False
 
     self.can_log_mono_time = 0
@@ -1081,6 +1088,15 @@ class Controls:
       self.CP.openpilotLongitudinalControl, gas_pressed=CS.gasPressed,
     )
     CC.longActive = inactive_reason == "active"
+    if getattr(self, 'phone_cruise', None) is not None:
+      plan = self.sm['frogpilotPlan']
+      now = time.monotonic()
+      valid = (self.state == State.enabled and CC.longActive and not self.joystick_mode and not plan.speedLimitChanged
+               and self.camry_driver_time is not None and 0 <= now - self.camry_driver_time < .1
+               and self.sm.all_checks(['frogpilotPlan', 'longitudinalPlan', 'frogpilotCarState'])
+               and all(0 <= now - self.sm.logMonoTime[k] * 1e-9 < .25 for k in ('frogpilotPlan', 'longitudinalPlan', 'frogpilotCarState')))
+      self.phone_cruise.update(self.v_cruise_helper, CS, valid, self.frogpilot_toggles,
+                               posted_cruise_target(plan, self.is_metric) if valid else None, now)
 
     actuators = CC.actuators
     actuators.longControlState = self.LoC.long_control_state

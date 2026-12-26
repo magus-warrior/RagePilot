@@ -21,8 +21,14 @@ button{cursor:pointer;font-weight:600;flex:1}button:active{border-color:white}bu
 body.listening svg{filter:drop-shadow(0 0 10px #74f6db)}
 #pending{border:0;border-top:3px solid #ffc35e;border-radius:0;padding:10px 0}
 #pending button{font-size:1.1rem}
+dialog{background:#10192b;color:white;border:1px solid #39506e;border-radius:22px;width:min(94vw,510px)}
+dialog::backdrop{background:#030815d9}
+dialog .title,dialog .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+dialog h2{margin:0;flex:1}#max-close{flex:none}
+#max-speed{font:inherit;padding:12px;background:#1b2943;color:white;border-radius:12px}
+#max-set{background:#72e9ff;color:#041729}
 </style></head><body data-cruise-units="{{ cruise_units }}"><main>
-<header>RAGE PILOT <a href="/tools">Tools</a></header>
+<header><a href="/">RAGE PILOT</a> <a href="/tools">Tools</a></header>
 <svg viewBox="0 0 160 76" aria-hidden="true"><defs><linearGradient id="s"><stop stop-color="#a989ff"/><stop offset=".25" stop-color="#61e7ea"/><stop offset=".5" stop-color="#eaff78"/><stop offset=".8" stop-color="#ff8353"/><stop offset="1" stop-color="#ff5790"/></linearGradient></defs>
 <path d="M8 67 80 8 152 67 116 67 80 39 44 67Z" stroke="url(#s)" stroke-width="5" fill="none"/><path d="M65 60 80 50 95 60 80 70Z" fill="#8debd8"/></svg>
 <h1>Hey Hal</h1><p id="state" role="status">Microphone off</p>
@@ -38,5 +44,5 @@ body.listening svg{filter:drop-shadow(0 0 10px #74f6db)}
 <small>Use while parked. Hal stops listening when hidden. Fleet Manager receives no audio or transcripts. Keyboard dictation uses your phone’s own privacy settings.</small>
 <details><summary>How to enable hands-free listening</summary>
 <small>Use Trust this device in Tools to set up HTTPS, or forward the device’s port 8082 over SSH to your phone’s localhost port 8082. For the tunnel, open http://localhost:8082/hal on that phone. Allow microphone access. If local English is unavailable, select Use browser speech or dictate with your keyboard.</small></details>
-<small>Hal can read status and open pages. Driving settings and cruise speed stay under manual control.</small>
-</main><script src="/static/hal.js"></script></body></html>
+<small>Hal can read status and open pages. A spoken cruise speed opens a review. Tap Set to confirm on a paired phone.</small>
+</main>{% include 'cruise.html' %}<script src="/static/hal.js"></script></body></html>

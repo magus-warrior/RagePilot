@@ -193,6 +193,12 @@ While parked and offroad, open **Controls** to change Speed Limit Controller, Au
 
 The display uses the diagnostic recorder’s existing samples. Drive recording must be enabled for live driving measurements. A dash indicates missing or unreliable data. The road illustration is decorative. Only the numeric readings come from telemetry. The older Fleet Manager API paths still work for installed clients.
 
+### One-time cruise MAX changes on the Camry
+
+On HTTPS, tap **Cruise** under the speedometer. While offroad, open **Settings → Overview** on the comma, tap **Pair this phone**, and approve the matching code on the comma. Pair from the installed app if you use it. Pairing replaces the previous browser and lasts up to 30 days. Use **Unpair** to remove access.
+
+With active Camry TSS2 longitudinal control and Speed Limit Controller, select a speed and tap **Set** within eight seconds. “Hey Hal, set cruise to 50” preselects a speed for the same tap confirmation. No command engages cruise. MAX changes once by up to about 5 mph. Increases require a current accepted sign and stay within its offset-adjusted MAX. The wheel buttons and new posted limits continue to work. Driver input and stale data invalidate open selections.
+
 ### Hal on iPhone and Android
 
 On a private Wi-Fi network, open **Tools → Trust this device** in Fleet Manager. Setup uses the comma’s Wi-Fi IPv4 address on port 8083. The QR code opens the same page on another phone. Hal uses HTTPS on port 8443 at `/hal`. Other Fleet Manager pages, including diagnostics, remain on HTTP port 8082.

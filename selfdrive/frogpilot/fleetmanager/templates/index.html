@@ -37,7 +37,7 @@
         <path id="fill" fill="none" stroke="#75f3ff" stroke-linecap="round" stroke-width="8"/>
       </svg>
       <div class="readout"><strong id="speed">—</strong><span id="unit">MPH</span></div>
-      <div class="cruise"><svg><use href="#dial"/></svg> Cruise <b id="cruise">—</b></div>
+      <button id="cruise-tile" class="cruise" aria-label="Set cruise MAX"><svg><use href="#dial"/></svg> Cruise <b id="cruise">—</b> ⌄</button>
     </article>
     <article class="scene">
       <div class="mode"><i></i><span id="road">Waiting for device</span></div>
@@ -91,6 +91,7 @@
 </section>
 <noscript>Enable JavaScript for live readings. <a href="/tools">Tools</a> · <a href="/diagnostics">Diagnostics</a></noscript>
 </main>
+{% include 'cruise.html' %}
 <dialog id="picker" aria-labelledby="picker-title">
   <div class="title"><h2 id="picker-title">Driving model</h2><button id="close-picker" aria-label="Close model picker">×</button></div>
   <p id="picker-state" role="status"></p>
