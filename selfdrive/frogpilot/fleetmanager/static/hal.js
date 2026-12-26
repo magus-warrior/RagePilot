@@ -33,7 +33,7 @@
     toggle.setAttribute('aria-describedby','speech-privacy');
     const note = document.createElement('small');
     note.id = 'speech-privacy';
-    note.textContent = 'Optional. Your browser may send audio to its speech service, including speech before “Hey Hal” while hands-free is on.';
+    note.textContent = 'Optional. Your browser may send audio to its speech service, including audio before “Hey Hal” and during replies while hands-free is on.';
     choice.append(toggle);
     el('state').after(choice, note);
     toggle.onchange = () => {
@@ -47,6 +47,14 @@
     ['Open tools on this phone? Confirm or cancel.', 'tools'],
     ['Device readings are unavailable or out of date.', 'stale']
   ]);
+  // Keep diagnostics on the phone. Never send speech or transcripts to the device.
+  let sessions = 0, phrases = 0, commands = 0;
+  const counts = document.createElement('small');
+  counts.id = 'voice-counts';
+  el('talk').after(counts);
+  function showCounts() {
+    counts.textContent = mode==='wake' ? 'Mic sessions '+sessions+' · Phrases '+phrases+' · Commands '+commands : '';
+  }
   const player = new Audio();
   let audioDeadline, listenDeadline, followTimer, followUntil = 0, retries = 0;
   function listeningLabel() {
@@ -61,7 +69,7 @@
     clearTimeout(audioDeadline);
     player.onended = player.onerror = null;
     player.pause();
-    synth?.cancel();
+    if (synth?.speaking || synth?.pending) synth.cancel();
   }
   let previousAudio;
   function audioMode(type) {
@@ -79,6 +87,7 @@
   }
   el('mix').onchange = () => audioMode(speaking ? 'transient' : mode ? 'ambient' : null);
   function idle() {
+    showCounts();
     el('state').textContent = !window.isSecureContext
       ? (location.protocol === 'https:' ? 'This browser does not trust the connection. Check the certificate.'
         : 'HTTP blocks hands-free listening. Open Hal over HTTPS.')
@@ -87,7 +96,7 @@
       : local ? 'On-device speech · Microphone off'
       : 'On-device speech unavailable. Turn on Use browser speech below or use keyboard dictation.';
     el('wake').disabled = !canRecognize;
-    el('talk').textContent = supported() ? 'Tap to talk' : 'Type or dictate a question';
+    el('talk').textContent = supported() ? 'Talk once' : 'Type or dictate a question';
     el('wake').checked = false;
     el('talk').classList.remove('active');
     document.body.classList.remove('listening');
@@ -143,13 +152,19 @@
     idle();
   }
   function resume(delay=250) {
-    if (!mode || speaking || document.hidden || mic) return;
+    if (!mode || speaking || document.hidden) return;
+    if (mic) {
+      el('state').textContent = listeningLabel();
+      return;
+    }
     clearTimeout(restart);
     if (delay===250) el('state').textContent = 'Resuming microphone…';
     restart = setTimeout(listen, delay);
   }
   function reply(text, after) {
-    pause();
+    // Keep the original user-initiated session across turns. Some phone
+    // browsers won't grant a second start after an explicit abort.
+    if (mode!=='wake') pause();
     const id = ++sequence;
     el('reply').textContent = text;
     speaking = false;
@@ -166,8 +181,8 @@
     };
     if (!el('spoken').checked) return finish();
     speaking = true;
-    if (mode) el('state').textContent = 'Speaking · microphone paused';
-    audioMode('transient');
+    if (mode) el('state').textContent = 'Speaking · wait for the reply to finish';
+    if (mode!=='wake') audioMode('transient');
     // Mobile audio engines can lose the completion event during interruptions.
     audioDeadline = setTimeout(() => {
       if (done || sequence !== id) return;
@@ -227,6 +242,7 @@
   async function ask(raw, voice=false) {
     let q = raw.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/ +/g,' ').trim();
     const wake = /^hey hall?(?: |$)/;
+    if (voice && mode==='wake' && pending && !wake.test(q) && !['confirm','cancel','stop listening'].includes(q)) return;
     if (voice && mode==='wake' && !pending) {
       if (!wake.test(q) && performance.now() >= followUntil) return;
       if (wake.test(q) && !q.replace(wake,'')) {
@@ -242,7 +258,12 @@
       }
     }
     clearFollow();
-    if (voice) { pause(); el('state').textContent='Checking request…'; }
+    if (voice) {
+      if (mode!=='wake') pause();
+      commands++;
+      showCounts();
+      el('state').textContent='Checking request…';
+    }
     q = q.replace(wake,'');
     if (voice && mode==='once') { mode=''; idle(); }
     el('heard').textContent = raw;
@@ -295,6 +316,7 @@
       r.continuous=mode==='wake';
     } catch { stop(); el('state').textContent='Cannot initialize speech recognition in this browser.'; return; }
     const started = performance.now();
+    let audioEnded = false;
     function deadline(ms) {
       clearTimeout(listenDeadline);
       listenDeadline = setTimeout(() => {
@@ -319,6 +341,8 @@
     }
     r.onstart = () => {
       if (mic!==r) return;
+      sessions++;
+      showCounts();
       document.body.classList.add('listening');
       el('state').textContent = listeningLabel();
       deadline(90000);
@@ -326,16 +350,32 @@
     r.onresult = e => {
       if (mic!==r) return;
       retries=0;
-      deadline(90000);
+      if (!audioEnded) deadline(90000);
       const final = [];
       for (let i=e.resultIndex || 0; i<e.results.length; i++) {
         if (e.results[i].isFinal) final.push(e.results[i][0].transcript);
       }
-      if (final.length) ask(final.join(' '),true);
+      // Ignore playback echo and previously finalized segments.
+      if (!final.length || speaking) return;
+      phrases++;
+      showCounts();
+      ask(final.join(' '),true);
+    };
+    // Some phones release audio capture without ever delivering onend.
+    // Allow time for a final transcript before replacing that session.
+    r.onaudioend = () => {
+      if (mic!==r || mode!=='wake') return;
+      audioEnded = true;
+      clearTimeout(listenDeadline);
+      listenDeadline = setTimeout(() => {
+        if (mic!==r) return;
+        pause();
+        resume();
+      },1500);
     };
     r.onend = () => {
       if (mic!==r) return;
-      if (mode==='wake' && performance.now()-started<500) return interrupted('ended early');
+      if (mode==='wake' && !speaking && performance.now()-started<500) return interrupted('ended early');
       clearTimeout(listenDeadline);
       mic=null;
       retries=0;
@@ -376,6 +416,8 @@
     const id=++generation;
     retries=0;
     mode=next;
+    sessions=phrases=commands=0;
+    showCounts();
     if (speaking) { sequence++; speaking=false; silence(); }
     el('talk').textContent='Stop listening';
     el('talk').classList.add('active');

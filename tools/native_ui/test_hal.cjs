@@ -124,10 +124,10 @@ async function interruptions() {
   say('what model is selected');
   await wait(5);
   assert.equal(status,1);
-  assert.equal(active,null);
+  assert.ok(active);
   assert.match(el('reply').textContent,/Test/);
   fire(6000+el('reply').textContent.length*90);
-  fire(250);
+  assert.equal(starts,2);
   say('hey Hal');
   fire(7000);
   say('model');
@@ -140,6 +140,11 @@ async function interruptions() {
   active.onerror({error:'network'});
   fire(500);
   for(let i=0;i<5;i++){fire(90000);fire(250)}
+  assert.equal(starts,9);
+  active.onaudioend();
+  say('background speech');
+  fire(1500);
+  fire(250);
   assert.equal(starts,10);
   active.onerror({error:'aborted'});
   el('wake').click();
@@ -156,7 +161,59 @@ async function interruptions() {
   assert.equal(tasks.size,0);
   dom.window.close();
 }
+async function repeatCommands() {
+  const dom = new JSDOM(html,{url:'https://car.test/hal',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window, el=id=>w.document.getElementById(id);
+  w.isSecureContext=true;
+  let active, utterance, starts=0, requests=0;
+  w.webkitSpeechRecognition=class {
+    start(){starts++;active=this;this.onstart()}
+    abort(){active=null;this.onend()}
+  };
+  w.Audio=class {pause(){}};
+  w.SpeechSynthesisUtterance=class {};
+  w.speechSynthesis={cancel(){},getVoices:()=>[{lang:'en-US',localService:true}],speak(s){utterance=s}};
+  w.fetch=async url=>{
+    assert.equal(url,'/hal/status');
+    requests++;
+    return {ok:true,json:async()=>({selected:'Model '+requests})};
+  };
+  w.eval(js);
+  el('browser-speech').click();
+  el('wake').click();
+  const results=[];
+  const say=text=>{
+    results.push({isFinal:true,0:{transcript:text}});
+    active.onresult({results,resultIndex:results.length-1});
+  };
+  for(let n=1;n<=5;n++) {
+    say('Hey Hal, what model is selected?');
+    await wait(5);
+    assert.equal(el('reply').textContent,'The selected model is Model '+n+'.');
+    assert.equal(starts,1);
+    assert.ok(active);
+    say('Hey Hal status');
+    assert.equal(requests,n);
+    utterance.onend();
+    assert.match(el('state').textContent,/Listening for/);
+  }
+  assert.match(el('voice-counts').textContent,/Mic sessions 1 · Phrases 5 · Commands 5/);
+  say('Hey Hal model');
+  await wait(5);
+  active.onend();
+  utterance.onend();
+  await wait(300);
+  assert.equal(starts,2);
+  say('Hey Hal model');
+  await wait(5);
+  assert.equal(requests,7);
+  el('wake').click();
+  utterance.onend();
+  assert.equal(active,null);
+  dom.window.close();
+}
 async function run() {
+  await repeatCommands();
   await interruptions();
   await phoneSpeech(false);
   await phoneSpeech(true);
@@ -173,7 +230,7 @@ async function run() {
   w.SpeechRecognition.prototype.processLocally=false;
   w.SpeechSynthesisUtterance=class {constructor(t){this.text=t}};
   w.speechSynthesis={cancel(){},getVoices:()=>[{lang:'en-US',localService:true}],speak(s){
-    assert.equal(active,null); spoken.push(s.text); s.onend();
+    spoken.push(s.text); s.onend();
   }};
   w.Audio=class{play(){this.onended?.();return Promise.resolve()} pause(){}};
   w.fetch=async (url, opts)=>{
