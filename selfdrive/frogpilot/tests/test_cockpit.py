@@ -1,0 +1,55 @@
+from unittest.mock import patch
+
+from openpilot.selfdrive.frogpilot.diagnostics import cockpit_snapshot
+from openpilot.selfdrive.frogpilot.fleetmanager import helpers
+from openpilot.selfdrive.frogpilot.fleetmanager.fleet_manager import app
+from openpilot.selfdrive.frogpilot.tests.test_ragepilot_fleet import MemoryParams
+
+
+def test_cockpit_controls():
+  saved = MemoryParams({'IsOffroad': True, 'SpeedLimitController': True})
+  with patch.object(helpers, 'params', saved), patch.object(helpers, 'params_memory', MemoryParams()), \
+       patch.object(helpers, 'update_frogpilot_toggles') as update:
+    client = app.test_client()
+    url = '/ragepilot/controls'
+    def save(body):
+      return client.post(url, json=body, headers={'Origin':'http://localhost'})
+
+    before = client.get(url).json
+    assert before['writable'] and before['values']['speed_limit_controller']
+    assert client.post(url, json={'telemetry':False}).status_code == 403
+    for bad in ({'speed_limit_controller': 1}, {'experimental_max_torque': 1500}, {'traffic_mode_entry_time': 45},
+                {'traffic_mode_max_speed_mph': 61}, {'automatic_traffic_mode': 'on'}, {'responsive_takeoff': False, 'telemetry': False}):
+      assert save(bad).status_code == 400
+    update.assert_not_called()
+    assert not save({'speed_limit_controller': False}).json['values']['speed_limit_controller']
+    assert not saved.get_bool('SpeedLimitController')
+    for key, value in [('automatic_traffic_mode', True), ('traffic_mode_entry_time', 2.5), ('traffic_mode_max_speed_mph', 28)]:
+      assert save({key: value}).json['values'][key] == value
+    assert update.call_count == 4
+    assert client.get(url).json['values']['traffic_mode_entry_time'] == 2.5
+    saved.values['IsOffroad'] = False
+    for onroad in (True, False):
+      saved.values['IsOnroad'] = onroad
+      assert not client.get(url).json['writable']
+      assert save({'speed_limit_controller': True}).status_code == 400
+      assert save({'automatic_traffic_mode': False}).status_code == 400
+    assert update.call_count == 4
+
+
+def test_cockpit_readings():
+  sample = dict(speed=18, lane={'left_of_center_m': .07, 'lane_change': 'off'}, cruise_limit_mps=70.83333,
+                radar_leads=[{'slot':1, 'gap':20}], path_evidence={'geometry':'weak_lines'})
+  data = cockpit_snapshot(sample)
+  assert data['cruise'] is None and data['offset'] is None and data['gap'] is None and data['speed'] == 18
+  sample['path_evidence']['geometry'] = 'valid'
+  assert cockpit_snapshot(sample)['offset'] == .07
+  sample['lane']['lane_change'] = 'laneChangeStarting'
+  assert cockpit_snapshot(sample)['offset'] is None
+
+
+def test_ragepilot_routes():
+  client = app.test_client()
+  assert b'cockpit.js' in client.get('/').data
+  assert client.get('/ragepilot/health').status_code == client.get('/toadpilot/health').status_code == 200
+  assert client.get('/ragepilot/trips').status_code == 200

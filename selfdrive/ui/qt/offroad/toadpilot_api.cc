@@ -20,7 +20,7 @@ void ToadPilotApi::request(const QString &path, const QJsonObject &data, bool po
 }
 
 void ToadPilotApi::setDrivingPreference(const QString &key, const QJsonValue &choice, Callback done) {
-  request("/toadpilot/driving-preferences", {{key, choice}}, true, [key, choice, done](const QJsonObject &state, QString error) {
+  request("/ragepilot/driving-preferences", {{key, choice}}, true, [key, choice, done](const QJsonObject &state, QString error) {
     const auto config = state.value("config").toObject();
     bool confirmed = config.contains(key) && config.value(key) == choice;
     if (key == "pickup" && config.value("accel_boost").isBool()) {

@@ -1,0 +1,241 @@
+'use strict';
+(() => {
+  const $ = id => document.getElementById(id);
+  const set = (id, text) => { if ($(id).textContent !== String(text)) $(id).textContent = text; };
+  const fmt = (n, unit='', digits=0) => Number.isFinite(n) ? n.toFixed(digits)+unit : '—';
+  const pct = n => fmt(n, '%');
+  const modelName = id => id === 'toad-macrostiff' ? 'MacroStiff' : (id || '—').replace(/^toad-/,'').replaceAll('-',' ');
+  let api = '/ragepilot', view, override, last, timer, busy = false, writing = false, settings;
+  try { override = localStorage.getItem('ragepilot.units'); } catch {}
+  const metric = () => override ? override==='metric' : Boolean(last?.metric);
+  const point = (fraction, radius) => {
+    const a = (-220 + fraction*260)*Math.PI/180;
+    return [radius*Math.cos(a), radius*Math.sin(a)];
+  };
+  const arc = (value,r) => value > 0 ? 'M'+point(0,r)+' A'+r+' '+r+' 0 '+(value*260>180?1:0)+' 1 '+point(value,r) : '';
+  function scale() {
+    const max = metric() ? 200 : 120;
+    set('unit',metric()?'KM/H':'MPH');
+    setUnitLabel();
+    $('arc').setAttribute('d',arc(1,131));
+    const ticks = [];
+    for (let i=0; i<=60; i++) {
+      const major = i%(metric()?6:5)===0;
+      const v = i/60, [x,y] = point(v,99);
+      ticks.push('<path stroke="'+(major?'#cee8ff':'#59769b')+'" stroke-width="'+(major?2:1)+'" d="M'+point(v,125)+' L'+point(v,major?112:119)+'"/>');
+      if (i%(metric()?6:10)===0) ticks.push('<text text-anchor="middle" dominant-baseline="middle" font-size="12" font-weight="550" fill="#a7bbd6" x="'+x+'" y="'+y+'">'+Math.round(v*max)+'</text>');
+    }
+    $('ticks').innerHTML = ticks.join('');
+  }
+  function setUnitLabel() {
+    $('units').querySelector('span').textContent='Display · '+(metric()?'km/h':'mph');
+  }
+  $('units').onclick = () => {
+    override=metric()?'imperial':'metric';
+    try {localStorage.setItem('ragepilot.units',override);} catch {}
+    scale();
+    render(last);
+  };
+  const plots = [
+    ['CPU temperature','max_cpu_temp_c','°C',100], ['Memory use','memory_percent','%',100],
+    ['CPU load','cpu','%',100], ['Model latency','model_ms',' ms',80],
+    ['Dropped frames','frame_drop_percent','%',100], ['Free storage','free_space_percent','%',100]
+  ];
+  const samples = new Map();
+  for (const [name,key] of plots) {
+    samples.set(key,[]);
+    const card=document.createElement('article');
+    card.className='plot';
+    card.innerHTML='<small>'+name+'</small><b>—</b><svg viewBox="0 0 300 70" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg>';
+    $('graphs').append(card);
+  }
+  let plotted=0;
+  function graph(h) {
+    const at=performance.now();
+    if (at-plotted<950 && h) return;
+    if (!h || at-plotted>5000) samples.forEach(s=>s.length=0);
+    plotted=at;
+    const cpu=h?.cpu_percent?.filter(Number.isFinite) || [];
+    plots.forEach(([,key,unit,limit],i)=>{
+      const value = key==='cpu' && cpu.length ? cpu.reduce((a,b)=>a+b)/cpu.length : h?.[key];
+      const card=$('graphs').children[i], points=samples.get(key);
+      card.querySelector('b').textContent=fmt(value,unit,1);
+      if (Number.isFinite(value)) points.push(value); else points.length=0;
+      if (points.length>60) points.shift();
+      card.querySelector('path').setAttribute('d',points.map((n,j)=>(j?'L':'M')+(300-5*(points.length-j))+' '+(68-66*Math.min(1,Math.max(0,n/limit)))).join(' '));
+    });
+  }
+  function render(h) {
+    const ok=!!h?.fresh, d=ok && h.onroad ? h.cockpit : null;
+    const steering = ['apex','pulse','solo'].includes(d?.mode) ? d.mode[0].toUpperCase()+d.mode.slice(1) : 'Lateral';
+    $('link').dataset.ok=String(ok);
+    set('link',ok?'Connected':h?'Stale data':'Offline');
+    set('road',!ok?'No live data':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
+    document.querySelector('.scene').dataset.running=String(!!d?.lateral);
+    const k=metric()?3.6:2.236936, speed=Number.isFinite(d?.speed)?d.speed*k:NaN;
+    set('speed',fmt(speed));
+    $('fill').setAttribute('d',arc(Math.min(1,speed/(metric()?200:120)),131));
+    set('cruise',Number.isFinite(d?.cruise)?fmt(d.cruise*k):'—');
+    set('left',Number.isFinite(d?.left)?pct(d.left*100):'—'); set('right',Number.isFinite(d?.right)?pct(d.right*100):'—');
+    set('offset',Number.isFinite(d?.offset)?fmt(Math.abs(d.offset)*100,' cm')+(Math.abs(d.offset)<.005?'':d.offset>0?' L':' R'):'—');
+    set('steer',fmt(d?.angle,'°',1)); set('gap',Number.isFinite(d?.gap)?fmt(d.gap*(metric()?1:3.28084),metric()?' m':' ft'):'—');
+    set('accel',fmt(d?.accel,' m/s²',1));
+    set('model',modelName(h?.model)); set('temp',ok?fmt(h.max_cpu_temp_c,'°C'):'—');
+    set('memory',ok?pct(h.memory_percent):'—'); set('free',ok?pct(h.free_space_percent):'—');
+    set('record',!ok?'No live data':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
+    set('assist',!ok?'Waiting for fresh device readings.':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
+    graph(ok?h:null);
+    if (settings) set('lock',settings.writable && ok && !h.onroad?'Offroad · editable':'Read only');
+    for (const b of $('switches').querySelectorAll('button')) b.disabled=writing || !ok || h.onroad || !settings?.writable;
+  }
+  async function read(path, options={}) {
+    const timeout = new AbortController(), handle=setTimeout(()=>timeout.abort(),3500);
+    try {
+      const res=await fetch(path,{cache:'no-store',signal:timeout.signal,...options});
+      if (!res.ok) {
+        const error=new Error((await res.json().catch(()=>null))?.error || 'Device request failed');
+        error.code=res.status;
+        throw error;
+      }
+      return await res.json();
+    } finally { clearTimeout(handle); }
+  }
+  async function get(path) {
+    const prefix=api;
+    try { return await read(prefix+path); }
+    catch (e) {
+      if (e.code!==404 || prefix==='/toadpilot') throw e;
+      api='/toadpilot'; // Compatibility with Fleet Manager until its next restart.
+      return read(api+path);
+    }
+  }
+  async function poll() {
+    clearTimeout(timer);
+    if (document.hidden || busy) return;
+    busy=true;
+    const wasMetric=metric();
+    try {last=await get('/health');} catch {last=null;}
+    if (metric()!==wasMetric) scale();
+    render(last);
+    busy=false;
+    timer=setTimeout(poll,view==='drive' && last?.fresh && last.onroad && last.cockpit ? 200 : 1000);
+  }
+  function clock() { set('clock',new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})); }
+  clock(); setInterval(clock,10000);
+  $('expand').hidden=!document.fullscreenEnabled;
+  $('expand').onclick=async()=>{
+    try {if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen();}
+    catch { $('expand').hidden=true; }
+  };
+  const address=location.hostname;
+  if (address) $('trust').href='http://'+address+':8083/';
+  if (address && location.port==='8082') {
+    const secure=document.createElement('a');
+    secure.href='https://'+address+':8443/hal';
+    secure.innerHTML='<svg><use href="#mic"/></svg>Hal over HTTPS';
+    $('trust').after(secure);
+  }
+  async function trips() {
+    $('history').replaceChildren();
+    set('history-state','Loading recorded segments…');
+    try {
+      const {trips}=await get('/trips');
+      set('history-state',trips.length ? 'Completed local segments · newest first':'No completed segments yet.');
+      $('history').replaceChildren();
+      for (const trip of trips.sort((a,b)=>b.started_at-a.started_at)) {
+        const card=document.createElement('article'); card.className='trip';
+        const label=document.createElement('b'), detail=document.createElement('span'), download=document.createElement('a');
+        label.textContent=new Date(trip.started_at*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+        detail.textContent=modelName(trip.model)+' · '+trip.samples+' samples';
+        download.href=api+'/trips/'+encodeURIComponent(trip.id)+'/download'; download.textContent='Download trace ↓';
+        card.append(label,detail,download); $('history').append(card);
+      }
+    } catch {set('history-state','Trip history unavailable. Open Diagnostics to retry.');}
+  }
+  const fields=[
+    ['speed_limit_controller','Speed Limit Controller','Use detected limits for the cruise target.'],
+    ['automatic_traffic_mode','Automatic Traffic Mode','Switch to traffic behavior at low speeds.'],
+    ['traffic_mode_entry_time','Traffic entry delay','Time before entering traffic mode.',.5,30,.5,'s'],
+    ['traffic_mode_max_speed_mph','Traffic speed threshold','Upper speed for automatic traffic mode.',5,60,1,'mph'],
+    ['improved_stop_and_go','Stop and go','Use the enhanced stop and go behavior.'],
+    ['responsive_takeoff','Responsive takeoff','Respond to a moving lead from a stop.'],
+    ['matched_lead_prediction','Lead prediction','Match the lead vehicle across sensors.'],
+    ['smart_saturation_warning','Steering warning','Warn when steering reaches its limit.'],
+    ['live_steering_delay','Steering delay learning','Estimate steering response during drives.'],
+    ['telemetry','Drive recording','Save local driving traces and cockpit readings.']
+  ];
+  function paintSettings() {
+    $('switches').replaceChildren();
+    set('lock', settings.writable && last?.fresh && !last.onroad?'Offroad · editable':'Read only');
+    for (const [key,name,desc,min,max,step,unit] of fields) {
+      const val=settings.values[key];
+      const row=document.createElement('article'), text=document.createElement('div'), title=document.createElement('b'), note=document.createElement('small');
+      title.textContent=name; note.textContent=desc;
+      text.append(title,note); row.append(text);
+      function action(label,v) {
+        const b=document.createElement('button');
+        b.textContent=label;
+        b.setAttribute('aria-label',name+(unit?' '+label:''));
+        b.onclick=()=>save(key,v,name);
+        return b;
+      }
+      if (val==null) {
+        row.append('Unavailable');
+      } else if (unit) {
+        const controls=document.createElement('div');
+        controls.className='stepper';
+        const n=document.createElement('b'); n.textContent=val+' '+unit;
+        controls.append(action('−',Math.max(min,val-step)),n,action('+',Math.min(max,val+step))); row.append(controls);
+      } else {
+        const b=action(val?'On':'Off',!val);
+        b.setAttribute('role','switch'); b.setAttribute('aria-checked',String(val)); row.append(b);
+      }
+      $('switches').append(row);
+    }
+    render(last);
+  }
+  async function loadSettings() {
+    if (writing) return;
+    settings=null;
+    render(last);
+    try {
+      settings=await read('/ragepilot/controls');
+      set('saved','Saved preferences · changes require offroad mode.');
+    } catch(e) {
+      if (e.code===404) {
+        try {
+          const [state,hal]=await Promise.all([get(''),read('/hal/status')]);
+          settings={values:{...state.config,speed_limit_controller:hal.speed_limit},writable:false};
+          set('saved','Restart RagePilot to enable the new controls. Existing settings are available in Tools.');
+        } catch { settings=null; }
+      } else settings=null;
+    }
+    if (settings) paintSettings();
+    else { $('switches').replaceChildren(); set('lock','Offline'); set('saved','Could not read settings. Reopen Controls to retry.'); }
+  }
+  async function save(key,value,name) {
+    if (writing || !settings?.writable || !last?.fresh || last.onroad || settings.values[key]===value) return;
+    writing=true; render(last); set('saved','Saving '+name+'…');
+    try {
+      settings=await read('/ragepilot/controls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[key]:value})});
+      set('saved',settings.values[key]===value?name+' saved.':'Value did not match. Check the device.');
+    } catch (e) {set('saved',name+' could not be verified. Reopen Controls to refresh.');settings.writable=false;}
+    finally { writing=false; paintSettings(); }
+  }
+  function navigate() {
+    view=location.hash.slice(1);
+    if (!['drive','telemetry','trips','controls','tools'].includes(view)) view='drive';
+    document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!==view);
+    document.querySelectorAll('nav a').forEach(a=>{
+      if(a.hash==='#'+view) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
+    });
+    if (view==='trips') trips();
+    if (view==='controls') loadSettings();
+  }
+  window.addEventListener('hashchange',navigate);
+  document.addEventListener('visibilitychange',()=>{
+    clearTimeout(timer);
+    if (!document.hidden) {last=null;render(null);poll();navigate();}
+  });
+  scale(); navigate(); poll();
+})();

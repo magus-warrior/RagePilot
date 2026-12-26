@@ -181,6 +181,14 @@ Standard and Relaxed also speed up and slow down a little more gently. If you se
 2. Start with a working, compatible device and a backup. Follow the [manual setup guide](docs/RAGEPILOT_SETUP.md). Model files, matching runtimes and the parked diagnostic service require separate setup.
 3. Confirm the detected vehicle and installed model. Open **Driving controls → Steering → Lane confidence** to review the 60–90% threshold. Saved settings carry over on update.
 
+### RagePilot Cockpit
+
+On the same trusted Wi-Fi network, open `http://<comma-ip>:8082/` in a phone browser. The Drive view fits landscape or portrait. Telemetry charts the last minute of device readings. Trips lists completed recording segments. Tools contains vehicle controls, recordings, navigation, phone setup and the display unit selector.
+
+While parked and offroad, open **Controls** to change Speed Limit Controller, Automatic Traffic Mode, entry delay, traffic speed threshold and response preferences. The page shows saved settings. The car and selected configuration determine which features apply. Changing cockpit units affects only that browser. The traffic speed threshold is always in mph.
+
+The display uses the diagnostic recorder’s existing samples. Drive recording must be enabled for live driving measurements. A dash indicates missing or unreliable data. The road illustration is decorative. Only the numeric readings come from telemetry. The older Fleet Manager API paths still work for installed clients.
+
 ### Hal on iPhone and Android
 
 On a private Wi-Fi network, open **Tools → Trust this device** in Fleet Manager. Setup uses the comma’s Wi-Fi IPv4 address on port 8083. The QR code opens the same page on another phone. Hal uses HTTPS on port 8443 at `/hal`. The rest of Fleet Manager, including settings and diagnostics, remains on HTTP port 8082.
@@ -257,7 +265,7 @@ The steering log keeps the most recent centering timer reset in `recovery.last_r
 
 ## Live diagnostics
 
-From the checkout, run `PYTHONPATH=. python3 tools/ragepilot_watch.py --seconds 300 > /tmp/ragepilot-watch.jsonl`. Read that one file for additional analyses. The monitor checks reader capacity before connecting and uses the copy of vehicle state in `frogpilotCarState` with the original timestamp. The steering-delay learner uses that copy too. Opening too many direct `carState` readers can reset subscribers and interrupt calibration and localization. If the monitor reports a full queue, use the existing recordings under `/data/toadpilot/diagnostics/`.
+From the checkout, run `PYTHONPATH=. python3 tools/ragepilot_watch.py --seconds 300 > /tmp/ragepilot-watch.jsonl`. Read that one file for additional analyses. The monitor checks reader capacity before connecting and uses the copy of vehicle state in `frogpilotCarState` with the original timestamp. The steering-delay learner uses that copy too. Opening too many direct `carState` readers can reset subscribers and interrupt calibration and localization. If the monitor reports a full queue, use the existing recordings under `/data/ragepilot/diagnostics/`.
 
 ## Driving icons
 

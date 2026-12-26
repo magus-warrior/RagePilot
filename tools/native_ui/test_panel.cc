@@ -31,7 +31,7 @@ private slots:
           if (line.toLower().startsWith("content-length:")) length = line.mid(15).trimmed().toInt();
         if (buffer->size() < separator + 4 + length) return;
         bool rejected = false;
-        if (buffer->startsWith("POST /toadpilot/driving-preferences ")) {
+        if (buffer->startsWith("POST /ragepilot/driving-preferences ")) {
           posted = QJsonDocument::fromJson(buffer->mid(separator + 4, length)).object();
           rejected = !offroad;
           if (!rejected) {

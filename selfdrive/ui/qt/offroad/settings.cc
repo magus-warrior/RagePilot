@@ -351,7 +351,7 @@ void DevicePanel::reboot() {
     QObject::connect(&poll, &QTimer::timeout, &waiting, [&] {
       if (busy) return;
       busy = true;
-      status.request("/toadpilot/model-reboot", {}, false, [&](const QJsonObject &state, const QString &err) {
+      status.request("/ragepilot/model-reboot", {}, false, [&](const QJsonObject &state, const QString &err) {
         busy = false;
         if (label) label->setText(err.isEmpty() ? state.value("message").toString() : err);
         if (err.isEmpty() && !state.value("pending").toBool()) waiting.accept();
@@ -360,7 +360,7 @@ void DevicePanel::reboot() {
     poll.start(300);
     if (!waiting.exec()) {
       auto *cancel = new ToadPilotApi(this);
-      cancel->request("/toadpilot/model-reboot", {{"cancelDevice", true}}, true,
+      cancel->request("/ragepilot/model-reboot", {{"cancelDevice", true}}, true,
                       [cancel](const QJsonObject &, const QString &) { cancel->deleteLater(); });
     }
   });

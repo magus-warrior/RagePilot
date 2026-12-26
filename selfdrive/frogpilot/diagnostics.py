@@ -7,7 +7,8 @@ import signal
 import time
 import uuid
 
-ROOT = Path('/data/toadpilot/diagnostics')
+# Older installations keep the recorder and model assets in the legacy directory.
+ROOT = Path('/data/ragepilot/diagnostics') if Path('/data/ragepilot').is_dir() else Path('/data/toadpilot/diagnostics')
 MAX_SEGMENT_BYTES = 2 * 1024 * 1024
 MAX_TOTAL_BYTES = 32 * 1024 * 1024
 MAX_SEGMENTS = 24
@@ -417,6 +418,21 @@ def read_trip(trace_id, root=ROOT):
   return dict(id=trace_id, samples=samples[::step])
 
 
+def cockpit_snapshot(sample):
+  """Reuse validated recorder values without opening additional messaging readers."""
+  lead = next((item for item in sample.get('radar_leads') or [] if item['slot'] == 0), {})
+  recovery = sample.get('recovery') or {}
+  lane = sample.get('lane') or {}
+  cruise = sample.get('cruise_limit_mps')
+  geometry = sample.get('path_evidence') or {}
+  return dict(speed=sample.get('speed'), angle=sample.get('steering_angle_deg'), accel=sample.get('accel'),
+              cruise=cruise if cruise is not None and 0 < cruise <= 145 / 3.6 + .001 else None,
+              lateral=sample.get('lat_active'), longitudinal=sample.get('long_active'),
+              left=lane.get('left_prob'), right=lane.get('right_prob'),
+              offset=lane.get('left_of_center_m') if geometry.get('geometry') == 'valid' and lane.get('lane_change') == 'off' else None,
+              gap=lead.get('gap'), mode=recovery.get('mode') if (recovery.get('age_s') or 0) < 1 else None)
+
+
 def main():
   from cereal import messaging
   from openpilot.common.params import Params
@@ -446,6 +462,7 @@ def main():
   tick = 0
   recording_enabled = True
   previous_fault = ''
+  health = {}
   try:
     while not stopped:
       start = time.monotonic()
@@ -454,9 +471,10 @@ def main():
       required = ['frogpilotCarState', 'carControl', 'carOutput', 'controlsState', 'modelV2', 'longitudinalPlan']
       cs = diagnostic_car_state(sm)
       healthy = sm.all_checks(required) and cs is not None
-      if tick % 5 == 0 or not onroad:
+      if tick % 5 == 0 or not onroad or not health.get("onroad"):
         recording_enabled = read_ragepilot_config(params).telemetry
       error = None
+      sample = None
       now = time.monotonic()
       junction_inputs_valid = (onroad and healthy and 0 <= now-sm.logMonoTime['frogpilotCarState']*1e-9 <= .25 and
                                cs.canValid and not cs.standstill and 5. <= cs.vEgo <= 45. and position(sm, now) is not None)
@@ -499,7 +517,7 @@ def main():
           if recorder.file:
             recorder.file.close()
             recorder.file = None
-      if tick % 5 == 0 or not onroad:
+      if tick % 5 == 0 or not onroad or not health.get("onroad"):
         ds = sm['deviceState']
         health = dict(published_at_unix=time.time(), onroad=onroad, recording=bool(recorder.file and healthy),
           recording_enabled=recording_enabled,
@@ -523,7 +541,14 @@ def main():
         vehicle_health = health['services'].pop('frogpilotCarState')
         health['services']['carState'] = dict(alive=vehicle_health['alive'] and cs is not None,
                                                valid=vehicle_health['valid'] and cs is not None)
-        params_memory.put(HEALTH_KEY, json.dumps(health, allow_nan=False))
+        health['metric'] = params.get_bool('IsMetric')
+      # Only the small display snapshot needs the recorder's full cadence.
+      health['cockpit'] = (cockpit_snapshot(sample) if sample and cs.canValid and
+                           all(0 <= now - sm.logMonoTime[k] * 1e-9 <= .25 for k in required) else None)
+      health['published_at_unix'] = time.time()
+      health['recording'] = bool(recorder.file and healthy)
+      health['error'] = error
+      params_memory.put(HEALTH_KEY, json.dumps(health, allow_nan=False))
       tick += 1
       deadline = start + (.2 if onroad else 1.)
       window = None

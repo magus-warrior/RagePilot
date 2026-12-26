@@ -195,7 +195,7 @@ FrogPilotModelPanel::FrogPilotModelPanel(FrogPilotSettingsWindow *parent) : Frog
       selectModelBtn->setObjectName("installedModelSelector");
       QObject::connect(selectModelBtn, &ButtonControl::clicked, [this]() {
         if (rebootPending) {
-          modelApi.request("/toadpilot/model-reboot", {{"cancel", true}}, true, [this](const QJsonObject &, const QString &error) {
+          modelApi.request("/ragepilot/model-reboot", {{"cancel", true}}, true, [this](const QJsonObject &, const QString &error) {
             if (!error.isEmpty() && isVisible()) ConfirmationDialog::alert(error, this);
             refreshModelReboot();
           });
@@ -351,7 +351,7 @@ void FrogPilotModelPanel::loadInstalledModels(bool choose) {
   if (modelRequestPending) return;
   modelRequestPending = true;
   selectModelBtn->setEnabled(false);
-  modelApi.request("/toadpilot/models", {}, false, [this, choose](const QJsonObject &data, const QString &error) {
+  modelApi.request("/ragepilot/models", {}, false, [this, choose](const QJsonObject &data, const QString &error) {
     modelRequestPending = false;
     const bool offroad = data.value("environment").toObject().value("offroad_confirmed").toBool();
     if (qEnvironmentVariableIsSet("ABRASAX_UI_PREVIEW")) fprintf(stderr, "models response choose=%d offroad=%d visible=%d error=%s\n", choose, offroad, isVisible(), qPrintable(error));
@@ -392,7 +392,7 @@ void FrogPilotModelPanel::queueModelReboot(const QString &id, const QString &nam
   if (!confirmGatedReboot(this, tr("Reboot with %1?").arg(name))) return;
   modelRequestPending = true;
   selectModelBtn->setEnabled(false);
-  modelApi.request("/toadpilot/model-reboot", {{"model", id}}, true, [this](const QJsonObject &state, const QString &error) {
+  modelApi.request("/ragepilot/model-reboot", {{"model", id}}, true, [this](const QJsonObject &state, const QString &error) {
     modelRequestPending = false;
     if (!error.isEmpty() && isVisible()) ConfirmationDialog::alert(error, this);
     rebootPending = state.value("pending").toBool();
@@ -403,7 +403,7 @@ void FrogPilotModelPanel::queueModelReboot(const QString &id, const QString &nam
 void FrogPilotModelPanel::refreshModelReboot() {
   if (rebootStatusPending) return;
   rebootStatusPending = true;
-  modelApi.request("/toadpilot/model-reboot", {}, false, [this](const QJsonObject &state, const QString &error) {
+  modelApi.request("/ragepilot/model-reboot", {}, false, [this](const QJsonObject &state, const QString &error) {
     rebootStatusPending = false;
     if (!error.isEmpty()) return;
     const bool wasPending = rebootPending;

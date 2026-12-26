@@ -37,14 +37,14 @@
   }
 </style>
   <title>RAGE PILOT · {% block title %}{% endblock %}</title>
-  <link rel="stylesheet" href="/static/toad-neon.css?v=rage-pilot-2">
+  <link rel="stylesheet" href="/static/toad-neon.css?v=rage-pilot-3">
 </head>
 <body>
   <nav class="navbar navbar-fixed-top navbar-expand-xl navbar-dark bg-dark">
     <div class="container">
       <a href="/" class="navbar-brand mb-0 h1">
         <span class="abrasax-emblem" aria-hidden="true"></span>
-        <span class="rage-wordmark"><strong>RAGE</strong> PILOT<small>by Abrasax Technologies</small></span>
+        <span class="rage-wordmark"><strong>RAGE</strong> PILOT<small>Abrasax</small></span>
       </a>
       <button type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" class="navbar-toggler" aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
         <span class="navbar-toggler-icon"></span>
@@ -79,7 +79,7 @@
   <main class="container-fluid p-7 text-center"> {% block main %}{% endblock %} </main>
   {% block unformated %}{% endblock %}
 
-  <button class="uk-button uk-button-default uk-margin-small-right" onclick="toggleDarkMode()">Toggle Rainbow / Light</button>
+  <button class="uk-button uk-button-default uk-margin-small-right" onclick="toggleDarkMode()">Dark / Light</button>
 
   <script>
     function setCookie(name, value, days) {

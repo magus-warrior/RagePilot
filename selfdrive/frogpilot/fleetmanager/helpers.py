@@ -912,6 +912,37 @@ TOOLS_DRIVING_SETTINGS = {
   "telemetry": "Controller diagnostics",
 }
 
+COCKPIT_FIELDS = ("automatic_traffic_mode", "traffic_mode_entry_time", "traffic_mode_max_speed_mph",
+                   "responsive_takeoff", "improved_stop_and_go", "matched_lead_prediction",
+                   "smart_saturation_warning", "live_steering_delay", "telemetry")
+
+
+def cockpit_controls(change=None):
+  # Serialize against the existing settings editor. Never accept a whole
+  # browser-side config snapshot that could overwrite unrelated changes.
+  with _ragepilot_config_lock:
+    config = read_ragepilot_config(params)
+    if change is not None:
+      _require_ragepilot_offroad()
+      if not isinstance(change, dict) or len(change) != 1:
+        raise ValueError("Choose one control.")
+      key, value = next(iter(change.items()))
+      if key == "speed_limit_controller" and type(value) is bool:
+        _require_ragepilot_offroad()
+        params.put_bool("SpeedLimitController", value)
+        update_frogpilot_toggles()
+      elif key in COCKPIT_FIELDS:
+        updated = normalize_ragepilot_config(change, base=config, partial=True)
+        _require_ragepilot_offroad()
+        _save_ragepilot_config(asdict(updated))
+      else:
+        raise ValueError("Unknown control or invalid value.")
+      config = read_ragepilot_config(params)
+    values = {key: getattr(config, key) for key in COCKPIT_FIELDS}
+    values["speed_limit_controller"] = params.get_bool("SpeedLimitController")
+    return {"values": values, "writable": _get_ragepilot_road_state()["offroad_confirmed"]}
+
+
 def tools_driving_settings():
   config = read_ragepilot_config(params)
   return [(key, label, getattr(config, key)) for key, label in TOOLS_DRIVING_SETTINGS.items()]

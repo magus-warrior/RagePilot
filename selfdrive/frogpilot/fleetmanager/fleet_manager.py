@@ -45,7 +45,7 @@ register_hal(app, lambda: fleet._get_ragepilot_road_state()['offroad_confirmed']
 
 @app.route("/")
 def home_page():
-  return render_template("index.html")
+  return Response(render_template("index.html"), headers={"Cache-Control": "no-store"})
 
 @app.errorhandler(500)
 def internal_error(exception):
@@ -389,8 +389,27 @@ def get_toggle_values_route():
   toggle_values = fleet.get_all_toggle_values()
   return jsonify(toggle_values)
 
+@app.route('/ragepilot/controls', methods=['GET', 'POST'])
+def cockpit_controls_route():
+  change = None
+  if request.method == 'POST':
+    if request.headers.get('Origin') != request.host_url.rstrip('/') or not request.is_json:
+      return jsonify(error='Use the local RagePilot page.'), 403
+    change = request.get_json(silent=True)
+    if change is None:
+      return jsonify(error='Choose one control.'), 400
+  try:
+    response = jsonify(fleet.cockpit_controls(change))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+  except ValueError as exc:
+    return jsonify(error=str(exc)), 400
+
+
 @app.route("/toadpilot/driving-preferences", methods=["POST"])
+@app.route("/ragepilot/driving-preferences", methods=["POST"])
 @app.route("/toadpilot", methods=['GET', 'POST'])
+@app.route("/ragepilot", methods=['GET', 'POST'])
 def ragepilot_route():
   try:
     if request.method == 'GET':
@@ -413,6 +432,7 @@ def ragepilot_route():
 
 
 @app.route('/toadpilot/models', methods=['GET', 'POST'])
+@app.route('/ragepilot/models', methods=['GET', 'POST'])
 def ragepilot_models_route():
   try:
     state = fleet.set_ragepilot_model(request.get_json(silent=True)) if request.method == 'POST' else fleet.get_ragepilot_models()
@@ -424,6 +444,7 @@ def ragepilot_models_route():
 
 
 @app.route('/toadpilot/health')
+@app.route('/ragepilot/health')
 def ragepilot_health_route():
   import time
   from openpilot.selfdrive.frogpilot.diagnostics import HEALTH_KEY
@@ -442,6 +463,7 @@ def diagnostics_page():
 
 
 @app.route('/toadpilot/model-reboot', methods=['GET', 'POST'])
+@app.route('/ragepilot/model-reboot', methods=['GET', 'POST'])
 def model_reboot_route():
   from openpilot.selfdrive.frogpilot.model_reboot import coordinator
   control = coordinator()
@@ -468,6 +490,7 @@ def model_reboot_route():
 
 
 @app.route('/toadpilot/trips')
+@app.route('/ragepilot/trips')
 def ragepilot_trips_route():
   from openpilot.selfdrive.frogpilot.diagnostics import list_trips
   response = jsonify(trips=list_trips())
@@ -476,6 +499,7 @@ def ragepilot_trips_route():
 
 
 @app.route('/toadpilot/trips/<trace_id>/download')
+@app.route('/ragepilot/trips/<trace_id>/download')
 def ragepilot_trip_download(trace_id):
   import re
   from openpilot.selfdrive.frogpilot.diagnostics import ROOT
@@ -485,6 +509,7 @@ def ragepilot_trip_download(trace_id):
 
 
 @app.route('/toadpilot/trips/<trace_id>')
+@app.route('/ragepilot/trips/<trace_id>')
 def ragepilot_trip_route(trace_id):
   from openpilot.selfdrive.frogpilot.diagnostics import read_trip
   try:
@@ -515,6 +540,7 @@ def start_accel_ramp_route():
 
 
 @app.route("/toadpilot/reset_tune", methods=['POST'])
+@app.route("/ragepilot/reset_tune", methods=['POST'])
 def reset_ragepilot_tune_route():
   try:
     request_data = request.get_json(silent=True)

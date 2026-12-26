@@ -1,17 +1,119 @@
-{% extends "layout.html" %}
-
-{% block title %}
-    Home
-{% endblock %}
-
-{% block main %}
-    <br>
-    <h1>Fleet Manager</h1>
-    <p><a href='/tools'>RAGE PILOT driving settings</a> · <a href='/vehicle-controls'>Vehicle controls</a> · <a href='/diagnostics'>Trip diagnostics</a></p>
-    <br>
-    <a href='/footage'>View Dashcam Footage</a><br>
-    <br><a href='/preserved'>Access Preserved Footage</a><br>
-    <br><a href='/screenrecords'>View Screen Recordings</a><br>
-    <br><a href='/error_logs'>Access Error Logs</a><br>
-    <br><a href='/about'>About Fleet Manager</a><br>
-{% endblock %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080c16">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>RagePilot · Abrasax</title>
+<link rel="icon" href="/static/abrasax.svg">
+<link rel="stylesheet" href="/static/cockpit.css">
+<script src="/static/cockpit.js" defer></script>
+</head>
+<body>
+<header>
+  <a href="#drive" class="brand" aria-label="RagePilot home">
+    <svg viewBox="0 0 80 42" aria-hidden="true"><defs><linearGradient id="prism"><stop stop-color="#aa81ff"/><stop offset=".27" stop-color="#58eaff"/><stop offset=".53" stop-color="#9fffc4"/><stop offset=".76" stop-color="#ffd06f"/><stop offset="1" stop-color="#ff679f"/></linearGradient></defs>
+    <path d="M3 36 40 4 77 36H58L40 20 22 36Z" fill="none" stroke="url(#prism)" stroke-width="3.5" stroke-linejoin="round"/><path d="m31 36 9-8 9 8-9 4Z" fill="#6de6ff"/></svg>
+    <span>RAGE<b>PILOT</b><small>ABRASAX</small></span>
+  </a>
+  <span class="link" id="link" role="status">Connecting</span>
+  <time id="clock"></time>
+  <button id="expand" aria-label="Full screen" title="Full screen"><svg><use href="#full"/></svg></button>
+</header>
+<main>
+<section id="drive" class="view">
+  <div class="cluster">
+    <article class="gauge">
+      <svg viewBox="-140 -140 280 280" aria-hidden="true">
+        <defs><linearGradient id="dialColor"><stop stop-color="#52e5ff"/><stop offset=".5" stop-color="#538dff"/><stop offset="1" stop-color="#ad8aff"/></linearGradient></defs>
+        <path id="arc" fill="none" stroke="url(#dialColor)" stroke-width="3" stroke-linecap="round"/>
+        <g id="ticks"></g>
+        <path id="fill" fill="none" stroke="#75f3ff" stroke-linecap="round" stroke-width="8"/>
+      </svg>
+      <div class="readout"><strong id="speed">—</strong><span id="unit">MPH</span></div>
+      <div class="cruise"><svg><use href="#dial"/></svg> Cruise <b id="cruise">—</b></div>
+    </article>
+    <article class="scene">
+      <div class="mode"><i></i><span id="road">Waiting for device</span></div>
+      <div class="road-art" aria-hidden="true"></div>
+      <div class="lane"><div>Left line <b id="left">—</b></div><div>Offset <b id="offset">—</b></div><div>Right line <b id="right">—</b></div></div>
+    </article>
+    <article class="signals">
+      <div><svg><use href="#wheel"/></svg><span>Steering<b id="steer">—</b></span></div>
+      <div><svg><use href="#icon-gap"/></svg><span>Lead gap<b id="gap">—</b></span></div>
+      <div><svg><use href="#pulse"/></svg><span>Acceleration<b id="accel">—</b></span></div>
+    </article>
+  </div>
+  <div class="strip">
+    <div><svg><use href="#chip"/></svg><span>Model<b id="model">—</b></span></div>
+    <div><svg><use href="#icon-temp"/></svg><span>CPU temp<b id="temp">—</b></span></div>
+    <div><svg><use href="#icon-memory"/></svg><span>Memory<b id="memory">—</b></span></div>
+    <div><svg><use href="#disk"/></svg><span>Free space<b id="free">—</b></span></div>
+  </div>
+</section>
+<section id="telemetry" class="view" hidden>
+  <div class="title"><h1>Telemetry</h1><span id="record"></span></div>
+  <div id="graphs"></div>
+  <p id="assist"></p>
+</section>
+<section id="trips" class="view" hidden>
+  <div class="title"><h1>Trip history</h1><a href="/diagnostics">Diagnostics ↗</a></div>
+  <p id="history-state" role="status"></p><div id="history"></div>
+</section>
+<section id="controls" class="view" hidden>
+  <div class="title"><h1>Driving controls</h1><span id="lock"></span></div>
+  <p id="saved" role="status">Reading saved settings…</p>
+  <div id="switches"></div>
+</section>
+<section id="tools" class="view" hidden>
+  <div class="title"><h1>Workspace</h1><span>RagePilot</span></div>
+  <div class="tools">
+    <a href="/tools#driving-settings"><svg><use href="#sliders"/></svg>Driving settings</a>
+    <a href="/vehicle-controls"><svg><use href="#car"/></svg>Vehicle controls</a>
+    <a href="/addr_input"><svg><use href="#nav"/></svg>Navigation</a>
+    <a href="/diagnostics"><svg><use href="#pulse"/></svg>Diagnostics</a>
+    <a href="/tools"><svg><use href="#tools-icon"/></svg>All settings</a>
+    <a id="trust" href="/hal"><svg><use href="#phone"/></svg>Phone setup</a>
+    <a href="/footage"><svg><use href="#camera"/></svg>Dashcam</a>
+    <a href="/preserved"><svg><use href="#bookmark"/></svg>Saved footage</a>
+    <a href="/screenrecords"><svg><use href="#screen"/></svg>Screen recordings</a>
+    <a href="/error_logs"><svg><use href="#log"/></svg>Error logs</a>
+    <a href="/about"><svg><use href="#info"/></svg>About RagePilot</a>
+    <button id="units"><svg><use href="#dial"/></svg><span>Display units</span></button>
+  </div>
+</section>
+<noscript>Enable JavaScript for live readings. <a href="/tools">Tools</a> · <a href="/diagnostics">Diagnostics</a></noscript>
+</main>
+<nav aria-label="Workspace">
+<a href="#drive" aria-current="page"><svg><use href="#dial"/></svg>Drive</a>
+<a href="#telemetry"><svg><use href="#pulse"/></svg>Telemetry</a>
+<a href="#trips"><svg><use href="#trips-icon"/></svg>Trips</a>
+<a href="#controls"><svg><use href="#sliders"/></svg>Controls</a>
+<a href="#tools"><svg><use href="#tools-icon"/></svg>Tools</a>
+<a id="hal" href="/hal"><svg><use href="#mic"/></svg>Hey Hal</a>
+</nav>
+<svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true">
+<symbol id="full" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4"/></symbol>
+<symbol id="dial" viewBox="0 0 24 24"><path d="M4 19a10 10 0 1 1 16 0ZM12 14l5-6M5 12h1m6-7v1m6 6h1"/><circle cx="12" cy="14" r="1.5"/></symbol>
+<symbol id="wheel" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/><path d="M3 10h6m6 0h6m-9 5v7M3 13q6 0 7 8m11-8q-6 0-7 8"/></symbol>
+<symbol id="icon-gap" viewBox="0 0 24 24"><path d="M4 13V9l2-5h12l2 5v4ZM4 9h16M4 17h16M4 21h16"/></symbol>
+<symbol id="pulse" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+<symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+<symbol id="icon-temp" viewBox="0 0 24 24"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 17V8m6-2h2m-2 4h2"/></symbol>
+<symbol id="icon-memory" viewBox="0 0 24 24"><path d="M2 6h20v11H2zM6 10v3m4-3v3m4-3v3m4-3v3M6 17v2m4-2v2m4-2v2m4-2v2"/></symbol>
+<symbol id="disk" viewBox="0 0 24 24"><path d="M3 14l3-9h12l3 9M6 16h2"/><rect x="3" y="13" width="18" height="7" rx="2"/></symbol>
+<symbol id="trips-icon" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h8a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h8"/></symbol>
+<symbol id="tools-icon" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-4 0h8"/></symbol>
+<symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h8m5 0h5M3 17h4m5 0h9"/><circle cx="14" cy="7" r="2.5"/><circle cx="10" cy="17" r="2.5"/></symbol>
+<symbol id="nav" viewBox="0 0 24 24"><path d="M12 2 3 21l9-5 9 5Z"/></symbol>
+<symbol id="car" viewBox="0 0 24 24"><path d="M3 18V10l3-5h12l3 5v8ZM3 10h18M6 14h2m8 0h2M5 18v2m14-2v2"/></symbol>
+<symbol id="phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></symbol>
+<symbol id="camera" viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3"/></symbol>
+<symbol id="bookmark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4Z"/></symbol>
+<symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="14" rx="3"/><path d="M7 21h10"/></symbol>
+<symbol id="log" viewBox="0 0 24 24"><path d="M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h4"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-5m0-4v1"/></symbol>
+</svg>
+</body></html>

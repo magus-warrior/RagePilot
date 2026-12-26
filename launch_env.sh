@@ -7,6 +7,11 @@ if [ -f /TICI ] && [ -f /data/ragepilot-lite ]; then
   export DISABLE_DRIVER=1
 fi
 
+# Keep existing installations and maintenance scripts on one data tree.
+if [ -d /data/toadpilot ] && [ ! -e /data/ragepilot ] && [ ! -L /data/ragepilot ]; then
+  ln -s /data/toadpilot /data/ragepilot
+fi
+
 export OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1
 export NUMEXPR_NUM_THREADS=1

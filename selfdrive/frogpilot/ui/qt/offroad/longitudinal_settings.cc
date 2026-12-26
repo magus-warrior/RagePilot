@@ -734,7 +734,7 @@ void FrogPilotLongitudinalPanel::refreshDrivingPreferences() {
   setPreferenceButtonsEnabled(false);
   preferenceStatus->setEnabled(false);
   preferenceStatus->setText(tr("Loading…"));
-  drivingApi.request("/toadpilot", {}, false, [this](const QJsonObject &state, const QString &error) {
+  drivingApi.request("/ragepilot", {}, false, [this](const QJsonObject &state, const QString &error) {
     showDrivingPreferences(state, error);
   });
 }
