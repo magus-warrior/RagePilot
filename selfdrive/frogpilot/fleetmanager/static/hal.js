@@ -5,6 +5,11 @@
     const setup = document.createElement('a');
     setup.href = 'http://' + location.hostname + ':8083/';
     setup.textContent = 'Set up trusted HTTPS for iPhone or Android';
+    const https = document.createElement('a');
+    https.href = 'https://' + location.hostname + ':8443/hal';
+    https.textContent = 'Already set up? Open Hal over HTTPS';
+    https.style.cssText = 'display:block;text-align:center;padding:12px 0';
+    el('state').after(https);
     setup.style.cssText = 'display:block;text-align:center;padding:12px 0';
     el('state').after(setup);
   }
@@ -12,7 +17,30 @@
   const synth = window.speechSynthesis;
   const options = {langs: ['en-US'], processLocally: true};
   let mode = '', mic, pending, timer, restart, generation = 0, sequence = 0, speaking = false;
-  const supported = window.isSecureContext && Recognition && 'processLocally' in Recognition.prototype;
+  const canRecognize = window.isSecureContext && typeof Recognition === 'function';
+  const local = canRecognize && 'processLocally' in Recognition.prototype;
+  let browserSpeech = false;
+  const supported = () => canRecognize && (local || browserSpeech);
+  if (canRecognize) {
+    const choice = document.createElement('label');
+    choice.className = 'switch';
+    choice.textContent = 'Use browser speech';
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox';
+    toggle.id = 'browser-speech';
+    toggle.autocomplete = 'off';
+    toggle.setAttribute('role','switch');
+    toggle.setAttribute('aria-describedby','speech-privacy');
+    const note = document.createElement('small');
+    note.id = 'speech-privacy';
+    note.textContent = 'Optional. Your browser may send audio to its speech service, including speech before “Hey Hal” while hands-free is on.';
+    choice.append(toggle);
+    el('state').after(choice, note);
+    toggle.onchange = () => {
+      browserSpeech = toggle.checked;
+      stop();
+    };
+  }
   const recordings = new Map([
     ['Open driving settings on this phone? Confirm or cancel.', 'settings'],
     ['Open trip diagnostics on this phone? Confirm or cancel.', 'diagnostics'],
@@ -41,11 +69,15 @@
   }
   el('mix').onchange = () => audioMode(speaking ? 'transient' : mode ? 'ambient' : null);
   function idle() {
-    el('state').textContent = supported ? 'Microphone off' : window.isSecureContext
-      ? 'Local speech recognition unavailable. Use your keyboard or a shortcut.'
-      : 'HTTP blocks hands-free listening. You can still ask questions and open settings.';
-    el('wake').disabled = !supported;
-    el('talk').textContent = supported ? 'Tap to talk' : 'Type or dictate a question';
+    el('state').textContent = !window.isSecureContext
+      ? (location.protocol === 'https:' ? 'This browser does not trust the connection. Check the certificate.'
+        : 'HTTP blocks hands-free listening. Open Hal over HTTPS.')
+      : !canRecognize ? 'This browser has no speech API. Open in Safari or Chrome, or use keyboard dictation.'
+      : browserSpeech ? 'Browser speech selected · Microphone off'
+      : local ? 'On-device speech · Microphone off'
+      : 'On-device speech unavailable. Turn on Use browser speech below or use keyboard dictation.';
+    el('wake').disabled = !canRecognize;
+    el('talk').textContent = supported() ? 'Tap to talk' : 'Type or dictate a question';
     el('wake').checked = false;
     el('talk').classList.remove('active');
     document.body.classList.remove('listening');
@@ -56,7 +88,7 @@
     const old = mic;
     mic = null;
     document.body.classList.remove('listening');
-    if (old) old.abort();
+    if (old) { try { old.abort(); } catch { /* Already stopped. */ } }
   }
   // Share an allowlisted page ID only. Neither speech nor arbitrary commands
   // leave the phone. A missing dashboard never prevents local cancellation.
@@ -215,8 +247,17 @@
   }
   function listen() {
     if (!mode || speaking || document.hidden || mic) return;
-    const r = mic = new Recognition();
-    r.lang='en-US'; r.processLocally=true; r.interimResults=false; r.continuous=false;
+    let r;
+    try {
+      r = mic = new Recognition();
+      r.lang='en-US';
+      if (!browserSpeech) {
+        r.processLocally=true;
+        if (r.processLocally!==true) throw Error();
+      }
+      r.interimResults=false;
+      r.continuous=false;
+    } catch { stop(); el('state').textContent='Cannot initialize speech recognition in this browser.'; return; }
     r.onresult = e => {
       if (mic!==r || !e.results[0].isFinal) return;
       pause();
@@ -230,15 +271,21 @@
     r.onerror = e => {
       if (mic!==r || e.error==='no-speech') return;
       stop();
-      el('state').textContent='Local listening stopped. Check permissions and language support.';
+      const errors = {
+        'not-allowed':'Microphone blocked. Allow microphone access for this site and browser in phone settings.',
+        'service-not-allowed':'Speech recognition blocked. Check browser and phone speech permissions.',
+        'audio-capture':'Microphone unavailable. Close other recording apps and try again.',
+        'language-not-supported': browserSpeech ? 'English recognition unavailable in this browser.' : 'Local English unavailable. Try Use browser speech.',
+        'network':'Speech service unreachable. Check your phone’s internet connection.'
+      };
+      el('state').textContent=errors[e.error] || 'Listening stopped ('+e.error+'). Tap to retry.';
     };
     try {
-      if (r.processLocally!==true) throw Error();
       audioMode('ambient');
       r.start();
       document.body.classList.add('listening');
       el('state').textContent = pending ? 'Say confirm or cancel' : mode==='wake' ? 'Listening for “Hey Hal”' : 'Listening…';
-    } catch { stop(); el('state').textContent='Could not start local recognition.'; }
+    } catch { stop(); el('state').textContent='Could not start recognition. Check microphone access.'; }
   }
   async function start(next) {
     if (mode) return stop();
@@ -250,7 +297,7 @@
     el('wake').checked=next==='wake';
     el('wake').disabled=next==='once';
     try {
-      if (Recognition.available) {
+      if (!browserSpeech && Recognition.available) {
         const state=await Recognition.available(options);
         if (id!==generation) return;
         if (state==='downloadable' && Recognition.install && window.confirm('Download the English speech pack to this phone?')) {
@@ -259,7 +306,7 @@
       }
       if (generation===id) listen();
     } catch {
-      if (generation===id) { stop(); el('state').textContent='Local English recognition unavailable. Use text instead.'; }
+      if (generation===id) { stop(); el('state').textContent='Local English unavailable. Turn on Use browser speech or use keyboard dictation.'; }
     }
   }
   el('words').setAttribute('enterkeyhint','send');
@@ -267,8 +314,15 @@
     el('words').focus();
     el('state').textContent = 'Type or tap the microphone on your keyboard, then tap Send.';
   }
-  el('talk').onclick=()=>supported ? start('once') : keyboard();
-  el('wake').onchange=()=>supported && el('wake').checked ? start('wake') : stop();
+  el('talk').onclick=()=>supported() ? start('once') : keyboard();
+  el('wake').onchange=()=>{
+    if (!canRecognize || !el('wake').checked) return stop();
+    if (!supported()) {
+      if (!window.confirm('Use browser speech for hands-free listening? Your browser may send audio to its speech service, including conversations before “Hey Hal”.')) return stop();
+      el('browser-speech').checked = browserSpeech = true;
+    }
+    start('wake');
+  };
   el('yes').onclick=()=>confirm(true);
   el('no').onclick=()=>{ clearQuestion(); reply('Cancelled.'); };
   el('ask').onsubmit=e=>{ e.preventDefault(); ask(el('words').value); el('words').value=''; };

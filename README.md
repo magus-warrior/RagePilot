@@ -193,7 +193,7 @@ openssl x509 -in /data/ragepilot-hal/authority.pem -noout -fingerprint -sha256
 
 A trusted root can authorize other websites. Skip installation if you cannot verify it. Never share either PEM file in `/data/ragepilot-hal`. Both contain private keys. Remove the root from each phone if the unit is sold, lost, reset or compromised. Only the public certificate is served for download.
 
-The Hal service starts on TICI with a private IPv4 address on wlan0. It reissues the server certificate under the same root when the address changes or expiry approaches. Reopen setup at the new address or reserve an address on your router. The certificate does not grant microphone permission or add local speech recognition to a browser. Use keyboard dictation when hands-free listening is unavailable.
+The Hal service starts on TICI with a private IPv4 address on wlan0. It reissues the server certificate under the same root when the address changes or expiry approaches. Reopen setup at the new address or reserve an address on your router. The certificate does not grant microphone permission or add local speech recognition to a browser. If local recognition is unavailable, **Use browser speech** lets you opt into your browser’s speech service for this page. It may send audio for remote processing, including speech before the wake phrase. Keyboard dictation is also available.
 
 ## Models
 

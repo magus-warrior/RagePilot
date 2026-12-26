@@ -35,7 +35,56 @@ async function httpPhone() {
   assert.deepEqual(messages[1],{id:messages[0].id,clear:true});
   dom.window.close();
 }
+async function phoneSpeech(hasLocal) {
+  const dom = new JSDOM(html,{url:'https://192.0.2.1:8443/hal',runScripts:'outside-only',pretendToBeVisual:true});
+  const w=dom.window, el=id=>w.document.getElementById(id);
+  w.isSecureContext=true;
+  let active=null;
+  w.confirm=()=>false;
+  w.webkitSpeechRecognition=class {
+    static async available(){return 'unavailable'}
+    start(){active=this}
+    abort(){active=null}
+  };
+  if (hasLocal) w.webkitSpeechRecognition.prototype.processLocally=false;
+  w.Audio=class {pause(){}};
+  w.eval(js);
+  el('spoken').checked=false;
+  el('wake').click();
+  await wait(5);
+  assert.equal(active,null);
+  assert.equal(el('wake').checked,false);
+  assert.match(el('state').textContent,/Use browser speech/);
+  el('browser-speech').click();
+  assert.equal(active,null);
+  assert.equal(el('wake').disabled,false);
+  el('wake').click();
+  assert.ok(active);
+  assert.equal(el('wake').checked,true);
+  active.onresult({results:[{isFinal:true,0:{transcript:'Hey Hal open settings'}}]});
+  assert.equal(el('pending').hidden,false);
+  await wait(300);
+  assert.ok(active);
+  active.onerror({error:'not-allowed'});
+  assert.match(el('state').textContent,/Microphone blocked/);
+  assert.equal(el('wake').checked,false);
+  el('wake').click();
+  el('browser-speech').click();
+  assert.equal(active,null);
+  assert.equal(el('wake').checked,false);
+  if (!hasLocal) {
+    w.confirm=()=>true;
+    el('wake').click();
+    assert.equal(el('browser-speech').checked,true);
+    assert.ok(active);
+    el('wake').click();
+    assert.equal(active,null);
+  }
+  dom.window.close();
+}
 async function run() {
+  await phoneSpeech(false);
+  await phoneSpeech(true);
   await httpPhone();
   const dom = new JSDOM(html,{url:'https://car.test/hal',runScripts:'outside-only',pretendToBeVisual:true});
   const w=dom.window, el=id=>w.document.getElementById(id);
