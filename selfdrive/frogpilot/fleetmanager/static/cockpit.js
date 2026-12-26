@@ -4,7 +4,8 @@
   const set = (id, text) => { if ($(id).textContent !== String(text)) $(id).textContent = text; };
   const fmt = (n, unit='', digits=0) => Number.isFinite(n) ? n.toFixed(digits)+unit : '—';
   const pct = n => fmt(n, '%');
-  const modelName = id => id === 'toad-macrostiff' ? 'MacroStiff' : (id || '—').replace(/^toad-/,'').replaceAll('-',' ');
+  const names=new Map([['toad-macrostiff','MacroStiff']]);
+  const modelName = id => names.get(id) || (id || '—').replace(/^toad-/,'').replaceAll('-',' ');
   let api = '/ragepilot', view, override, last, timer, busy = false, writing = false, settings;
   try { override = localStorage.getItem('ragepilot.units'); } catch {}
   const metric = () => override ? override==='metric' : Boolean(last?.metric);
@@ -80,8 +81,8 @@
     set('offset',Number.isFinite(d?.offset)?fmt(Math.abs(d.offset)*100,' cm')+(Math.abs(d.offset)<.005?'':d.offset>0?' L':' R'):'—');
     set('steer',fmt(d?.angle,'°',1)); set('gap',Number.isFinite(d?.gap)?fmt(d.gap*(metric()?1:3.28084),metric()?' m':' ft'):'—');
     set('accel',fmt(d?.accel,' m/s²',1));
-    set('model',modelName(h?.model)); set('temp',ok?fmt(h.max_cpu_temp_c,'°C'):'—');
-    set('memory',ok?pct(h.memory_percent):'—'); set('free',ok?pct(h.free_space_percent):'—');
+    updateModel(); recommend(); set('temp',ok?fmt(h.max_cpu_temp_c,'°C'):'—');
+    set('memory',ok?pct(h.memory_percent):'—'); storage(h);
     set('record',!ok?'No live data':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
     set('assist',!ok?'Waiting for fresh device readings.':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
     graph(ok?h:null);
@@ -135,6 +136,134 @@
     secure.innerHTML='<svg><use href="#mic"/></svg>Hal over HTTPS';
     $('trust').after(secure);
   }
+  function preference(key) {
+    try {return localStorage.getItem('ragepilot.'+key)==='1';} catch {return false;}
+  }
+  function remember(key,value) {
+    try {localStorage.setItem('ragepilot.'+key,value?'1':'0');} catch {}
+  }
+  let gb=preference('gb');
+  function storage(h) {
+    const bytes=h?.free_space_bytes;
+    set('free',!h?.fresh?'—':gb?fmt(Number.isFinite(bytes)?bytes/1e9:null,' GB',1):pct(h.free_space_percent));
+    $('free-tile').setAttribute('aria-pressed',String(gb));
+  }
+  $('free-tile').onclick=()=>{gb=!gb;remember('gb',gb);storage(last);};
+
+  const https=location.protocol==='https:';
+  const fleet=https && location.port==='8443'?'http://'+address+':8082':'';
+  if (fleet) for (const a of document.querySelectorAll('.tools a[href^="/"]')) a.href=fleet+a.getAttribute('href');
+  $('setup-link').href=$('trust').href;
+  $('secure-link').href='https://'+address+':8443/';
+  $('insecure').hidden=https;
+  $('secure').hidden=!https;
+  let installed=matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  let dismissed=preference('hideInstall'), promptEvent;
+  function recommend() {
+    $('install').hidden=!!installed || dismissed || !last?.fresh || last.onroad!==false;
+    $('install-tools').hidden=!!installed;
+    $('native-install').hidden=!promptEvent;
+  }
+  $('install').onclick=$('install-tools').onclick=()=>$('install-info').showModal();
+  $('close-install').onclick=()=>$('install-info').close();
+  $('dismiss').onclick=()=>{
+    dismissed=true;remember('hideInstall',true);recommend();$('install-info').close();
+  };
+  window.addEventListener('beforeinstallprompt',event=>{
+    event.preventDefault();promptEvent=event;recommend();
+  });
+  $('native-install').onclick=async()=>{
+    const event=promptEvent;
+    promptEvent=null;recommend();
+    try {await event.prompt();} catch {} // Manual steps remain available.
+  };
+  window.addEventListener('appinstalled',()=>{
+    installed=true;recommend();$('install-info').close();
+  });
+  if (https && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
+
+  const picker=$('picker'), rebootPath='/ragepilot/model-reboot';
+  let catalog, choice, pending=false, checking=false, retry;
+  function updateModel() {
+    set('model',pending?'Pending…':modelName(last?.model));
+    $('reboot').disabled=checking || !last?.fresh;
+    if (choice) set('gate',last?.fresh && last.reboot_hint || 'Waiting for fresh device data');
+  }
+  function panel(message,mode) {
+    set('picker-state',message);
+    $('catalog').hidden=mode!=='list';
+    $('warning').hidden=$('back').hidden=$('reboot').hidden=mode!=='confirm';
+    $('cancel-reboot').hidden=mode!=='pending';
+    picker.scrollTop=0;
+  }
+  function listModels(message) {
+    choice=null;
+    const list=$('catalog');
+    list.replaceChildren();
+    for (const item of catalog.models.filter(m=>m.installed)) {
+      const button=document.createElement('button'), tag=document.createElement('small');
+      button.textContent=item.name;
+      if (item.id===catalog.selected) {
+        button.className='selected';
+        button.disabled=!catalog.randomizer;
+        tag.textContent='Selected';
+      } else tag.textContent=item.generation;
+      button.append(tag);
+      button.onclick=()=>{
+        choice=item.id;
+        panel('Reboot with '+item.name+'?', 'confirm');
+        updateModel();
+        $('back').focus({preventScroll:true});
+      };
+      list.append(button);
+    }
+    panel(message || (list.childElementCount?'Choose an installed model to review the reboot checks.':'No installed models available.'),'list');
+  }
+  async function checkReboot(body) {
+    if (checking) return;
+    clearTimeout(retry);
+    checking=true;
+    choice=null;
+    if (body) panel('Sending request…');
+    try {
+      const state=await read(rebootPath,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+      pending=state.pending;
+      if (pending || state.state==='rebooting') {
+        const target=state.model?modelName(state.model):'Device reboot';
+        panel(target+' · '+state.message,pending && state.model?'pending':null);
+      } else if (picker.open) listModels(state.message);
+    } catch (error) {
+      panel(error.code===400?error.message:'Request status unknown. Reopen Model to check.');
+      if (body) pending=true; // Reconcile via GET only. Never retry a write.
+    } finally {
+      checking=false;
+      updateModel();
+      if (pending) retry=setTimeout(()=>checkReboot(),1000);
+    }
+  }
+  $('model-tile').onclick=async()=>{
+    if (checking) {picker.showModal();return;}
+    picker.showModal();
+    panel('Reading installed models…');
+    clearTimeout(retry);
+    checking=true;
+    try {
+      catalog=await read('/ragepilot/models');
+      for (const item of catalog.models) names.set(item.id,item.name);
+    } catch {
+      panel('Models unavailable. Reopen Model to retry.');
+      checking=false;
+      if (pending) retry=setTimeout(()=>checkReboot(),1000);
+      return;
+    }
+    checking=false;
+    await checkReboot();
+  };
+  $('close-picker').onclick=()=>picker.close();
+  $('back').onclick=()=>listModels();
+  $('reboot').onclick=()=>{if (choice && last?.fresh) checkReboot({model:choice});};
+  $('cancel-reboot').onclick=()=>checkReboot({cancel:true});
+
   async function trips() {
     $('history').replaceChildren();
     set('history-state','Loading recorded segments…');
@@ -147,7 +276,7 @@
         const label=document.createElement('b'), detail=document.createElement('span'), download=document.createElement('a');
         label.textContent=new Date(trip.started_at*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
         detail.textContent=modelName(trip.model)+' · '+trip.samples+' samples';
-        download.href=api+'/trips/'+encodeURIComponent(trip.id)+'/download'; download.textContent='Download trace ↓';
+        download.href=fleet+api+'/trips/'+encodeURIComponent(trip.id)+'/download'; download.textContent='Download trace ↓';
         card.append(label,detail,download); $('history').append(card);
       }
     } catch {set('history-state','Trip history unavailable. Open Diagnostics to retry.');}

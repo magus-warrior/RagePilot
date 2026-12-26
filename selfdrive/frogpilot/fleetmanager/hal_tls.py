@@ -1,4 +1,4 @@
-"""Wi-Fi only phone setup and HTTPS for Hal. No Fleet Manager admin routes."""
+"""Wi-Fi phone setup and HTTPS for Hal and the allowlisted cockpit routes."""
 from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address, IPv4Network
 import os
@@ -96,7 +96,7 @@ def setup_app(address, cert):
   def setup():
     return Response(render_template('hal_setup.html', address=address, size=size+8, pixels=pixels,
                                     digest=cert.fingerprint(hashes.SHA256()).hex(':').upper()),
-                    headers={'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"})
+                    headers={'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"})
 
   @app.get('/RagePilot-Hal.cer')
   def download():
@@ -118,9 +118,43 @@ def voice_app(address):
   @app.after_request
   def headers(response):
     response.headers['Permissions-Policy'] = 'microphone=(self), camera=()'
-    response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; object-src 'none'"
+    response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; object-src 'none'"
     response.headers['Cache-Control'] = 'no-store'
     return response
+
+  @app.get('/')
+  def cockpit():
+    return render_template('index.html')
+
+  @app.get('/sw.js')
+  def worker():
+    return app.send_static_file('cockpit-sw.js')
+
+  @app.get('/ragepilot/health')
+  @app.get('/ragepilot/models')
+  @app.get('/ragepilot/trips')
+  @app.route('/ragepilot/controls', methods=['GET', 'POST'])
+  @app.route('/ragepilot/model-reboot', methods=['GET', 'POST'])
+  def cockpit_data():
+    # Preserve the existing Fleet Manager as the sole settings/reboot owner.
+    # No passthrough of arbitrary paths, user headers or device reboot requests.
+    data = None
+    if request.method == 'POST':
+      if request.headers.get('Origin') != f'https://{address}:8443' or not request.is_json:
+        abort(403)
+      data = request.get_json(silent=True)
+      if not isinstance(data, dict) or len(data) != 1:
+        abort(400)
+      if request.path.endswith('/model-reboot') and not (isinstance(data.get('model'), str) or data.get('cancel') is True):
+        abort(400)
+    with requests.Session() as session:
+      session.trust_env = False
+      try:
+        result = session.request(request.method, 'http://127.0.0.1:8082' + request.path,
+                                 json=data, headers={'Origin': 'http://127.0.0.1:8082'}, timeout=3, allow_redirects=False)
+      except requests.RequestException:
+        abort(503)
+    return Response(result.content, status=result.status_code, mimetype='application/json')
 
   @app.get('/hal')
   def hal():

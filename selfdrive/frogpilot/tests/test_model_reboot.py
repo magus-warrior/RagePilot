@@ -192,6 +192,7 @@ def test_http_request_only_queues_and_get_is_read_only():
        patch('threading.Thread.start') as start:
     client = app.test_client()
     assert client.get('/toadpilot/model-reboot').json['state'] == 'idle'
+    assert client.post('/ragepilot/model-reboot', json={'model': 'new'}, headers={'Origin': 'https://example.com'}).status_code == 403
     start.assert_not_called()
     assert client.post('/toadpilot/model-reboot', json={'model': 'unknown'}).status_code == 400
     response = client.post('/toadpilot/model-reboot', json={'model': 'new'})

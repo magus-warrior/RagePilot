@@ -439,6 +439,8 @@ def main():
   from openpilot.selfdrive.frogpilot.navigation.junctions import Junctions, position
   from openpilot.selfdrive.frogpilot.frogpilot_variables import params_memory
   from openpilot.selfdrive.frogpilot.ragepilot import read_ragepilot_config
+  from openpilot.selfdrive.frogpilot.model_reboot import disengagement_snapshot
+  from openpilot.system.loggerd.config import get_available_bytes
   sm = messaging.SubMaster(['deviceState', 'carControl', 'carOutput', 'controlsState',
                             'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates', 'radarState',
                             'navInstruction', 'liveLocationKalman', 'userFlag'], frequency=5)
@@ -542,6 +544,9 @@ def main():
         health['services']['carState'] = dict(alive=vehicle_health['alive'] and cs is not None,
                                                valid=vehicle_health['valid'] and cs is not None)
         health['metric'] = params.get_bool('IsMetric')
+        health['free_space_bytes'] = get_available_bytes()
+        # Advisory only. The reboot coordinator independently checks every condition.
+        health['reboot_hint'] = disengagement_snapshot(sm, time.monotonic(), params)[1]
       # Only the small display snapshot needs the recorder's full cadence.
       health['cockpit'] = (cockpit_snapshot(sample) if sample and cs.canValid and
                            all(0 <= now - sm.logMonoTime[k] * 1e-9 <= .25 for k in required) else None)

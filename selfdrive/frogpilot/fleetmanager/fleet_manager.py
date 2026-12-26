@@ -466,6 +466,8 @@ def diagnostics_page():
 @app.route('/ragepilot/model-reboot', methods=['GET', 'POST'])
 def model_reboot_route():
   from openpilot.selfdrive.frogpilot.model_reboot import coordinator
+  if request.method == 'POST' and 'Origin' in request.headers and request.headers['Origin'] != request.host_url.rstrip('/'):
+    return jsonify(error='Invalid origin.'), 403
   control = coordinator()
   try:
     if request.method == 'GET':

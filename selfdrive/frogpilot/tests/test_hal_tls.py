@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timedelta, timezone
 from ipaddress import IPv4Address
 from unittest.mock import patch
@@ -53,3 +54,35 @@ def test_phone_routes():
     assert post().json['active']
     assert post(clear=True).json['active']
     assert relay.call_count == 3
+
+
+def test_secure_cockpit():
+  client = voice_app(ADDRESS).test_client()
+  def get(path):
+    return client.get(path, base_url=BASE)
+
+  assert b'cockpit.webmanifest' in get('/').data
+  assert get('/sw.js').status_code == 200
+  manifest = json.loads(get('/static/cockpit.webmanifest').data)
+  assert manifest['display'] == 'standalone' and manifest['start_url'] == '/'
+  for icon in manifest['icons']:
+    assert get(icon['src']).data.startswith(b'\x89PNG')
+  assert get('/reboot_device').status_code == 404
+  url = '/ragepilot/model-reboot'
+  with patch('requests.Session.request') as relay:
+    def post(body, origin=BASE):
+      return client.post(url, base_url=BASE, json=body, headers={'Origin': origin})
+
+    assert post({'model': 'new'}, 'https://example.com').status_code == 403
+    assert client.post('/ragepilot/models', base_url=BASE, json={'model': 'new'}).status_code == 405
+    for body in ({'cancelDevice': True}, {'cancel': False}, {'model': 'new', 'cancel': True}):
+      assert post(body).status_code == 400
+    relay.assert_not_called()
+    relay.return_value.status_code = 200
+    relay.return_value.content = b'{"pending":true}'
+    assert post({'model': 'new'}).json['pending']
+    assert relay.call_args.args == ('POST', 'http://127.0.0.1:8082' + url)
+    assert relay.call_args.kwargs['json'] == {'model': 'new'}
+    assert post({'cancel': True}).status_code == 200
+    for path in ('health', 'models', 'controls', 'model-reboot', 'trips'):
+      assert get('/ragepilot/' + path).status_code == 200

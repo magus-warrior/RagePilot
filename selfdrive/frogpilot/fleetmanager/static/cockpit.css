@@ -6,7 +6,7 @@ a,button{font:inherit;color:inherit;text-decoration:none;border:none;background:
 button:focus-visible,a:focus-visible{outline:2px solid var(--ice);outline-offset:2px}
 svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
 .defs{position:absolute;width:0;height:0}
-header,nav,.brand,.link,.mode,.cruise,.title,.tools>*,nav a,.strip>div,.signals>div{display:flex;align-items:center}
+header,nav,.brand,.link,.mode,.cruise,.title,.tools>*,nav a,.strip>:is(div,button),.signals>div{display:flex;align-items:center}
 header{height:var(--top);gap:clamp(10px,2vw,28px)}
 .brand{margin-right:auto;gap:11px;font-weight:850;font-size:clamp(17px,2vw,24px);letter-spacing:.035em;line-height:1}
 .brand svg{width:2.5em;height:auto;stroke:none;filter:drop-shadow(0 0 11px #72ceff3b)}
@@ -40,13 +40,13 @@ time{font-size:16px;font-weight:600}
 .lane>div:first-child b{color:var(--ice)}.lane>div:last-child b{color:var(--violet)}
 .signals{display:grid;align-content:space-evenly;height:88%;padding:0 12%;border-left:1px solid #91a7d022;z-index:1}
 .strip{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr;align-items:center}
-.strip>div,.signals>div{gap:clamp(8px,1.3vw,22px);color:var(--muted);min-width:0;font-size:clamp(12px,1.3vw,18px)}
-.strip>div{padding:0 12%;border-left:1px solid var(--line)}.strip>div:first-child{border:0}
+.strip>:is(div,button),.signals>div{gap:clamp(8px,1.3vw,22px);color:var(--muted);min-width:0;font-size:clamp(12px,1.3vw,18px)}
+.strip>:is(div,button){padding:0 12%;border-left:1px solid var(--line)}.strip>:is(div,button):first-child{border:0}
 .strip span,.signals span{min-width:0}
 .strip b,.signals b{display:block;color:#f3f8ff;margin-top:5px;font-size:clamp(16px,1.95vw,29px);font-weight:600;line-height:1.12;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .signals b{font-size:clamp(21px,2.55vw,37px)}
 .strip svg,.signals svg,.tools svg{color:var(--ice);width:clamp(21px,2.3vw,34px);height:auto;aspect-ratio:1}
-.strip>div:nth-child(even) svg,.signals>div:nth-child(2) svg,.tools>*:nth-child(3n+2) svg{color:var(--violet)}
+.strip>:is(div,button):nth-child(even) svg,.signals>div:nth-child(2) svg,.tools>*:nth-child(3n+2) svg{color:var(--violet)}
 nav{height:var(--bottom);gap:6px;justify-content:center}
 nav a{justify-content:center;gap:10px;padding:0 16px;height:65%;border:1px solid transparent;border-radius:16px;color:var(--muted);font-weight:580;font-size:clamp(14px,1.45vw,19px);flex:1}
 nav a[aria-current],nav a:hover,.tools>*:hover,#expand:hover{background:#123049;border-color:#235976;color:#95f5ff}
@@ -69,7 +69,7 @@ nav a[aria-current],nav a:hover,.tools>*:hover,#expand:hover{background:#123049;
  nav a{height:44px;gap:7px;padding:0 8px;border-radius:12px}nav svg{width:20px}
  #expand{padding:5px}header{font-size:14px}.mode{top:4%}.lane{bottom:3%}
  .signals{height:98%}.signals b,.strip b,.lane b{margin-top:1px;font-size:16px}
- .signals{padding:0 7%}.strip>div{padding:0 8%}
+ .signals{padding:0 7%}.strip>:is(div,button){padding:0 8%}
  .tools>*{padding:13px;font-size:14px}.tools,#graphs,#history{gap:8px}
  .title{margin:0 0 9px}.plot{padding:10px}.plot b{margin:2px 0}.plot svg{height:30px}
 }
@@ -82,7 +82,7 @@ nav a[aria-current],nav a:hover,.tools>*:hover,#expand:hover{background:#123049;
  .signals b{font-size:18px;margin-top:2px}.signals svg{width:19px}
  .scene{grid-row:2;grid-column:1/3;width:100%;border-top:1px solid #829cd424}
  .road-art{inset:3% -2% 12%}.lane{bottom:4%}.mode{top:5%}
- .strip{grid-template-columns:1.2fr 1fr}.strip>div{padding:0 8%}.strip>div:nth-child(odd){border:0}.strip b{font-size:16px;margin-top:2px}
+ .strip{grid-template-columns:1.2fr 1fr}.strip>:is(div,button){padding:0 8%}.strip>:is(div,button):nth-child(odd){border:0}.strip b{font-size:16px;margin-top:2px}
  nav{gap:3px}nav a{flex-direction:column;padding:0;gap:5px;min-width:0;font-size:11px;height:56px;border-radius:12px}nav svg{width:21px;height:21px}
  #history{grid-template-columns:1fr}.tools,#graphs{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
  .tools>*{gap:10px;font-size:14px;min-height:72px;padding:11px}.plot{padding:12px}
@@ -100,3 +100,28 @@ nav a[aria-current],nav a:hover,.tools>*:hover,#expand:hover{background:#123049;
 #saved{margin:0 0 13px;font-size:14px}
 @media(max-width:950px){#switches article{padding:12px;font-size:14px}#switches small{font-size:12px}nav a{padding:0 6px}}
 @media(max-width:700px){#switches{grid-template-columns:1fr}nav a{padding:0 2px;font-size:10px}}
+
+.strip button{height:100%;min-height:44px;text-align:left;justify-content:flex-start;border-radius:14px}
+.strip button:hover,.strip button:active{background:#142640}
+.strip button span{flex:1;white-space:nowrap}
+.strip button span:before{float:right;content:"↕";color:var(--ice);margin-left:2px}
+#model-tile span:before{content:"⌄"}
+#install{border:1px solid #37657a;color:var(--ice);border-radius:12px;font-size:13px;font-weight:650;min-height:36px;padding:0 11px}
+dialog{background:#10192b;color:#edf5ff;border:1px solid #39506e;border-radius:22px;width:min(94vw,510px);padding:20px;max-height:92dvh;overflow:auto}
+dialog::backdrop{background:#030815d9}
+dialog h2{font-size:21px;margin:0;color:white}
+dialog .title{margin:0}
+dialog p{line-height:1.45}
+dialog button,dialog a{display:block;min-height:44px;padding:12px;border:1px solid #354661;border-radius:12px;background:#1b2943;color:white;font:inherit;text-decoration:none}
+dialog .title button{font-size:23px;line-height:1;width:44px;padding:0}
+dialog .actions{display:flex;gap:10px;flex-wrap:wrap}
+#catalog{display:grid;gap:7px}
+#catalog button{text-align:left;display:flex;align-items:center;justify-content:space-between;gap:12px}
+#catalog button.selected,#secure-link,#reboot,#native-install{background:#72e9ff;color:#041729;font-weight:650}
+#catalog small{opacity:.85}
+#gate,#cancel-reboot{color:#ffd18a}
+#dismiss{margin-top:16px;background:none;color:var(--muted);border:0}
+dialog button:disabled:not(.selected){opacity:.55}
+@media(max-width:520px){header{gap:7px}#install{font-size:12px;padding:0 7px}.brand{font-size:15px}.brand svg{width:30px}.link{font-size:11px;gap:4px}#expand{padding:4px}.strip button span:before{float:none;display:none}}
+@media(max-width:365px){header:has(#install:not([hidden])) #expand{display:none}}
+@media(max-height:510px){dialog{padding:12px 16px;font-size:14px;width:min(94vw,590px)}dialog p{margin:9px 0;line-height:1.32}}

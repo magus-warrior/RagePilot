@@ -185,13 +185,17 @@ Standard and Relaxed also speed up and slow down a little more gently. If you se
 
 On the same trusted Wi-Fi network, open `http://<comma-ip>:8082/` in a phone browser. The Drive view fits landscape or portrait. Telemetry charts the last minute of device readings. Trips lists completed recording segments. Tools contains vehicle controls, recordings, navigation, phone setup and the display unit selector.
 
+Tap **Free space** to switch between percent and decimal GB. Tap **Model** to review installed models and reboot warnings. Confirmation queues the same gated reboot as the device picker. Reopen Model to cancel a pending request. Without fresh vehicle and control data the request expires after two minutes.
+
+Choose **Install app** while offroad or **Tools → Install RagePilot**. Complete phone setup below and open the trusted cockpit at `https://<comma-ip>:8443/`. Follow the iPhone or Android steps there. The app needs a live connection. If the IP address changes, reopen setup and install from the new address.
+
 While parked and offroad, open **Controls** to change Speed Limit Controller, Automatic Traffic Mode, entry delay, traffic speed threshold and response preferences. The page shows saved settings. The car and selected configuration determine which features apply. Changing cockpit units affects only that browser. The traffic speed threshold is always in mph.
 
 The display uses the diagnostic recorder’s existing samples. Drive recording must be enabled for live driving measurements. A dash indicates missing or unreliable data. The road illustration is decorative. Only the numeric readings come from telemetry. The older Fleet Manager API paths still work for installed clients.
 
 ### Hal on iPhone and Android
 
-On a private Wi-Fi network, open **Tools → Trust this device** in Fleet Manager. Setup uses the comma’s Wi-Fi IPv4 address on port 8083. The QR code opens the same page on another phone. Hal uses HTTPS on port 8443 at `/hal`. The rest of Fleet Manager, including settings and diagnostics, remains on HTTP port 8082.
+On a private Wi-Fi network, open **Tools → Trust this device** in Fleet Manager. Setup uses the comma’s Wi-Fi IPv4 address on port 8083. The QR code opens the same page on another phone. Hal uses HTTPS on port 8443 at `/hal`. Other Fleet Manager pages, including diagnostics, remain on HTTP port 8082.
 
 **Check the certificate before trusting it.** The setup page uses HTTP. Independently compare the downloaded certificate’s SHA-256 fingerprint with the output from a trusted device terminal.
 
