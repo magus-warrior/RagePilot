@@ -193,13 +193,15 @@
     const localVoice = () => {
       if (sequence !== id || done || attempted) return;
       attempted = true;
-      const voice = synth?.getVoices().find(v => v.localService && /^en/i.test(v.lang));
-      if (!voice) return finish();
-      const speech = new SpeechSynthesisUtterance(text);
-      speech.voice = voice;
-      speech.lang = voice.lang;
-      speech.onend = speech.onerror = finish;
-      try { synth.speak(speech); } catch { finish(); }
+      try {
+        const voice = synth?.getVoices().find(v => v.localService && /^en/i.test(v.lang));
+        if (!voice) return finish();
+        const speech = new SpeechSynthesisUtterance(text);
+        speech.voice = voice;
+        speech.lang = voice.lang;
+        speech.onend = speech.onerror = finish;
+        synth.speak(speech);
+      } catch { finish(); }
     };
     const clip = recordings.get(text);
     if (!clip) return localVoice();

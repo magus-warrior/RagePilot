@@ -212,6 +212,13 @@ async function repeatCommands() {
   say('Hey Hal model');
   await wait(5);
   assert.equal(requests,7);
+  utterance.onend();
+  await wait(300);
+  w.speechSynthesis.getVoices=()=>{throw Error('audio session unavailable')};
+  say('Hey Hal model');
+  await wait(300);
+  assert.equal(requests,8);
+  assert.ok(active);
   el('wake').click();
   utterance.onend();
   assert.equal(active,null);
