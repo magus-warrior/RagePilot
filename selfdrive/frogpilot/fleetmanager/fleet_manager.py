@@ -40,7 +40,7 @@ from openpilot.selfdrive.navd.helpers import DIRECTIONS_DIR
 app = Flask(__name__)
 from openpilot.selfdrive.frogpilot.window_control.web import register as register_vehicle_controls
 register_vehicle_controls(app)
-from openpilot.selfdrive.frogpilot.fleetmanager.hal import register as register_hal
+from openpilot.selfdrive.frogpilot.fleetmanager.hal import cruise_units, register as register_hal
 register_hal(app, lambda: fleet._get_ragepilot_road_state()['offroad_confirmed'])
 
 @app.route("/")
@@ -310,7 +310,7 @@ def find_previewgif(file_path):
 
 @app.get('/hal')
 def hal_page():
-  response = Response(render_template('hal.html'))
+  response = Response(render_template('hal.html', cruise_units=cruise_units()))
   response.headers['Cache-Control'] = 'no-store'
   response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; object-src 'none'"
   response.headers['Permissions-Policy'] = 'microphone=(self), camera=()'

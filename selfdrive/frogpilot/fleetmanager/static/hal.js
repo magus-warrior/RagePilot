@@ -239,6 +239,29 @@
       timer = setTimeout(() => { clearQuestion(); reply('Request expired.'); }, 8000);
     });
   }
+  // Read back the requested value locally. Never leave a pending action
+  // that could be mistaken for a confirmed change to the car.
+  function cruiseRequest(raw) {
+    const phrase = raw.toLowerCase().trim().replace(/^hey hall?[, ]+/, '').replace(/[.!?]$/, '').trim();
+    const match = phrase.match(/^set (?:the )?cruise(?: control)?(?: speed)?(?: to| at)? (.+)$/);
+    if (!match) return null;
+    const parts = match[1].match(/^(.+?)(?: *(mph|miles per hour|km\/h|kph|kilometers per hour))?$/);
+    const unit = parts[2] ? (/^m/.test(parts[2]) ? 'mph' : 'km/h') : document.body.dataset.cruiseUnits;
+    const number = parts[1].trim();
+    const small = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+    const tens = 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+    const words = number.split(/[ -]/);
+    let speed = /^\d{1,3}$/.test(number) ? Number(number) : small.indexOf(number);
+    if (words.length <= 2 && tens.indexOf(words[0]) >= 2) {
+      const ones = words.length === 1 ? 0 : small.indexOf(words[1]);
+      if (ones >= 0 && ones < 10) speed = 10*tens.indexOf(words[0]) + ones;
+    }
+    if (speed < 0) return 'Say one whole cruise speed and its units. No change made.';
+    if (!['mph','km/h'].includes(unit)) return 'Specify miles per hour or kilometers per hour. No change made.';
+    const kph = unit==='mph' ? speed*1.609344 : speed;
+    if (kph<8 || kph>145) return 'That speed is outside the cruise range. No change made.';
+    return 'I heard '+speed+' '+unit+'. Cruise is unchanged. Use the steering wheel controls.';
+  }
   async function ask(raw, voice=false) {
     let q = raw.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/ +/g,' ').trim();
     const wake = /^hey hall?(?: |$)/;
@@ -273,6 +296,8 @@
     clearQuestion();
     const id = ++sequence;
     if (speaking) { speaking=false; silence(); audioMode(mode ? 'ambient' : null); }
+    const cruise = cruiseRequest(raw);
+    if (cruise) return reply(cruise);
     if (/^(open|show) (the )?(driving )?settings$/.test(q)) return propose('driving settings','/tools#driving-settings');
     if (/^(open|show) (trip )?diagnostics$/.test(q)) return propose('trip diagnostics','/diagnostics');
     if (/^(open|show) tools$/.test(q)) return propose('tools','/tools');

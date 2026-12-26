@@ -17,7 +17,7 @@ import psutil
 import requests
 from werkzeug.serving import make_server
 
-from openpilot.selfdrive.frogpilot.fleetmanager.hal import PAGES
+from openpilot.selfdrive.frogpilot.fleetmanager.hal import PAGES, cruise_units
 from openpilot.third_party.qrcode.qrcodegen import QrCode
 
 STORE = Path('/data/ragepilot-hal')
@@ -124,7 +124,7 @@ def voice_app(address):
 
   @app.get('/hal')
   def hal():
-    return render_template('hal.html')
+    return render_template('hal.html', cruise_units=cruise_units())
 
   @app.get('/tools')
   @app.get('/diagnostics')

@@ -38,3 +38,8 @@ def register(app, offroad):
       if local and type(data.get('answer')) is bool and pending.get('answer') is None:
         pending['answer'] = data['answer']
       return jsonify(active=True, answer=pending.get('answer'))
+
+
+def cruise_units():
+  from openpilot.common.params import Params
+  return {b'0': 'mph', b'1': 'km/h'}.get(Params().get('IsMetric'), '')

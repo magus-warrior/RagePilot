@@ -251,9 +251,19 @@ async function run() {
   say('open settings');
   await wait(300);
   assert.equal(el('pending').hidden,true);
+  w.document.body.dataset.cruiseUnits='mph';
   say('Hey Hal set cruise to 50');
   await wait(300);
-  assert.match(el('reply').textContent,/No change/);
+  assert.match(el('reply').textContent,/50 mph.*unchanged/);
+  assert.equal(el('pending').hidden,true);
+  say('Hey Hal, set cruise to fifty.');
+  assert.match(el('reply').textContent,/50 mph.*unchanged/);
+  say('Hey Hal set cruise to fifty-five kilometers per hour');
+  assert.match(el('reply').textContent,/55 km\/h.*unchanged/);
+  for (const invalid of ['-50','5.0','50 or 60','150','0']) {
+    say('Hey Hal set cruise to '+invalid);
+    assert.match(el('reply').textContent,/No change/);
+  }
   assert.equal(calls.length,1);
   say('Hey Hal open diagnostics');
   await wait(300);
