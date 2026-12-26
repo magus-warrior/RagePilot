@@ -19,6 +19,7 @@ from cereal import log
 from openpilot.common.realtime import DT_DMON, DT_HW
 from openpilot.selfdrive.car.toyota.carcontroller import LOCK_CMD
 from openpilot.system.hardware import HARDWARE
+from openpilot.system.hardware.ragepilot import LITE
 from openpilot.system.manager.process_config import managed_processes
 from panda import Panda
 
@@ -143,7 +144,10 @@ def is_url_pingable(url, timeout=10):
   return False
 
 def lock_doors(lock_doors_timer, sm):
-  wait_for_no_driver(sm, lock_doors_timer)
+  if LITE:  # Cannot establish that the driver has left.
+    return
+  if not wait_for_no_driver(sm, lock_doors_timer):
+    return
 
   if not any(ps.ignitionLine or ps.ignitionCan for ps in sm["pandaStates"] if ps.pandaType != log.PandaState.PandaType.unknown):
     panda = Panda()
@@ -152,10 +156,13 @@ def lock_doors(lock_doors_timer, sm):
     panda.send_heartbeat()
 
 def restart_processes(sm):
+  if LITE:
+    return
   while running_threads.get("lock_doors", threading.Thread()).is_alive():
     time.sleep(1)
 
-  wait_for_no_driver(sm)
+  if not wait_for_no_driver(sm):
+    return
 
   if not any(ps.ignitionLine or ps.ignitionCan for ps in sm["pandaStates"] if ps.pandaType != log.PandaState.PandaType.unknown):
     for name in ["mapd", "ui"]:
@@ -248,8 +255,13 @@ def wait_for_no_driver(sm, time_threshold=60):
     sm.update()
 
   params.put_bool("IsDriverViewEnabled", True)
+  deadline = time.monotonic() + 15
 
-  while not any(proc.name == "dmonitoringd" and proc.running for proc in sm["managerState"].processes):
+  while not (any(proc.name == "dmonitoringd" and proc.running for proc in sm["managerState"].processes)
+             and sm.all_checks(["driverMonitoringState"])):
+    if time.monotonic() >= deadline:
+      params.remove("IsDriverViewEnabled")
+      return False
     time.sleep(DT_HW)
 
     sm.update()
@@ -264,7 +276,10 @@ def wait_for_no_driver(sm, time_threshold=60):
       params.remove("IsDriverViewEnabled")
       return
 
-    if sm["driverMonitoringState"].faceDetected or not sm.alive["driverMonitoringState"]:
+    if not sm.all_checks(["driverMonitoringState"]):
+      params.remove("IsDriverViewEnabled")
+      return False
+    if sm["driverMonitoringState"].faceDetected:
       start_time = time.monotonic()
 
     time.sleep(DT_DMON)
@@ -272,3 +287,4 @@ def wait_for_no_driver(sm, time_threshold=60):
     sm.update()
 
   params.remove("IsDriverViewEnabled")
+  return True

@@ -1,5 +1,12 @@
 #!/usr/bin/bash
 
+# Only explicitly configured Lite devices lack both the cabin camera and audio.
+export RAGEPILOT_HARDWARE=standard
+if [ -f /TICI ] && [ -f /data/ragepilot-lite ]; then
+  export RAGEPILOT_HARDWARE=lite
+  export DISABLE_DRIVER=1
+fi
+
 export OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1
 export NUMEXPR_NUM_THREADS=1

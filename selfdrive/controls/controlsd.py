@@ -39,7 +39,7 @@ from openpilot.selfdrive.toad_modeld.single_line_clearance import clear_junction
 from openpilot.selfdrive.toad_modeld.path_recovery import (LANE_CONFIDENCE_KEY, ModelPathRecovery, PathRecovery, confidence_percent,
                                                           recovery_enabled, recovery_inputs_valid)
 
-from openpilot.system.hardware import HARDWARE
+from openpilot.system.hardware.ragepilot import CABIN_SERVICES, STANDARD, missing_hardware_processes
 
 from openpilot.selfdrive.frogpilot.controls.lib.frogpilot_acceleration import get_max_allowed_accel
 from openpilot.selfdrive.frogpilot.frogpilot_variables import ERROR_LOGS_PATH, get_frogpilot_toggles, params_memory
@@ -163,8 +163,9 @@ class Controls:
     self.car_state_sock = messaging.sub_sock('carState', timeout=20)
 
     ignore = self.sensor_packets + ['testJoystick']
-    if True:
-      ignore += ['driverCameraState', 'managerState', 'driverMonitoringState']
+    self.require_hardware = STANDARD and not (SIMULATION or REPLAY or self.CP.notCar)
+    optional_services = [] if self.require_hardware else CABIN_SERVICES + ['managerState']
+    ignore += optional_services
     if REPLAY:
       # no vipc in replay will make them ignored anyways
       ignore += ['roadCameraState', 'wideRoadCameraState']
@@ -174,7 +175,7 @@ class Controls:
                                    'carOutput', 'driverMonitoringState', 'longitudinalPlan', 'liveLocationKalman',
                                    'managerState', 'liveParameters', 'radarState', 'liveTorqueParameters',
                                    'testJoystick', 'frogpilotCarState', 'frogpilotPlan', 'liveDelay'] + self.camera_packets + self.sensor_packets,
-                                  ignore_alive=ignore+['liveDelay'], ignore_avg_freq=ignore+['radarState', 'testJoystick', 'liveDelay'], ignore_valid=['testJoystick', 'liveDelay'],
+                                  ignore_alive=ignore+['liveDelay'], ignore_avg_freq=ignore+['radarState', 'testJoystick', 'liveDelay'], ignore_valid=optional_services+['testJoystick', 'liveDelay'],
                                   frequency=int(1/DT_CTRL))
 
     self.joystick_mode = self.params.get_bool("JoystickDebugMode")
@@ -182,9 +183,6 @@ class Controls:
     # read params
     self.is_metric = self.params.get_bool("IsMetric")
     self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
-
-    # detect sound card presence and ensure successful init
-    sounds_available = HARDWARE.get_sound_card_online()
 
     car_recognized = self.CP.carName != 'mock'
 
@@ -292,8 +290,6 @@ class Controls:
     else:
       self.startup_event = get_startup_event(car_recognized, not self.CP.passive, len(self.CP.carFw) > 0)
 
-    if not sounds_available:
-      pass#self.events.add(EventName.soundsUnavailable, static=True)
     if not car_recognized:
       self.events.add(EventName.carUnrecognized, static=True)
       if len(self.CP.carFw) > 0:
@@ -449,8 +445,18 @@ class Controls:
     num_events = len(self.events)
 
     not_running = {p.name for p in self.sm['managerState'].processes if not p.running and p.shouldBeRunning}
+    if self.require_hardware:
+      missing = missing_hardware_processes(self.sm['managerState'].processes)
+      if 'soundd' in missing:
+        self.events.add(EventName.soundsUnavailable)
+      not_running.update(missing)
+      if not self.sm.all_checks(['managerState', 'driverMonitoringState']):
+        self.events.add(EventName.commIssue)
+      if not self.sm.all_checks(['driverCameraState']):
+        self.events.add(EventName.cameraMalfunction)
+      if missing:
+        self.events.add(EventName.processNotRunning)
     if self.sm.recv_frame['managerState'] and (not_running - IGNORE_PROCESSES):
-      pass#self.events.add(EventName.processNotRunning)
       if not_running != self.not_running_prev:
         cloudlog.event("process_not_running", not_running=not_running, error=True)
       self.not_running_prev = not_running

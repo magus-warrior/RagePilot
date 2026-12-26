@@ -128,6 +128,14 @@ The [authenticated service](selfdrive/frogpilot/window_control/server.py) must b
 
 ## Hardware and vehicle support
 
+**One install, automatic startup.** The manager checks the driver camera stream, speaker output and microphone input independently. Missing devices skip their corresponding services. The manager retries as devices come online. The UI and road camera processes can start without those peripherals.
+
+**Standard comma 3/3X is the default configuration.** This is an unverified hardware target. On a car, the manager starts the driver monitoring model, attention monitoring, microphone and alert playback. Missing monitoring data, missing processes or an offline sound card at startup block engagement. A hardware failure never selects Lite mode automatically.
+
+**The optional Lite bench configuration** is only for units built without both the cabin camera and audio. While parked, create the empty file `/data/ragepilot-lite` before launching and restart the software. The marker survives repository updates. Remove it and restart to restore standard mode. Lite has **no camera-based attention checks or audible takeover alerts**. Keep it to bench testing. Never use the marker to clear a fault on a standard device.
+
+Before testing on standard hardware, verify the driver preview, both road streams, live driver monitoring, microphone readings and audible warnings while parked. Check that a missing monitoring process blocks engagement in a bench setup. A running sound process alone cannot confirm speaker output.
+
 The development setup is a **C3 Lite clone running AGNOS 10.1** with road and wide-road cameras and **no driver-facing camera**. This build runs on that setup without a cabin stream. Camera-based driver monitoring is inactive in this configuration. Other C3 Lite units and clones need compatible camera streams, firmware and model runtimes. Hardware sold under the same name can differ.
 
 | Vehicle | Status |

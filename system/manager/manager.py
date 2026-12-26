@@ -11,6 +11,7 @@ import openpilot.system.sentry as sentry
 from openpilot.common.params import Params, ParamKeyType
 from openpilot.common.text_window import TextWindow
 from openpilot.system.hardware import HARDWARE, PC
+from openpilot.system.hardware.ragepilot import STANDARD, probe_hardware
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
 from openpilot.system.manager.process import ensure_running
 from openpilot.system.manager.process_config import managed_processes
@@ -211,7 +212,10 @@ def manager_thread() -> None:
 
     started_prev = started
 
-    ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore, classic_model=classic_model, tinygrad_model=tinygrad_model, frogpilot_toggles=frogpilot_toggles)
+    # Probe again as camerad and ALSA come online. Never change the controls
+    # safety requirements based on a missing stream or an empty device list.
+    unavailable = probe_hardware() if STANDARD and (started or params.get_bool("IsDriverViewEnabled")) else []
+    ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore + unavailable, classic_model=classic_model, tinygrad_model=tinygrad_model, frogpilot_toggles=frogpilot_toggles)
 
     running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)
                        for p in managed_processes.values() if p.proc)
