@@ -181,6 +181,20 @@ Standard and Relaxed also speed up and slow down a little more gently. If you se
 2. Start with a working, compatible device and a backup. Follow the [manual setup guide](docs/RAGEPILOT_SETUP.md). Model files, matching runtimes and the parked diagnostic service require separate setup.
 3. Confirm the detected vehicle and installed model. Open **Driving controls → Steering → Lane confidence** to review the 60–90% threshold. Saved settings carry over on update.
 
+### Hal on iPhone and Android
+
+On a private Wi-Fi network, open **Tools → Trust this device** in Fleet Manager. Setup uses the comma’s Wi-Fi IPv4 address on port 8083. The QR code opens the same page on another phone. Hal uses HTTPS on port 8443 at `/hal`. The rest of Fleet Manager, including settings and diagnostics, remains on HTTP port 8082.
+
+**Check the certificate before trusting it.** The setup page uses HTTP. Independently compare the downloaded certificate’s SHA-256 fingerprint with the output from a trusted device terminal.
+
+```sh
+openssl x509 -in /data/ragepilot-hal/authority.pem -noout -fingerprint -sha256
+```
+
+A trusted root can authorize other websites. Skip installation if you cannot verify it. Never share either PEM file in `/data/ragepilot-hal`. Both contain private keys. Remove the root from each phone if the unit is sold, lost, reset or compromised. Only the public certificate is served for download.
+
+The Hal service starts on TICI with a private IPv4 address on wlan0. It reissues the server certificate under the same root when the address changes or expiry approaches. Reopen setup at the new address or reserve an address on your router. The certificate does not grant microphone permission or add local speech recognition to a browser. Use keyboard dictation when hands-free listening is unavailable.
+
 ## Models
 
 **North Dakota** is the retained legacy fallback. The modern catalog includes these models.

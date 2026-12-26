@@ -27,6 +27,8 @@
 <div class="tools-page">
   <h1>Tools</h1>
   <p><a href="/hal">Hey Hal · Voice and device status</a></p>
+  <p><a id="hal-setup" href="/hal">Trust this device · iPhone and Android</a></p>
+  <script>document.getElementById('hal-setup').href = 'http://' + location.hostname + ':8083/';</script>
   <section class="tools-panel" aria-labelledby="navigation-keys">
     <h2 id="navigation-keys">Mapbox navigation keys</h2>
     <dl>

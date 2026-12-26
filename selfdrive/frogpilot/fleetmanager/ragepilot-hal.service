@@ -1,0 +1,19 @@
+[Unit]
+Description=RagePilot Hal phone setup and HTTPS
+After=network.target
+
+[Service]
+User=comma
+Group=comma
+WorkingDirectory=/data/openpilot
+Environment=PYTHONPATH=/data/openpilot
+ExecStart=/usr/local/pyenv/versions/3.11.4/bin/python -m openpilot.selfdrive.frogpilot.fleetmanager.hal_tls
+Restart=on-failure
+RestartSec=15
+UMask=0077
+Nice=15
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

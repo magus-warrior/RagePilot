@@ -32,3 +32,10 @@ if [ -f /TICI ] && [ -f "$TOAD_WINDOW_API_UNIT" ]; then
   sudo -n systemctl --no-block enable --runtime --now "$TOAD_WINDOW_API_UNIT" >/dev/null 2>&1 || true
 fi
 unset TOAD_WINDOW_API_UNIT
+
+# Run Hal separately so certificate setup cannot delay the driving manager.
+HAL_UNIT="/data/openpilot/selfdrive/frogpilot/fleetmanager/ragepilot-hal.service"
+if [ -f /TICI ] && [ -f "$HAL_UNIT" ]; then
+  sudo -n systemctl --no-block enable --runtime --now "$HAL_UNIT" >/dev/null 2>&1 || true
+fi
+unset HAL_UNIT

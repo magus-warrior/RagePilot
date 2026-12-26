@@ -1,6 +1,13 @@
 'use strict';
 (() => {
   const el = id => document.getElementById(id);
+  if (!window.isSecureContext && location.port === '8082') {
+    const setup = document.createElement('a');
+    setup.href = 'http://' + location.hostname + ':8083/';
+    setup.textContent = 'Set up trusted HTTPS for iPhone or Android';
+    setup.style.cssText = 'display:block;text-align:center;padding:12px 0';
+    el('state').after(setup);
+  }
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = window.speechSynthesis;
   const options = {langs: ['en-US'], processLocally: true};
