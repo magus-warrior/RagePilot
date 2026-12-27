@@ -451,7 +451,9 @@ def ragepilot_health_route():
   from openpilot.selfdrive.frogpilot.ragepilot import read_json_status
   state = read_json_status(HEALTH_KEY, fleet.params_memory)
   age = time.time() - state.get('published_at_unix', 0)
-  state['fresh'] = 0 <= age <= 5
+  state['fresh'] = 0 <= age <= (1 if state.get('onroad') else 5)
+  if not 0 <= age <= .5:
+    state['cockpit'] = None
   response = jsonify(state)
   response.headers['Cache-Control'] = 'no-store'
   return response

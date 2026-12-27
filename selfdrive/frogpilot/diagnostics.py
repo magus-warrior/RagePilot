@@ -440,7 +440,13 @@ def road_geometry(model, calibration=None):
     angles, height = list(calibration.rpyCalib), list(calibration.height)
     if len(angles) == 3 and height and .4 < height[0] < 3 and all(abs(a) < .6 for a in angles):
       pose = [round(v, 6) for v in angles + height[:1]]
-  return dict(pose=pose, lines=[points(lanes[i]) for i in (1, 2)] if len(lanes) >= 3 else [[], []],
+  def feature(line, probability):
+    return dict(points=points(line), strength=round(max(0., min(1., probability)), 3)) if math.isfinite(probability) else None
+
+  probs = getattr(model, 'laneLineProbs', ())
+  outer = [feature(lanes[i], probs[i]) for i in (0, 3)] if min(len(lanes), len(probs)) >= 4 else []
+  edges = [feature(line, 1. - std) for line, std in zip(getattr(model, 'roadEdges', ()), getattr(model, 'roadEdgeStds', ()))]
+  return dict(pose=pose, outer=outer, edges=edges, lines=[points(lanes[i]) for i in (1, 2)] if len(lanes) >= 3 else [[], []],
               path=points(model.position), frame=model.frameId)
 
 
@@ -458,7 +464,46 @@ def cockpit_snapshot(sample, model=None, calibration=None):
               offset=lane.get('left_of_center_m') if geometry.get('geometry') == 'valid' and lane.get('lane_change') == 'off' else None,
               road=road_geometry(model, calibration) if model is not None else None,
               lead_right=-lead['lateral'] if lead.get('lateral') is not None else None,
-              lead_track=lead.get('track'), gap=lead.get('gap'), mode=recovery.get('mode') if (recovery.get('age_s') or 0) < 1 else None)
+              relative_speed=lead.get('relative_speed'), lead_track=lead.get('track'), gap=lead.get('gap'), mode=recovery.get('mode') if (recovery.get('age_s') or 0) < 1 else None)
+
+
+def live_cockpit(sm, now, cs, sample=None):
+  """A display never depends on trace recording or the health of unrelated planners."""
+  def fresh(name, age=.25):
+    return sm.alive[name] and sm.valid[name] and 0 <= now - sm.logMonoTime[name] * 1e-9 <= age
+
+  car_ok = cs is not None and cs.canValid and fresh('frogpilotCarState')
+  model = sm['modelV2'] if fresh('modelV2') else None
+  if not car_ok and model is None:
+    return None
+  calibration = sm['liveCalibration'] if fresh('liveCalibration', 1.) else None
+  data = dict(radar_leads=radar_leads(sm, now))
+  if model is not None:
+    data['lane'] = lane_position(model)
+  if car_ok:
+    data.update(speed=finite(cs.vEgo), steering_angle_deg=finite(cs.steeringAngleDeg), accel=finite(cs.aEgo))
+    if model is not None:
+      data['path_evidence'] = sample.get('path_evidence') if sample else path_evidence(sm, now, cs.vEgo)
+    if fresh('controlsState'):
+      data['cruise_limit_mps'] = finite(sm['controlsState'].vCruise / 3.6)
+    if fresh('carControl'):
+      cc = sm['carControl']
+      data.update(lat_active=cc.latActive, long_active=cc.longActive, recovery=(sample or {}).get('recovery'))
+
+  result = cockpit_snapshot(data, model, calibration)
+  if car_ok:
+    sign = finite(sm['frogpilotCarState'].dashboardSpeedLimit)
+    result.update(limit=sign if sign is not None and 0 < sign <= 55 else None,
+                  blinkers=[cs.leftBlinker, cs.rightBlinker], blindspots=[cs.leftBlindspot, cs.rightBlindspot])
+  return result
+
+
+def screen_style():
+  from openpilot.selfdrive.frogpilot.frogpilot_variables import get_frogpilot_toggles
+  toggles = get_frogpilot_toggles(block=False)
+  style = 'rage' if getattr(toggles, 'rage_road', False) else 'rainbow' if getattr(toggles, 'rainbow_path', False) else 'classic'
+  width = getattr(toggles, 'path_width', .9) if getattr(toggles, 'model_ui', False) else .9
+  return dict(path=style, width=round(max(.2, min(1.5, width)), 3))
 
 
 def screenless_stats():
@@ -570,7 +615,7 @@ def main():
       if tick % 5 == 0 or not onroad or not health.get("onroad"):
         ds = sm['deviceState']
         health = dict(published_at_unix=time.time(), onroad=onroad, recording=bool(recorder.file and healthy),
-          recording_enabled=recording_enabled,
+          recording_enabled=recording_enabled, screen_style=screen_style(),
           session=recorder.session, samples=recorder.summary.get('samples', 0), error=error,
           model=params.get('Model', encoding='utf-8') or 'unknown',
           cpu_percent=list(ds.cpuUsagePercent), memory_percent=ds.memoryUsagePercent,
@@ -597,10 +642,7 @@ def main():
         health['free_space_bytes'] = get_available_bytes()
         # Advisory only. The reboot coordinator independently checks every condition.
         health['reboot_hint'] = disengagement_snapshot(sm, time.monotonic(), params)[1]
-      # Only the small display snapshot needs the recorder's full cadence.
-      calibration = sm['liveCalibration'] if sm.alive['liveCalibration'] and sm.valid['liveCalibration'] else None
-      health['cockpit'] = (cockpit_snapshot(sample, sm['modelV2'], calibration) if sample and cs.canValid and
-                           all(0 <= now - sm.logMonoTime[k] * 1e-9 <= .25 for k in required) else None)
+      health['cockpit'] = live_cockpit(sm, time.monotonic(), cs, sample) if onroad else None
       health['published_at_unix'] = time.time()
       health['recording'] = bool(recorder.file and healthy)
       health['error'] = error

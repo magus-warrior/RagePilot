@@ -1,0 +1,93 @@
+/* Keep video and its projected coordinates on one canvas at every aspect ratio. */
+.scene[data-video=true] #road-view{object-fit:contain}
+.scene[data-video=false] #road-view{object-fit:fill}
+.scene[data-stats=false] .lane,.hud{display:none}
+.scene[data-stats=false] #road-view{height:83%}
+.scene .mode{max-width:calc(94% - 192px);line-height:1.12}
+#view-buttons{align-items:center}
+#view-buttons button{min-width:37px;min-height:36px;display:grid;place-items:center;padding:6px 8px}
+#view-buttons svg{width:18px;height:18px}
+#indicators{position:absolute;top:28%;width:94%;left:3%;pointer-events:none}
+#indicators span{position:absolute;left:0;border-radius:12px;color:#ffcb67;background:#081a2bee;padding:3px 10px;font-size:clamp(16px,5cqw,32px);font-weight:850}
+#indicators #turn-right{left:auto;right:0}
+#indicators .blind{color:#ff777d;border:1px solid currentColor}
+#road-alert{position:absolute;z-index:4;bottom:2%;background:#551a24f5;border:1px solid #ff737b;padding:8px 14px;font-size:clamp(13px,3.8cqw,22px);font-weight:650;line-height:1.2;text-align:center;border-radius:14px;width:94%;overflow-wrap:anywhere}
+#road-alert:not([hidden])~.lane,#road-alert:not([hidden])~#view-note{visibility:hidden}
+#display-options .title{margin:0;position:sticky;top:-20px;background:#10192b;padding:8px 0;z-index:1}
+#display-options h2{font-size:21px}
+#display-options button,#display-options select{border:1px solid #46668a;border-radius:12px;font:inherit;font-size:14px;padding:10px;background:#172946;color:white}
+#display-options button{color:var(--ice);font-weight:700;min-width:74px;min-height:44px}
+#display-options p,#wake-status{font-size:14px;color:var(--muted)}
+#display-options label{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);min-height:54px;padding:6px 0;gap:12px;cursor:pointer;font-size:15px}
+#display-options input{appearance:none;margin:0;flex:none;width:48px;height:28px;background:#2c405e;border-radius:20px;cursor:pointer}
+#display-options input:before{content:"";display:block;margin:4px;width:20px;height:20px;background:white;border-radius:50%}
+#display-options input:checked{background:var(--ice)}
+#display-options input:checked:before{background:#061630;transform:translateX(20px)}
+#display-options input:disabled{opacity:.5}
+@container (max-width:350px){
+ #view-buttons button{min-width:30px;min-height:30px;font-size:11px;padding:5px}
+ .scene .mode{max-width:calc(94% - 158px);gap:4px}
+}
+@container (max-width:258px){
+ .scene .mode{display:none}
+ #view-buttons{right:auto;top:1%}
+}
+@container (max-height:220px){
+ .scene:not([data-preview=true]) #road-view{top:22%;height:56%}
+ .scene .mode{top:5%;font-size:11px}
+ .lane>div{font-size:9px}
+ .lane b{font-size:14px}
+ #view-note{font-size:11px}
+}
+body.road-open{overflow:hidden}
+.road-open header,.road-open nav,.road-open .strip{display:none}
+.road-open #drive{display:block;position:fixed;inset:0;z-index:5;max-height:none;min-height:0;height:100dvh;overflow:hidden;background:#060d1b}
+.road-open .road-focus{height:100%;border:0;border-radius:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.road-focus .scene{border:0}
+.road-focus .scene .lane,.road-focus #replay-link{display:none}
+.road-focus .scene #road-view,.road-focus .scene[data-preview=true] #road-view{top:0;left:0;width:100%;height:100%}
+.road-focus .scene[data-video=true] #road-view{object-fit:contain}
+.road-focus .scene[data-video=false] #road-view{object-fit:fill}
+.road-focus .hud{display:block;position:absolute;inset:0;pointer-events:none;background:linear-gradient(#030918d9,transparent 34%,transparent 74%,#030918e6);text-shadow:0 2px 8px #020711}
+.road-focus .hud-speed{position:absolute;top:3%;left:50%;transform:translateX(-50%);display:grid;text-align:center;font-size:clamp(13px,3.6cqh,20px);font-weight:650;letter-spacing:.1em;text-transform:uppercase}
+.hud-speed b{font-size:clamp(48px,min(16cqw,18cqh),112px);line-height:1;letter-spacing:-.055em}
+.hud-limit,.hud-lead{position:absolute;top:4%;background:#0a1c2de8;border:1px solid #49758c;text-align:center;line-height:1.12;font-weight:700;font-size:clamp(11px,2.8cqh,16px);text-transform:uppercase;padding:8px 11px;border-radius:16px;min-width:66px}
+.hud-limit{left:3%;color:#bfdbf1}
+.hud b{color:white;display:block}
+.hud-limit b,.hud-lead b{font-size:clamp(23px,6.5cqh,39px);letter-spacing:-.035em}
+.hud-lead{right:3%;color:var(--muted);text-transform:none}
+.hud-lead b{margin:3px 0;font-size:clamp(20px,5.6cqh,30px)}
+.hud-lead span{color:var(--ice)}
+#sign{font-size:clamp(9px,2.6cqh,12px);margin:7px -6px -3px;border:2px solid #080d1c;background:white;color:black;border-radius:8px;padding:4px;box-shadow:0 0 0 2px white;text-shadow:none;line-height:1}
+#sign b{color:black;margin-top:1px}
+#hud-lanes{position:absolute;bottom:75px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:16px;padding:6px 14px;background:#061127de;border:1px solid #49658280;border-radius:20px;font-size:clamp(12px,2.9cqh,16px);white-space:nowrap;color:#87ffbd}
+.road-focus .scene .mode{display:flex;top:auto;bottom:15px;left:3%;height:44px;max-width:calc(94% - 252px);font-size:clamp(12px,3.2cqh,17px);line-height:1.18;color:white;text-shadow:0 1px 5px black;z-index:1}
+.road-focus #view-buttons{top:auto;bottom:12px;right:3%;gap:4px}
+.road-focus #view-buttons button{min-width:46px;min-height:44px;font-size:15px;padding:7px 11px}
+.road-focus #view-buttons svg{width:21px;height:21px}
+.road-focus #focus-road{background:#24334d;color:white}
+.road-focus #road-demo{bottom:76px;left:3%;font-size:13px}
+.road-focus .scene[data-demo=true] .mode{display:none}
+.road-focus #indicators{top:44%}
+.road-focus #view-note,.road-focus .scene[data-preview=true] #view-note,.road-focus #road-alert{bottom:76px;font-size:clamp(14px,3.6cqh,22px);max-width:min(94%,850px)}
+.road-focus .scene:has(#road-alert:not([hidden]),#view-note:not(:empty)) #hud-lanes{display:none}
+.road-focus .scene[data-preview=true] .hud{display:none}
+@container (max-width:670px){
+ .road-focus #view-buttons{right:auto;left:50%;transform:translateX(-50%);white-space:nowrap}
+ .road-focus .scene .mode{left:50%;bottom:73px;transform:translateX(-50%);max-width:92%;white-space:nowrap;height:28px;font-size:14px}
+ .road-focus #hud-lanes{bottom:112px}
+ .road-focus #road-demo{left:50%;bottom:73px;transform:translateX(-50%);white-space:nowrap}
+ .road-focus #view-note,.road-focus .scene[data-preview=true] #view-note,.road-focus #road-alert{bottom:110px}
+ .road-focus .hud-limit,.road-focus .hud-lead{font-size:12px;min-width:58px;padding:7px}
+ .road-focus .hud-limit b,.road-focus .hud-lead b{font-size:23px}
+}
+#road-inset{display:none}
+.road-focus #road-demo{width:max-content;right:auto}
+@container (min-width:671px){
+ .road-focus #hud-lanes{bottom:22px;left:calc(50% - 45px);gap:10px;padding:6px 10px;font-size:13px}
+}
+@container (max-aspect-ratio:3/5) and (min-height:640px){
+ .road-focus .scene[data-video=true]:has(#road-inset:not([hidden])) #road-view{top:20%;height:62.74cqw}
+ .road-focus .scene[data-video=true] #road-inset{display:block;position:absolute;top:calc(20% + 62.74cqw);width:100%;height:calc(80% - 62.74cqw - 147px);z-index:-1}
+ .road-focus .scene[data-video=true] #indicators{top:11%;left:24%;width:52%}
+}

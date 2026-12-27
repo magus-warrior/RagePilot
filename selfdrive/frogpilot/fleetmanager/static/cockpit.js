@@ -74,7 +74,9 @@
     set('link',ok?'Connected':h?'Stale data':'Offline');
     set('road',!ok?'No live data':h.observer?(!h.manager || h.ignition==null?'Waiting for Panda':h.started?'Onroad · Passive':h.ignition?'Ignition · Waiting':'Offroad · Web'):h.screenless?'Offroad · Web':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
     $('cruise-tile').disabled=!!h?.screenless;
-    window.roadView?.update(d,ok && h.onroad,ok && h.onroad===false && (!h.observer || h.ignition===false));
+    const parked=ok && h.onroad===false && (!h.observer || (h.manager && h.ignition===false && h.started===false));
+    const active=ok && h.onroad && (!h.observer || (h.manager && h.ignition===true && h.started===true));
+    window.roadView?.update(active?d:null,!!active,parked,h,metric());
     document.querySelector('.scene').dataset.running=String(!!d?.lateral);
     const k=metric()?3.6:2.236936, speed=Number.isFinite(d?.speed)?d.speed*k:NaN;
     set('speed',fmt(speed));
@@ -118,12 +120,20 @@
     if (document.hidden || busy) return;
     busy=true;
     const wasMetric=metric();
-    try {last=await get('/health');} catch {last=null;}
+    const sent=performance.now();
+    try {
+      last=await get('/health');
+      if (last.onroad && performance.now()-sent>650) last=null;
+    } catch {last=null;}
     if (metric()!==wasMetric) scale();
+    clearTimeout(expiry);
+    if (last?.onroad) expiry=setTimeout(()=>{last=null;render(null);},850);
     render(last);
     busy=false;
-    timer=setTimeout(poll,view==='drive' && last?.fresh && last.onroad && last.cockpit ? 200 : 1000);
+    timer=setTimeout(poll,view==='drive' && last?.fresh && last.onroad ? 180 : 1000);
   }
+  // Clear frozen gauges even if an in-flight request has not timed out yet.
+  let expiry;
   function clock() { set('clock',new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})); }
   clock(); setInterval(clock,10000);
   $('expand').hidden=!document.fullscreenEnabled;

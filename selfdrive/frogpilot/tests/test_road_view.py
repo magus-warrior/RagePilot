@@ -132,3 +132,77 @@ def test_preview_thermal_and_road_gate():
     for change in (dict(onroad=True), dict(max_cpu_temp_c=80.), dict(max_cpu_temp_c=None), dict(published_at_unix=0)):
       with patch('openpilot.selfdrive.frogpilot.ragepilot.read_json_status', return_value={**health, **change}):
         assert not road_view.preview_ready(lambda: True)
+
+
+def test_screenless_onroad_only_subscribes_to_existing_encoder():
+  from flask import Flask
+  from openpilot.system.manager.headless import configure, camera_ready
+  app = Flask(__name__)
+  state = dict(manager=True, ignition=True, started=True, encoding=True, checked=35)
+  assert camera_ready(state, 35.5)
+  for name in ('manager', 'ignition', 'started', 'encoding'):
+    assert not camera_ready(dict(state, **{name: False}), 35.5)
+  assert not camera_ready(state, 36)
+  assert not camera_ready(state, 34)
+  configure(app, lambda: False, lambda: dict(camera=camera_ready(state, 35.5)))
+  client = app.test_client()
+  headers = {'Origin': 'http://localhost'}
+  event = log.Event.new_message()
+  packet = event.init('qRoadEncodeData')
+  packet.idx.flags = 8
+  packet.data = b'v'
+  raw = event.to_bytes()
+  with patch.object(road_view.subprocess, 'Popen') as launch, \
+       patch('msgq.sub_sock', return_value=NS(receive=lambda: raw)) as subscribe:
+    assert client.post('/road/drive').status_code == 403
+    assert client.post('/road/drive', headers={'Origin': 'http://other'}).status_code == 403
+    assert client.post('/road/live', headers=headers).status_code == 409
+    assert client.post('/ragepilot/controls', headers=headers).status_code == 409
+    assert client.post('/ragepilot/models', headers=headers).status_code == 409
+    subscribe.assert_not_called()
+    with client.post('/road/drive', headers=headers, buffered=False) as stream:
+      assert stream.status_code == 200
+      assert next(iter(stream.response)).endswith(b'v')
+      assert client.post('/road/drive', headers=headers).status_code == 409
+      state['ignition'] = False
+      with patch.object(road_view.time, 'monotonic', return_value=1e12):
+        assert list(stream.response) == []
+    assert client.post('/road/drive', headers=headers).status_code == 409
+    subscribe.assert_called_once_with('qRoadEncodeData', timeout=300)
+    launch.assert_not_called()
+    assert not road_view.stream_lock.locked()
+
+
+def test_live_display_is_independent_of_recording_and_drops_stale_sources():
+  from openpilot.selfdrive.frogpilot.diagnostics import live_cockpit
+
+  def line(y):
+    return NS(x=list(range(33)), y=[y]*33, z=[1.3]*33)
+  model = NS(laneLines=[line(y) for y in (-5, -1.6, 1.8, 5)], laneLineProbs=[.2,.8,.8,.3],
+             roadEdges=[line(-6),line(6)], roadEdgeStds=[.1,float('nan')], meta=NS(laneChangeState='off'),
+             position=line(0), frameId=52)
+  cs = NS(canValid=True, vEgo=12, steeringAngleDeg=2, aEgo=-.5, leftBlinker=True, rightBlinker=False,
+          leftBlindspot=False, rightBlindspot=True)
+
+  class Messages(dict):
+    pass
+
+  sm = Messages(modelV2=model, liveCalibration=NS(calStatus='calibrated', rpyCalib=[0,0,0], height=[1.3]),
+                frogpilotCarState=NS(dashboardSpeedLimit=22.35), carControl=NS(latActive=False,longActive=False),
+                controlsState=NS(vCruise=90))
+  sm.alive = sm.valid = dict.fromkeys(sm, True)
+  sm.logMonoTime = dict.fromkeys(sm, 10_000_000_000)
+  d = live_cockpit(sm, 10.1, cs)
+  assert d['speed'] == 12 and d['limit'] == 22.35 and d['cruise'] == 25
+  assert d['blinkers'] == [True,False] and d['blindspots'] == [False,True]
+  assert d['road']['edges'][0]['strength'] == .9 and d['road']['edges'][1] is None
+  assert d['road']['outer'][1]['strength'] == .3 and d['road']['frame'] == 52
+  sm.logMonoTime['liveCalibration'] = 8_000_000_000
+  assert live_cockpit(sm, 10.1, cs)['road']['pose'] is None
+  sm.logMonoTime['modelV2'] = 9_000_000_000
+  d = live_cockpit(sm, 10.1, cs)
+  assert d['speed'] == 12 and d['road'] is None and d['left'] is None
+  assert live_cockpit(sm, 10.3, cs) is None
+  sm.logMonoTime['modelV2'] = 10_300_000_000
+  d = live_cockpit(sm, 10.3, cs)
+  assert d['speed'] is None and d['road']['frame'] == 52 and 'limit' not in d

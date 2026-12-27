@@ -13,7 +13,7 @@ REPLAYS = Path('/data/ragepilot/drive-replay')
 stream_lock = threading.Lock()
 
 
-def packets(sock, paired, startup_timeout=0):
+def packets(sock, paired, startup_timeout=0, check_interval=1):
   from cereal import log
   # A subscriber already waiting when encoderd binds can time out once
   # even though the publisher is now sending frames. Retry until a keyframe.
@@ -25,7 +25,7 @@ def packets(sock, paired, startup_timeout=0):
     if time.monotonic() >= checked:
       if not paired():
         return
-      checked = time.monotonic()+1
+      checked = time.monotonic()+check_interval
     raw = sock.receive()
     if not raw:
       if last is None and time.monotonic() < deadline:
@@ -80,36 +80,52 @@ def preview_ready(parked):
           isinstance(temp, (int, float)) and temp < OFFROAD_DANGER_TEMP)
 
 
-def register_preview(app, parked):
+def register_preview(app, parked, onroad_camera):
   """Only registered on the loopback server with its same-origin request guard."""
+  def response(stream):
+    if not stream_lock.acquire(blocking=False):
+      return jsonify(error="Camera already in use."), 409
+    try:
+      # Bound stalled writes so a disconnect releases the lock and preview.
+      connection = request.environ.get("werkzeug.socket")
+      if connection:
+        connection.settimeout(2)
+      result = Response(stream(), mimetype="application/octet-stream", headers={"Cache-Control": "no-store"})
+      result.call_on_close(stream_lock.release)
+      return result
+    except Exception:
+      stream_lock.release()
+      raise
+
+  @app.post("/road/drive")
+  def drive():
+    # Only subscribe. The manager exclusively owns both processes onroad.
+    import msgq
+    if not onroad_camera():
+      return jsonify(error="Onroad camera unavailable."), 409
+
+    def stream():
+      yield from packets(msgq.sub_sock("qRoadEncodeData", timeout=300), onroad_camera,
+                         startup_timeout=4, check_interval=.1)
+    return response(stream)
+
   @app.post("/road/live")
   def preview():
     import msgq
     if not preview_ready(parked):
       return jsonify(error="Check offroad status and CPU temperature."), 409
-    if not stream_lock.acquire(blocking=False):
+    if subprocess.run(["pgrep", "-x", "camerad|encoderd"], stdout=subprocess.DEVNULL).returncode != 1:
       return jsonify(error="Camera already in use."), 409
 
     def stream():
+      if not parked():
+        return
       with road_processes() as children:
         def keep_running():
           return all(child.poll() is None for child in children) and preview_ready(parked)
-        yield from packets(msgq.sub_sock("qRoadEncodeData", timeout=300), keep_running, startup_timeout=4)
-
-    try:
-      if subprocess.run(["pgrep", "-x", "camerad|encoderd"], stdout=subprocess.DEVNULL).returncode != 1:
-        stream_lock.release()
-        return jsonify(error="Camera already in use."), 409
-      # Bound stalled socket writes so disconnects release both hardware processes.
-      connection = request.environ.get("werkzeug.socket")
-      if connection:
-        connection.settimeout(5)
-      response = Response(stream(), mimetype="application/octet-stream", headers={"Cache-Control": "no-store"})
-      response.call_on_close(stream_lock.release)
-      return response
-    except Exception:
-      stream_lock.release()
-      raise
+        yield from packets(msgq.sub_sock("qRoadEncodeData", timeout=300), keep_running,
+                           startup_timeout=4, check_interval=.25)
+    return response(stream)
 
 
 def register(app, address, paired):

@@ -12,8 +12,11 @@
 <title>RagePilot · Abrasax</title>
 <link rel="icon" href="/static/abrasax.svg">
 <link rel="stylesheet" href="/static/cockpit.css?v=replay1">
-<script src="/static/road-view.js?v=preview1" defer></script>
-<script src="/static/cockpit.js?v=screenless2" defer></script>
+<link rel="stylesheet" href="/static/road-hud.css?v=1">
+<script src="/static/road-hud.js?v=1" defer></script>
+<script src="/static/road-renderer.js?v=1" defer></script>
+<script src="/static/road-view.js?v=drive1" defer></script>
+<script src="/static/cockpit.js?v=drive1" defer></script>
 {% if config.RAGEPILOT_SCREENLESS %}
 <style>
   #hal, #standby-setting, #install-tools, #replay-link, #trust,
@@ -55,12 +58,22 @@
       <div class="mode"><i></i><span id="road">Waiting for device</span></div>
       <div class="road-art" aria-hidden="true"></div>
       <canvas id="road-view" hidden aria-label="Road visualization"></canvas>
+      <canvas id="road-inset" hidden aria-label="3D road below camera"></canvas>
+      <div class="hud" aria-label="Driving display">
+        <div class="hud-limit"><div>MAX<b id="hud-max">—</b></div><div id="sign" hidden>SPEED<br>LIMIT<b id="hud-sign"></b></div></div>
+        <div class="hud-speed"><b id="hud-speed">—</b><span id="hud-unit">MPH</span></div>
+        <div class="hud-lead" hidden>Lead<b id="hud-gap"></b><span id="hud-time"></span></div>
+        <div id="hud-lanes" hidden><span id="hud-left"></span><b id="hud-offset"></b><span id="hud-right"></span></div>
+      </div>
+      <div id="indicators" hidden><span id="turn-left"></span><span id="turn-right"></span></div>
+      <div id="road-alert" role="alert" hidden></div>
       <a id="replay-link" href="/replay" hidden>Real drives ›</a>
       <button id="road-demo" hidden>▶ 3D Demo</button>
       <div id="view-buttons">
         <button id="graphics" aria-pressed="true">3D</button>
         <button id="video-view" aria-pressed="false">Camera</button>
-        <button id="focus-road" aria-label="Expand road view">⛶</button>
+        <button id="road-options" aria-label="Display options" aria-haspopup="dialog"><svg><use href="#sliders"/></svg></button>
+        <button id="focus-road" aria-label="Expand road view" aria-pressed="false"><svg><use href="#full"/></svg></button>
       </div>
       <small id="view-note" role="status"></small>
       <div class="lane"><div>Left line <b id="left">—</b></div><div>Offset <b id="offset">—</b></div><div>Right line <b id="right">—</b></div></div>
@@ -116,6 +129,25 @@
 <noscript>Enable JavaScript for live readings. <a href="/tools">Tools</a> · <a href="/diagnostics">Diagnostics</a></noscript>
 </main>
 {% include 'cruise.html' %}
+<dialog id="display-options" aria-labelledby="display-title">
+  <form method="dialog">
+    <div class="title"><h2 id="display-title">Road display</h2><button value="close">Done</button></div>
+    <p>Saved on this device. These settings only change the display.</p>
+    <label>Path style<select id="path-style">
+      <option value="auto">Match comma</option><option value="classic">Classic</option>
+      <option value="rainbow">Rainbow</option><option value="rage">Rage</option><option value="off">Hidden</option>
+    </select></label>
+    <label>Lane lines<input type="checkbox" id="show-lanes"></label>
+    <label>Outer lanes and road edges<input type="checkbox" id="show-edges"></label>
+    <label>Lead vehicle and gap<input type="checkbox" id="show-lead"></label>
+    <label>Lane confidence and offset<input type="checkbox" id="show-stats"></label>
+    <label>3D below camera in portrait<input type="checkbox" id="dual-view"></label>
+    <label>Open full display on ignition<input type="checkbox" id="auto-focus"></label>
+    <label>Start with camera on ignition<input type="checkbox" id="auto-camera"></label>
+    <label>Keep screen awake in full view<input type="checkbox" id="keep-awake"></label>
+    <small id="wake-status"></small>
+  </form>
+</dialog>
 <dialog id="picker" aria-labelledby="picker-title">
   <div class="title"><h2 id="picker-title">Driving model</h2><button id="close-picker" aria-label="Close model picker">×</button></div>
   <p id="picker-state" role="status"></p>

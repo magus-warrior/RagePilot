@@ -17,12 +17,17 @@ PREFIXES = ("/static/", "/ragepilot/trips/", "/footage/", "/preserved/", "/scree
 def allowed(method, path, origin, host):
   if method in ("GET", "HEAD"):
     return path in PAGES or path.startswith(PREFIXES)
-  return method == "POST" and (path in SETTINGS or path == "/road/live") and origin == host
+  return method == "POST" and (path in SETTINGS or path in ("/road/live", "/road/drive")) and origin == host
 
 
 def offroad(params, shared):
   return (params.get("IsOnroad") == b"0" and params.get("IsOffroad") == b"1" and
           not params.get_bool("IsEngaged") and not shared.get_bool("IsOnroad"))
+
+
+def camera_ready(state, now):
+  return (state.get("manager") is True and state.get("ignition") is True and state.get("started") is True and
+          state.get("encoding") is True and 0 <= now - state.get("checked", -2) < 1)
 
 
 def configure(app, parked, status=None):
@@ -31,7 +36,11 @@ def configure(app, parked, status=None):
 
   app.secret_key = secrets.token_hex(32)
   app.config["RAGEPILOT_SCREENLESS"] = True
-  register_preview(app, parked)
+
+  def onroad_camera():
+    return status is not None and status().get("camera") is True
+
+  register_preview(app, parked, onroad_camera)
 
   @app.before_request
   def check_request():
@@ -39,6 +48,10 @@ def configure(app, parked, status=None):
       return jsonify(error="Use the local SSH tunnel."), 403
     if not allowed(request.method, request.path, request.headers.get("Origin"), request.host_url.rstrip("/")):
       return jsonify(error="Unavailable in screenless mode."), 403
+    if request.path == "/road/drive":
+      if not onroad_camera():
+        return jsonify(error="Waiting for the onroad encoder."), 409
+      return None
     if not parked():
       if status is not None and request.method in ("GET", "HEAD") and (
           request.path in ("/", "/ragepilot/health", "/ragepilot/controls", "/ragepilot/models") or
@@ -90,12 +103,14 @@ def main():
     device = sm["deviceState"].started if fresh("deviceState", 2) else None
     controls = sm["controlsState"]
     alert = " ".join((controls.alertText1, controls.alertText2)).strip() if fresh("controlsState", .5) else ""
-    missing = [p.name for p in sm["managerState"].processes if p.shouldBeRunning and not p.running]
+    required = {p.name: p.running for p in sm["managerState"].processes if p.shouldBeRunning}
+    missing = [name for name, running in required.items() if not running]
+    encoding = bool(required.get("camerad") and required.get("encoderd"))
     latest.update(missing=missing, ignition=ignition, started=device, checked=now, alert=alert,
-                  manager=fresh("managerState", 2))
+                  manager=fresh("managerState", 2), encoding=encoding)
 
   def status():
-    return dict(observer=True, stopped=latest.get("missing", []), ignition=latest.get("ignition"), started=latest.get("started"),
+    return dict(observer=True, camera=camera_ready(latest, time.monotonic()), stopped=latest.get("missing", []), ignition=latest.get("ignition"), started=latest.get("started"),
                 manager=latest.get("manager", False), alert=latest.get("alert", ""))
 
   def parked():

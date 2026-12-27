@@ -6,108 +6,20 @@
   const ctx=canvas.getContext('2d'), scene=canvas.parentElement;
   const wheel=document.querySelector('.signals svg');
   const clamp=(n,a,b)=>Math.max(a,Math.min(n,b));
-  const mix=(a,b,t)=>a+(b-a)*t;
-  const valid=Number.isFinite;
-  let previous, target, received=0, frameTime=0, distance=0, raf=0, cameraOffset=0;
+  let previous, target, received=0, frameTime=0, raf=0;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  function project(x,y,z=0) {
-    const scale=660/(9+x);
-    return [320+(y-cameraOffset)*scale,64+(3.45-z)*scale];
-  }
-  function shape(color,points,opacity=1) {
-    ctx.globalAlpha=opacity;
-    ctx.fillStyle=color;
-    ctx.beginPath();
-    for (const p of points) ctx.lineTo(...p);
-    ctx.closePath();
-    ctx.fill();
-    ctx.globalAlpha=1;
-  }
-  function fade(y1,y2,a,b) {
-    const g=ctx.createLinearGradient(0,y1,0,y2);
-    g.addColorStop(0,a); g.addColorStop(1,b);
-    return g;
-  }
-  function strip(points,half,color,opacity=1) {
-    if (points.length<2) return;
-    const edge=sign=>points.map(([x,y])=>project(x,y+sign*half));
-    shape(color,edge(-1).concat(edge(1).reverse()),opacity);
-  }
-  function vehicle(x,y,lead) {
-    const p=(dx,dy,z)=>project(x+dx,y+dy,z);
-    const paint=lead?'#889eca':'#b6ddff';
-    const flank=lead?'#364266':'#446390';
-    const panel=(color,...pts)=>shape(color,pts.map(v=>p(...v)));
-    shape('#030719',[p(-.22,-1,0),p(4.6,-1,0),p(4.6,1,0),p(-.22,1,0)],.8);
-    for (const sign of [-1,1]) {
-      const s=(dx,dy,z)=>[dx,dy*sign,z];
-      panel('#060c18',s(.1,.93,0),s(.1,.68,0),s(.1,.68,.45),s(.1,.93,.45));
-      panel(flank,s(0,.91,.22),s(4.5,.9,.25),s(4.3,.88,.84),s(.4,.92,1));
-      panel('#15223b',s(.45,.9,1),s(1.45,.69,1.46),s(3,.65,1.46),s(3.94,.87,.93));
-      panel(paint,s(2.4,.94,1),s(2.4,1.07,1),s(2.55,1.07,1.09),s(2.55,.88,1.09));
-    }
-    panel(paint,[.3,-.92,.9],[1.48,-.69,1.49],[3,-.68,1.49],[3,.68,1.49],[1.48,.69,1.49],[.3,.92,.9]);
-    panel('#101d37',[.58,-.79,1],[1.45,-.65,1.45],[1.45,.65,1.45],[.58,.79,1]);
-    panel(flank,[0,-.91,.86],[0,-.91,.37],[0,-.74,.18],[0,.74,.18],[0,.91,.37],[0,.91,.86]);
-    panel(paint,[0,-.91,.86],[.58,-.9,1.02],[.58,.9,1.02],[0,.91,.86]);
-    panel('#122037',[0,-.86,.83],[0,-.64,.58],[0,.64,.58],[0,.86,.83]);
-    panel('#8094b6',[0,-.19,.54],[0,.19,.54],[0,.19,.38],[0,-.19,.38]);
-    ctx.shadowColor='#ff244f'; ctx.shadowBlur=9;
-    for (const s of [-1,1]) panel('#ff506b',[0,s*.89,.83],[0,s*.31,.75],[0,s*.25,.68],[0,s*.84,.71]);
-    ctx.shadowBlur=0;
-  }
-  function blend(a,b,t) {
-    if (!a || t>=1) return b;
-    const interpolate=(p,q)=>q.map(([x,y,z],i)=>p[i]?[mix(p[i][0],x,t),mix(p[i][1],y,t),z]:[x,y,z]);
-    const out={...b,road:{...b.road,lines:b.road.lines.map((l,i)=>interpolate(a.road.lines[i],l)),path:interpolate(a.road.path,b.road.path)}};
-    for (const k of ['offset','left','right','speed','angle','gap','lead_right']) {
-      if ((k==='gap'||k==='lead_right') && (a.lead_track!==b.lead_track || Math.abs(a.gap-b.gap)>10)) continue;
-      if (valid(a[k]) && valid(b[k])) out[k]=mix(a[k],b[k],t);
-    }
-    return out;
-  }
-  function draw(d,dt) {
-    const width=Math.min(1400,Math.round(canvas.clientWidth*Math.min(2,devicePixelRatio)));
-    const height=Math.min(900,Math.round(canvas.clientHeight*Math.min(2,devicePixelRatio)));
-    if (!width || !height) return;
-    if (canvas.width!==width || canvas.height!==height) { canvas.width=width; canvas.height=height; }
-    const scale=Math.min(width/560,height/330);
-    ctx.setTransform(scale,0,0,height/360,width/2-320*scale,0);
-    ctx.clearRect(-2000,0,4640,360);
-    cameraOffset=clamp((d.offset||0)*.65,-1,1);
-    distance=(distance+dt*Math.max(0,d.speed||0))%6;
-    ctx.fillStyle=fade(0,76,'#0c162b00','#34527c');
-    ctx.fillRect(-2000,0,4640,77);
-    ctx.fillStyle=fade(76,360,'#22395b','#080e1d');
-    ctx.fillRect(-2000,76,4640,284);
-    for (let x=60-distance;x>-1;x-=6) {
-      shape('#96c2f8',[project(x,-15),project(x,15),project(x+.075,15),project(x+.075,-15)],.17);
-    }
-    const {lines,path}=d.road;
-    const forward=points=>points.map(([x,y])=>[x+3.7,y]);
-    const pathColor=d.lateral?'#53e7ff':'#95a5c7';
-    strip(forward(path),.86,pathColor,.19);
-    strip(forward(path),.045,pathColor,.9);
-    lines.forEach((line,i)=>{
-      const prob=i?d.right:d.left;
-      if (!valid(prob) || prob<.15 || !line.length) return;
-      const points=[[-1,line[0][1]],...forward(line)];
-      const color=i?'#c4a1ff':'#65edff';
-      strip(points,.14,color,.16*prob);
-      strip(points,.055,color,clamp(prob,0,1));
-    });
-    if (d.gap>0 && d.gap<110 && valid(d.lead_right)) vehicle(d.gap+4.5,d.lead_right,true);
-    vehicle(0,0,false);
-    if (wheel) wheel.style.transform='rotate('+(-(d.angle||0))+'deg)';
-  }
-
+  const hud=window.roadHud, layers=hud?.options;
+  const {draw,blend,overlay}=window.roadRenderer(canvas,hud);
+  const inset=document.getElementById('road-inset');
+  const split=inset && window.roadRenderer(inset,hud);
   const $=id=>document.getElementById(id);
   let noticeUntil=0;
   const note=text=>{ if (!text && performance.now()<noticeUntil) return; if ($('view-note').textContent!==text) $('view-note').textContent=text; };
   let driving=false, visible=false, video=false, stream=null, lastImage=0, lastSample=0;
   const screenless=document.body.hasAttribute('data-screenless');
-  let previewReady=false;
-  const canStream=()=>screenless?previewReady:driving;
+  let previewReady=false, encoderReady=false, wantCamera=false, autoOpened=false;
+  let lastDemo=0, currentHealth=null, metric=false;
+  const canStream=()=>screenless?(previewReady || encoderReady):driving;
   const secure=location.protocol==='https:' && location.port==='8443';
   function stopStream() {
     if (stream) stream.abort();
@@ -116,6 +28,7 @@
   }
   function clear() {
     canvas.hidden=true;
+    inset.hidden=true;
     scene.dataset.live='false';
     wheel.style.transform='';
     cancelAnimationFrame(raf);
@@ -139,6 +52,7 @@
     demoButton.textContent=demo?'■ Stop demo · Simulated':'▶ 3D Demo';
     demoButton.setAttribute('aria-pressed',String(demo));
     clear();
+    hud.update(null,currentHealth,metric,demo);
     if (demo) {
       choose(false);
       note('');
@@ -154,7 +68,9 @@
       const x=i*i*.15;
       return [x,bend*x*x+side+(side?offset:offset*(1-Math.exp(-x/12)))];
     });
-    return {road:{lines:[line(-1.8),line(1.8)],path:line(0)},offset,angle:-2000*bend,
+    const pair=(width,strength)=>[-width,width].map(y=>({points:line(y),strength}));
+    return {road:{lines:[line(-1.8),line(1.8)],path:line(0),outer:pair(5.4,.78),edges:pair(7.1,.84)},
+            offset,angle:-2000*bend,cruise:24.59,limit:22.35,
             speed:18+4*Math.sin(t*.63),left:.95,right:.97,lateral:true,gap,lead_right:bend*gap*gap+offset};
   }
   function animate(now) {
@@ -166,7 +82,9 @@
       }
       canvas.hidden=false;
       scene.dataset.live='true';
-      draw(demoSample((now-demoStart)/1000),clamp((now-frameTime)/1000,0,.08));
+      const sample=demoSample((now-demoStart)/1000);
+      draw(sample,clamp((now-frameTime)/1000,0,.08));
+      if (now-lastDemo>160) {hud.display(sample);lastDemo=now;}
       frameTime=now;
       raf=requestAnimationFrame(animate);
       return;
@@ -186,58 +104,29 @@
     }
     raf=requestAnimationFrame(animate);
   }
-  // Match the narrow camera's calibrated projection. The model's lane z
-  // already includes camera height. Position z is relative to the vehicle.
-  function overlay(d,w,h) {
-    const [roll,pitch,yaw,height]=d.road.pose;
-    const [sr,sp,sy]=[roll,pitch,yaw].map(Math.sin), [cr,cp,cy]=[roll,pitch,yaw].map(Math.cos);
-    function pixel(x,y,z) {
-      const a=cr*y-sr*z, b=sr*y+cr*z, c=cp*x+sp*b;
-      const depth=cy*c-sy*a;
-      if (depth<1) return null;
-      return [w*(.5+2648/1928*(sy*c+cy*a)/depth),h*(.5+2648/1208*(cp*b-sp*x)/depth)];
-    }
-    function ribbon(line,width,zoff,color,alpha) {
-      const left=[],right=[];
-      for (const [x,y,z] of line) {
-        if (x<2 || !valid(z)) continue;
-        const a=pixel(x,y-width,z+zoff), b=pixel(x,y+width,z+zoff);
-        if (a && b) {left.push(a);right.push(b);}
-      }
-      if (left.length>=2) shape(color,left.concat(right.reverse()),alpha);
-    }
-    ribbon(d.road.path,.85,height,d.lateral?'#39dcff':'#b0c3dd',.32);
-    d.road.lines.forEach((line,i)=>{
-      const prob=i?d.right:d.left;
-      if (prob>.15) ribbon(line,.045,0,i?'#c4a1ff':'#65edff',prob);
-    });
-    if (d.gap>2 && valid(d.lead_right)) {
-      const p=d.road.path.find(([x])=>x>=d.gap);
-      if (!p || !valid(p[2])) return;
-      const tip=pixel(d.gap,d.lead_right,p[2]+height-1.65);
-      if (!tip) return;
-      const [x,y]=tip, r=clamp(w/d.gap*.45,8,42);
-      shape('#ffbe63',[[x-r,y-r],[x,y-r*.55],[x+r,y-r],[x,y]]);
-    }
-  }
   function image(frame) {
     if (!video || !canStream() || !visible || document.hidden) return;
     canvas.hidden=false;
     scene.dataset.live='true';
-    const w=frame.displayWidth,h=frame.displayHeight;
+    // Draw on an enlarged canvas so projected lines stay sharp on high-DPI phones.
+    const scale=canvas.clientWidth>frame.displayWidth*.8?2:1;
+    const w=scale*frame.displayWidth,h=scale*frame.displayHeight;
     if (canvas.width!==w || canvas.height!==h) { canvas.width=w; canvas.height=h; }
-    canvas.style.objectFit='contain';
+
     ctx.setTransform(1,0,0,1,0,0);
     ctx.drawImage(frame,0,0,w,h);
     lastImage=performance.now();
-    if (screenless) return note('Live · Road camera');
-    if (!target || lastImage-received>850) return note('Camera · waiting for road telemetry');
+    if (previewReady) return note('Preview · Model off');
+    if (lastImage-received>500) inset.hidden=true;
+    if (hud.path()==='off' && !layers.lanes && !layers.edges && !layers.lead) return note('');
+    if (!target || lastImage-received>500) return note('Camera · waiting for road telemetry');
     if (!target.road.pose) return note('Camera · waiting for calibration');
-    if (Math.abs(frame.timestamp-target.road.frame)>6) return note('Camera · waiting for synchronized telemetry');
+    if (Math.abs(frame.timestamp-target.road.frame)>5) return note('Camera · waiting for synchronized telemetry');
     note('');
     overlay(target,w,h);
   }
   function fallback(message) {
+    wantCamera=false;
     choose(false);
     noticeUntil=performance.now()+4500;
     note(message);
@@ -250,10 +139,10 @@
     lastImage=performance.now();
     note('Connecting to road camera…');
     const timeout=setInterval(()=>{
-      if (!signal.aborted && performance.now()-lastImage>(sync?1400:5200)) fallback('Camera timed out · 3D selected');
+      if (!signal.aborted && performance.now()-lastImage>(sync?750:5200)) fallback('Camera timed out · 3D selected');
     },300);
     try {
-      const res=await fetch('/road/live',{method:'POST',signal,cache:'no-store'});
+      const res=await fetch(screenless && driving?'/road/drive':'/road/live',{method:'POST',signal,cache:'no-store'});
       if (signal.aborted) return;
       if (screenless && !res.ok) {
         const detail=await res.json().catch(()=>null);
@@ -296,27 +185,25 @@
   }
   function choose(useVideo) {
     noticeUntil=0;
-    if (useVideo && screenless && !previewReady) return note('Waiting for fresh offroad data');
+    if (useVideo && screenless && !canStream()) return note(driving?'Waiting for onroad encoder':'Waiting for camera');
     if (useVideo && !screenless && !secure) { location.href='https://'+location.hostname+':8443/#drive'; return; }
     if (useVideo && !window.VideoDecoder) return fallback('Camera needs a browser supporting WebCodecs');
     if (video!==useVideo) {stopStream();clear();}
     video=useVideo;
-    if (screenless) {
-      scene.dataset.preview=String(video);
-      $('video-view').textContent=video?'Stop':'Camera';
-    }
-    canvas.style.objectFit=video?'contain':'fill';
+    scene.dataset.preview=String(previewReady && video);
+    $('video-view').textContent=previewReady && video?'Stop':'Camera';
+    scene.dataset.video=String(video);
     $('graphics').setAttribute('aria-pressed',String(!video));
     $('video-view').setAttribute('aria-pressed',String(video));
     note(screenless || driving?'':'Waiting for an active drive');
     if (video) camera();
-    if (!video && !raf && target) raf=requestAnimationFrame(animate);
+    if (!video && driving && !raf && target) raf=requestAnimationFrame(animate);
   }
-  $('graphics').onclick=()=>{setDemo(false);choose(false);};
-  $('video-view').onclick=()=>{setDemo(false);choose(!screenless || !video);};
-  $('focus-road').onclick=()=>{
-    const expanded=scene.parentElement.classList.toggle('road-focus');
-    $('focus-road').setAttribute('aria-label',expanded?'Restore gauges':'Expand road view');
+  $('graphics').onclick=()=>{wantCamera=false;setDemo(false);choose(false);};
+  $('video-view').onclick=()=>{
+    setDemo(false);
+    wantCamera=!video;
+    choose(wantCamera);
   };
   const standby=$('standby');
   async function standbySetting(body) {
@@ -337,6 +224,8 @@
   standby.onclick=()=>standbySetting({enabled:standby.getAttribute('aria-checked')!=='true'});
   function leaveView() {
     setDemo(false);
+    previous=target=null;
+    wantCamera=false;
     if (screenless && video) choose(false);
     stopStream();
     clear();
@@ -346,18 +235,31 @@
   window.roadView={
     navigate(view) {
       visible=view==='drive';
-      if (!visible) leaveView();
+      if (!visible) {hud.focus(false);leaveView();}
       if (view==='controls') standbySetting({});
     },
-    update(d,onroad,parked=false) {
+    update(d,onroad,parked=false,h=null,isMetric=false) {
+      currentHealth=h;
+      metric=isMetric;
+      const wasPreview=previewReady;
       driving=onroad;
       previewReady=screenless && parked && !onroad;
-      if (screenless && video && !previewReady) choose(false);
+      encoderReady=screenless && onroad && h?.camera===true;
+      if (screenless && video && (!canStream() || wasPreview!==previewReady)) {
+        if (!wasPreview) wantCamera=false;
+        choose(false);
+      }
+      if (parked) {autoOpened=false;wantCamera=false;}
+      if (visible && !document.hidden && onroad && !autoOpened) {
+        autoOpened=true;
+        if (layers.focus) hud.focus(true);
+        wantCamera ||= layers.camera && (screenless || secure);
+      }
       scene.dataset.onroad=String(onroad);
       demoButton.hidden=!parked || !visible || document.hidden;
       const link=$('replay-link');
       if (link) {
-        link.hidden=demoButton.hidden;
+        link.hidden=screenless || demoButton.hidden;
         if (!secure) link.href='https://'+location.hostname+':8443/replay';
       }
       if (!demoButton.hidden) {
@@ -368,6 +270,8 @@
         if (onroad) openDemo=false;
         setDemo(false);
       }
+      hud.update(d,h,metric);
+      if (visible && !document.hidden && onroad && wantCamera && canStream() && !video) choose(true);
       if (previewReady && video && visible && !document.hidden) {
         camera();
         return;
@@ -378,6 +282,7 @@
         note(video?'Waiting for an active drive':'');
         return;
       }
+      inset.hidden=!(layers.dual && video && d?.road);
       if (!d?.road) {
         previous=target=null;
         if (video) camera();
@@ -390,8 +295,10 @@
         received=now;
         lastSample=d.road.frame;
         target=d;
+        if (!inset.hidden && inset.clientWidth) split.draw(d,0);
         if (!video) note('');
       }
+      if (now-received>500) inset.hidden=true;
       if (video) camera();
       else if (!raf) raf=requestAnimationFrame(animate);
     }

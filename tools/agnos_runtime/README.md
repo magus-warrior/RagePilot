@@ -43,7 +43,13 @@ The archived 20.8 Lite deployment runs the manager with the cockpit and Panda ig
 
 The legacy `headless` runtime remains available for offroad web access without a managed deployment marker. It runs only the web server and diagnostics. Both modes require a local SSH tunnel and enforce same-origin writes while parked.
 
-### Preview the road camera
+### Use a phone as the temporary display
+
+Open **Drive** through the local SSH tunnel. Tap the expand icon for a full driving display. The sliders open per-browser display options. **Match comma** uses the saved path style. The options include automatic expansion, automatic camera selection at ignition, an optional wake lock and a split view on tall phones. The phone can show speed, cruise MAX, a Toyota dashboard speed sign, lead gap, turn signals, blind spots and live text alerts when available. Vehicle and model settings stay locked at ignition.
+
+With the engine on and the manager started, **Camera** subscribes to the running encoder. The browser draws the calibrated narrow-camera overlay only when frame IDs agree within five frames and the model data is fresh. Missing calibration leaves plain video. **3D** uses the same live lane lines, road edges, path and lead data without camera calibration. The two displays work with trip recording off. If the encoder is disabled, use 3D. The phone display is passive and may lag or disconnect.
+
+### Preview the road camera offroad
 
 Open **Drive → Camera** in Chromium over the local SSH tunnel. Allow a few seconds for the encoder to produce a keyframe. The expand button enlarges the view. **Stop**, choosing **3D**, leaving Drive, hiding the tab or closing the page releases the camera and encoder. Only one viewer can stream at a time. The preview is local, has no driving overlays and starts no recorder. It requires fresh offroad diagnostics and CPU temperature below the offroad limit. If the camera is busy or diagnostics go stale, the preview stops or refuses to open.
 
