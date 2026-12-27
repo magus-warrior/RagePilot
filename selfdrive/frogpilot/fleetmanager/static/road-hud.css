@@ -145,3 +145,21 @@ body.road-open{overflow:hidden}
  body:not(.road-open) #drive{grid-template-rows:minmax(0,1fr)}
  body:not(.road-open) .strip{display:none}
 }
+
+/* Touch targets for the phone and expanded road view. */
+#road-max{pointer-events:auto;cursor:pointer;font-family:inherit;min-height:48px}
+#sign:not([hidden]){display:block}
+#view-buttons #road-voice{display:none}
+.road-focus #view-buttons #road-voice{display:grid;color:var(--ice)}
+.road-focus .scene:has(#road-voice) .mode{max-width:calc(94% - 305px)}
+#max-presets,.quick-actions{display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+.quick-actions{margin:10px 0}
+.quick-actions button,#max-presets button{background:#16334b;color:#baf5ff;border:1px solid #35617a;border-radius:14px;font-weight:650;min-height:50px;padding:8px}
+#max-presets [aria-pressed=true]{background:#7decff;color:#03212f}
+#max-controls{width:100%;text-align:left}
+@media(min-width:450px){#max-presets{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@container(max-width:670px){.road-focus .scene:has(#road-voice) .mode{max-width:94%}}
+@media(orientation:landscape) and (max-height:540px){
+ .road-focus .scene:has(#road-voice) .mode{max-width:calc(100% - 318px)}
+ .road-focus .scene:has(#road-voice) #hud-lanes{bottom:70px;left:50%}
+}

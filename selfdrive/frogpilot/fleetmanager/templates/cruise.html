@@ -4,11 +4,13 @@
   <div class="actions">
     <a id="max-secure" hidden>Open HTTPS cockpit</a>
     <button id="max-pair" hidden>Pair this phone</button>
+    <div id="max-presets" role="group" aria-label="Quick speeds" hidden></div>
+    <button id="max-controls" hidden>Speed Limit Controller ›</button>
     <select id="max-speed" aria-label="Cruise MAX speed" hidden></select>
     <button id="max-set" hidden disabled>Set MAX</button>
     <button id="max-refresh" hidden>Refresh</button>
     <button id="max-forget" hidden>Unpair</button>
   </div>
-  <p>Changes MAX once. The steering wheel and new posted limits take priority. This cannot engage cruise.</p>
+  <p id="max-help">Changes MAX once. The steering wheel and new posted limits take priority. This cannot engage cruise.</p>
 </dialog>
 <script src="/static/cruise.js"></script>

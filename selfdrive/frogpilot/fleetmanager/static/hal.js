@@ -262,8 +262,8 @@
   }
   // Voice can preselect a value. Only the separate Set button can submit it.
   function cruiseRequest(raw) {
-    const phrase = raw.toLowerCase().trim().replace(/^hey hall?[, ]+/, '').replace(/[.!?]$/, '').trim();
-    const match = phrase.match(/^set (?:the )?cruise(?: control)?(?: speed)?(?: to| at)? (.+)$/);
+    const phrase = raw.toLowerCase().trim().replace(/\s+/g,' ').replace(/^hey hall?[, ]+/, '').replace(/[.!?]$/, '').trim();
+    const match = phrase.match(/^set (?:the )?(?:cruise(?: control)?(?: speed)?|speed|max)(?: to| at)? (.+)$/);
     if (!match) return null;
     const parts = match[1].match(/^(.+?)(?: *(mph|miles per hour|km\/h|kph|kilometers per hour))?$/);
     const unit = parts[2] ? (/^m/.test(parts[2]) ? 'mph' : 'km/h') : document.body.dataset.cruiseUnits;
@@ -281,7 +281,9 @@
     const kph = unit==='mph' ? speed*1.609344 : speed;
     if (kph<8 || kph>145) return 'That speed is outside the cruise range. No change made.';
     if (location.protocol==='https:' && location.port==='8443' && window.openCruise) {
+      if (el('max-dialog')?.open) return 'Close the current cruise review first.';
       window.openCruise(unit,speed);
+      if (document.body.hasAttribute('data-screenless')) return 'I heard '+speed+' '+unit+'. Dashcam mode. Cruise unchanged.';
       return 'I heard '+speed+' '+unit+'. Review cruise MAX and tap Set to confirm.';
     }
     return 'I heard '+speed+' '+unit+'. Cruise is unchanged. Use the steering wheel controls.';
@@ -349,6 +351,15 @@
     if (speaking) { speaking=false; silence(); audioMode(mode ? 'ambient' : null); }
     const cruise = cruiseRequest(raw);
     if (cruise) return reply(cruise);
+    if (document.body.hasAttribute('data-wifi') && /^(open|show) /.test(q)) {
+      if (/^(open|show) (the )?(driving )?(controls|settings|model|models)$/.test(q)) {
+        el('hal-close').click();
+        location.hash='controls';
+        if (/models?$/.test(q)) el('model-tile').click();
+        return;
+      }
+      return reply('Try “open controls” or “open models”.');
+    }
     if (/^(open|show) (the )?(driving )?settings$/.test(q)) return propose('driving settings','/tools#driving-settings');
     if (/^(open|show) (trip )?diagnostics$/.test(q)) return propose('trip diagnostics','/diagnostics');
     if (/^(open|show) tools$/.test(q)) return propose('tools','/tools');
@@ -619,6 +630,8 @@
   const panel = el('hal-panel');
   if (panel) {
     const trigger = el('hal');
+    const roadVoice = el('road-voice');
+    if (roadVoice) roadVoice.onclick=()=>trigger.click();
     trigger.setAttribute('aria-controls',panel.id);
     trigger.setAttribute('aria-expanded','false');
     // Run this separately from recognition. Never record or transmit samples.
@@ -687,7 +700,7 @@
     }
     function begin() {
       endTest();
-      if (!canRecognize) return idle();
+      if (!canRecognize) { idle(); return keyboard(); }
       el('wake').checked=true;
       el('wake').onchange();
     }
@@ -697,7 +710,7 @@
       panel.hidden=false;
       panel.scrollTop=0;
       el('heard').textContent='';
-      el('reply').textContent='Ask “check memory” directly. Say “Hey Hal” for actions.';
+      el('reply').textContent='Try “Hey Hal, set cruise to 55 mph” or “check memory”.';
       trigger.setAttribute('aria-expanded','true');
       begin();
     };

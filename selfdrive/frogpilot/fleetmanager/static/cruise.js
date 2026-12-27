@@ -7,6 +7,20 @@
   function show(...ids) {
     for (const child of dialog.querySelector('.actions').children) child.hidden=!ids.includes(child.id.slice(4));
   }
+  function presets(values, choose) {
+    const group=el('presets');
+    group.replaceChildren();
+    for (const n of values) {
+      const b=document.createElement('button');
+      b.textContent=n+' '+unit;
+      b.setAttribute('aria-pressed',String(n===proposed));
+      b.onclick=()=>{
+        for (const other of group.children) other.setAttribute('aria-pressed',String(other===b));
+        choose(n);
+      };
+      group.append(b);
+    }
+  }
   async function send(body) {
     const response=await fetch('/ragepilot/cruise',{method:'POST',cache:'no-store',
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -54,7 +68,10 @@
       };
       speed.onchange();
       message('Current MAX · '+current+' '+unit+'. '+(proposed && !speed.value?'Requested speed outside available choices. ':'')+'Confirm within eight seconds.');
-      show('speed','set','forget');
+      const options=Array.from(speed.options).slice(1).map(o=>Number(o.value));
+      const quick=options.filter(n=>n%5===0 || Math.abs(current-n)===1);
+      presets(quick.length?quick:options,n=>{speed.value=String(n);speed.onchange();});
+      show('presets','speed','set','forget');
       const expire=()=>{show('refresh');message('Selection expired. Refresh for current choices.');};
       const remaining=8000-(performance.now()-started);
       if (remaining<=0) return expire();
@@ -74,6 +91,15 @@
   window.openCruise=(units,requested)=>{
     unit=units;proposed=requested;
     dialog.showModal();
+    if (document.body.hasAttribute('data-screenless')) {
+      const preview=n=>message((n?n+' '+unit+' · ':'')+'Dashcam mode. Cruise unchanged.');
+      presets(unit==='mph'?[25,35,45,55,60,65,70,75]:[30,50,60,80,90,100,110,120],preview);
+      preview(requested);
+      el('help').textContent='Preview only. No speed is sent or saved for later.';
+      el('controls').onclick=()=>{dialog.close();document.getElementById('hal-close')?.click();location.hash='controls';};
+      show('presets','controls');
+      return;
+    }
     if (location.protocol!=='https:' || location.port!=='8443') {
       message('Open the trusted cockpit, then tap Cruise to pair or set MAX.');
       el('secure').href='https://'+location.hostname+':8443/';

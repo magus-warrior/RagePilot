@@ -105,6 +105,10 @@ def main():
     manager.manager_thread(observer=True)
   finally:
     manager.manager_cleanup()
+  # Signal the host only after a normal manager exit and completed cleanup.
+  # The compatibility chroot cannot issue its own systemd reboot.
+  if params.get_bool('DoReboot'):
+    sys.exit(85)
 
 
 if __name__ == '__main__':

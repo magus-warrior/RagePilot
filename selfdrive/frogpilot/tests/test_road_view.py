@@ -236,3 +236,64 @@ def test_wifi_https_display(monkeypatch):
   assert client.post('/road/drive', headers={'Origin':base}, **args).status_code == 409
   assert client.get('/', headers={'Host':'localhost:8082'}, **args).status_code == 403
   assert client.get('/', base_url=base, environ_overrides={'REMOTE_ADDR':'10.8.1.1'}).status_code == 403
+
+
+def test_approved_phone_cruise_off_settings(tmp_path, monkeypatch):
+  import json
+  import time
+  from flask import Flask
+  from unittest.mock import Mock
+  from openpilot.system.manager import screenless_controls as sc
+  from openpilot.system.manager.headless import configure
+  monkeypatch.setenv('AGNOS_VERSION', '20.8')
+  fleet = Mock()
+  fleet.get_ragepilot_models.side_effect = lambda: dict(models=[dict(id='one', installed=True), dict(id='two', installed=True)],
+                                                       randomizer=False, selected='one', environment='private')
+  fleet.cockpit_controls.side_effect = lambda *a: dict(values=dict(speed_limit_controller=False,telemetry=True))
+  offroad, quiet = False, True
+  phone = sc.PhoneSettings(fleet, lambda:offroad, lambda:quiet, tmp_path)
+  address = '192.168.4.3'
+  monkeypatch.setattr(sc, 'neighbor', lambda ip: 'aa')
+  grant = dict(address=address, mac='aa', until=time.monotonic()+60, boot=sc.BOOT.read_text().strip())
+  phone.grant.write_text(json.dumps(grant))
+  app = Flask(__name__)
+  configure(app, lambda:offroad, lambda:dict(observer=True), phone)
+  client = app.test_client()
+  base = 'https://example.local:8443'
+  def post(path, data, origin=base, ip=address, browser=client):
+    return browser.post(path,base_url=base,json=data,headers={'Origin':origin},
+                        environ_overrides={'ragepilot.wifi': True,'REMOTE_ADDR':ip})
+  auth = '/ragepilot/phone'
+  assert post(sc.MODELS, {'model':'two'}).status_code == 403
+  assert post(auth, {}, 'https://other').status_code == 403
+  assert not post(auth, {}, ip='192.168.4.4').json['paired']
+  claim = post(auth, {})
+  assert claim.json['paired'] and 'HttpOnly' in claim.headers['Set-Cookie'] and not phone.grant.exists()
+  assert not post(auth, {}, browser=app.test_client()).json['paired']
+  assert post(sc.CONTROLS, {'telemetry':False}).status_code == 409
+  assert post(sc.CONTROLS, {'speed_limit_controller':1}).status_code == 409
+  assert post(sc.MODELS, {'model':'two'}, 'https://other').status_code == 403
+  assert post('/ragepilot/cruise', {}).status_code == 403
+  assert post('/ragepilot/model-reboot', {}).status_code == 400
+  assert post('/ragepilot/model-reboot', {'cancelDevice':True}).status_code == 400
+  assert post(sc.MODELS, {'model':'two'}).status_code == 403
+  models = client.get(sc.MODELS, base_url=base, environ_overrides={'ragepilot.wifi':True}).json
+  assert models['model_reboot'] and 'environment' not in models
+  assert post(sc.CONTROLS, {'speed_limit_controller':True}).json['queued']['speed_limit_controller']
+  phone.tick()
+  fleet.set_ragepilot_model.assert_not_called()
+  assert all(not call.args for call in fleet.cockpit_controls.call_args_list)
+  phone.deadline = 0
+  phone.tick()
+  assert phone.pending is None
+  quiet = False
+  assert post(sc.CONTROLS, {'speed_limit_controller':True}).status_code == 409
+  quiet = True
+  assert post(sc.CONTROLS, {'speed_limit_controller':True}).status_code == 200
+  offroad, quiet = True, False
+  phone.tick()
+  phone.tick()
+  fleet.cockpit_controls.assert_called_with({'speed_limit_controller':True})
+  assert phone.pending is None
+  assert post(sc.CONTROLS, {'telemetry':False}).status_code == 200
+  fleet.cockpit_controls.assert_called_with({'telemetry':False})

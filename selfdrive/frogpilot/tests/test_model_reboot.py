@@ -94,7 +94,7 @@ def test_offroad_requires_fresh_device_and_matching_flags():
 
 
 @pytest.mark.parametrize('device', [True, False])
-def test_confirmed_offroad_reboot_without_control_publishers(device):
+def test_offroad_reboot_blocks_without_live_cruise_evidence(device):
   state, params = State(), Params()
   for name in ('frogpilotCarState', 'carControl', 'controlsState'):
     state.valid[name] = state.alive[name] = False
@@ -112,8 +112,9 @@ def test_confirmed_offroad_reboot_without_control_publishers(device):
   for tick in range(5):
     now = 10. + tick * .25
     control.step(control.generation, *disengagement_snapshot(state, now, params), now)
-    assert params.get_bool('DoReboot') == (tick == 4)
-  assert params.get('Model') == (b'old' if device else 'new')
+    assert not params.get_bool('DoReboot')
+  assert params.get('Model') == b'old'
+  assert control.status()['pending']
 
 
 def test_model_is_committed_only_after_sustained_disengagement():

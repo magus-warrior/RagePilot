@@ -77,6 +77,7 @@ case "${1:-check}" in
       export RAGEPILOT_HARDWARE=lite DISABLE_DRIVER=1
     fi
     export AGNOS_VERSION="$(< /VERSION)" HOME=/home/comma
+    result=0
     chroot --userspec=comma:comma --groups="$(id -G comma | tr ' ' ',')" "$root" /bin/bash -ec '
       source /etc/profile
       cd "$1"
@@ -101,7 +102,12 @@ case "${1:-check}" in
         cd system/manager
         exec ./manager.py
       fi
-    ' bash "$repo" "$2"
+    ' bash "$repo" "$2" || result=$?
+    if [[ $2 == observe && $result == 85 && -f /data/params/d/DoReboot && $(< /data/params/d/DoReboot) == 1 ]]; then
+      systemctl reboot
+    else
+      exit "$result"
+    fi
     ;;
   *) echo 'Use check, install IMAGE, check-compat, check-stack, install-bench IMAGE, check-headless, headless, check-observe, or observe' >&2; exit 2 ;;
 esac

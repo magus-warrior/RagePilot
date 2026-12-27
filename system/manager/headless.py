@@ -30,7 +30,8 @@ def camera_ready(state, now):
           state.get("encoding") is True and 0 <= now - state.get("checked", -2) < 1)
 
 
-def configure(app, parked, status=None):
+def configure(app, parked, status=None, phone=None):
+  from openpilot.system.manager.screenless_controls import COOKIE, MODELS, CONTROLS
   from flask import jsonify, request
   from openpilot.system.manager.screenless_wifi import DISPLAY_KEYS
   from openpilot.selfdrive.frogpilot.fleetmanager.road_view import register_preview
@@ -48,6 +49,39 @@ def configure(app, parked, status=None):
     if request.environ.get('ragepilot.wifi'):
       read = request.method in ('GET', 'HEAD') and (request.path in ('/', '/ragepilot/health') or request.path.startswith('/static/'))
       camera = request.method == 'POST' and request.path in ('/road/live', '/road/drive')
+      if phone and request.method in ('GET', 'HEAD') and request.path == '/hal/status':
+        return None
+      if phone and request.path in (MODELS, CONTROLS, '/ragepilot/phone', '/ragepilot/model-reboot'):
+        if request.method == 'POST':
+          if (request.headers.get('Origin') != request.host_url.rstrip('/') or not request.is_json or
+              not request.content_length or request.content_length > 512):
+            return jsonify(error='Use the HTTPS cockpit.'), 403
+        elif request.method != 'GET':
+          return jsonify(error='Unsupported request.'), 403
+        paired = phone.paired(request.cookies.get(COOKIE))
+        if request.path == '/ragepilot/phone' and request.method == 'POST':
+          if paired:
+            return jsonify(paired=True)
+          token = phone.claim(request.remote_addr)
+          response = jsonify(paired=bool(token))
+          if token:
+            response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite='Strict', max_age=30*86400)
+          return response
+        if not paired or request.path == '/ragepilot/phone':
+          return jsonify(error='This browser is display only. Open the paired phone.'), 403
+        if request.path == '/ragepilot/model-reboot':
+          if request.method == 'POST':
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict) or not (set(data) == {'model'} and isinstance(data['model'], str) or
+                                                  set(data) == {'cancel'} and data['cancel'] is True):
+              return jsonify(error='Choose a model or cancel.'), 400
+          return None  # Fleet Manager's existing two-minute model reboot coordinator.
+        if request.method == 'GET':
+          return phone.handle(request.path)
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+          return jsonify(error='Choose one setting.'), 400
+        return phone.handle(request.path, data)
       if not (read or camera):
         return jsonify(error="Display only."), 403
     elif request.host.partition(":")[0] not in ("127.0.0.1", "localhost"):
@@ -69,10 +103,14 @@ def configure(app, parked, status=None):
   def describe_mode(response):
     wifi = request.environ.get('ragepilot.wifi')
     if wifi:
+      response.headers['Cache-Control'] = 'no-store'
+      response.headers['Permissions-Policy'] = 'microphone=(self), camera=()'
       response.headers['X-Frame-Options'] = 'DENY'
       response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
       if response.status_code >= 500:
         response.set_data("Display unavailable.")
+    if wifi and request.path in (MODELS, CONTROLS):
+      return response
     if response.status_code == 200 and request.path in ("/ragepilot/controls", "/ragepilot/health", "/ragepilot/models"):
       data = response.get_json()
       if wifi:
@@ -103,7 +141,8 @@ def main():
   latest = {}
   if observing:
     import cereal.messaging as messaging
-    sm = messaging.SubMaster(["pandaStates", "deviceState", "controlsState", "managerState"], frequency=5)
+    from openpilot.system.manager.screenless_controls import PhoneSettings
+    sm = messaging.SubMaster(["pandaStates", "deviceState", "controlsState", "managerState", "carState", "carControl"], frequency=5)
 
   def monitor():
     sm.update(0)
@@ -120,11 +159,21 @@ def main():
     required = {p.name: p.running for p in sm["managerState"].processes if p.shouldBeRunning}
     missing = [name for name, running in required.items() if not running]
     encoding = bool(required.get("camerad") and required.get("encoderd"))
-    latest.update(missing=missing, ignition=ignition, started=device, checked=now, alert=alert,
+    cs, cc = sm['carState'], sm['carControl']
+    quiet = (fresh('carState', .35) and fresh('carControl', .35) and fresh('controlsState', .35) and cs.canValid and
+             cs._has('cruiseState') and not cs.cruiseState.enabled and not cs.cruiseState.available and
+             not (cc.enabled or cc.latActive or cc.longActive or controls.enabled))
+    latest.update(quiet=quiet, missing=missing, ignition=ignition, started=device, checked=now, alert=alert,
                   manager=fresh("managerState", 2), encoding=encoding)
 
+    phone.tick()
+
+  def cruise_off():
+    return (latest.get('manager') is True and latest.get('quiet') is True and latest.get('started') is True and
+            latest.get('ignition') is True and 0 <= time.monotonic() - latest['checked'] < .4)
+
   def status():
-    return dict(observer=True, camera=camera_ready(latest, time.monotonic()), stopped=latest.get("missing", []), ignition=latest.get("ignition"), started=latest.get("started"),
+    return dict(observer=True, cruise_off=cruise_off(), camera=camera_ready(latest, time.monotonic()), stopped=latest.get("missing", []), ignition=latest.get("ignition"), started=latest.get("started"),
                 manager=latest.get("manager", False), alert=latest.get("alert", ""))
 
   def parked():
@@ -138,7 +187,8 @@ def main():
 
   if not observing:
     check()
-  configure(app, parked, status if observing else None)
+  phone = PhoneSettings(fleet, parked, cruise_off) if observing else None
+  configure(app, parked, status if observing else None, phone)
   diagnostics = managed_processes["toad_diagnostics"]
   diagnostics.prepare()
   if args.mode == "check-headless":

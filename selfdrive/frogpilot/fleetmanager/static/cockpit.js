@@ -37,7 +37,13 @@
     scale();
     render(last);
   };
-  $('cruise-tile').onclick=()=>window.openCruise(metric()?'km/h':'mph');
+  const wifi=document.body.hasAttribute('data-wifi');
+  const authorize=wifi?read('/ragepilot/phone',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>null):null;
+  const canStage=(state,h)=>state?.staging && h?.cruise_off && h?.fresh;
+  const canSave=(state,h)=>state?.writable && h?.fresh && h.onroad===false;
+  const queuedNote='Queued for offroad for up to 10 minutes. Rebooting first cancels.';
+  $('controls-model').onclick=()=>$('model-tile').click();
+  $('controls-max').onclick=$('road-max').onclick=$('cruise-tile').onclick=()=>window.openCruise(metric()?'km/h':'mph');
   const plots = [
     ['CPU temperature','max_cpu_temp_c','°C',100], ['Memory use','memory_percent','%',100],
     ['CPU load','cpu','%',100], ['Model latency','model_ms',' ms',80],
@@ -73,7 +79,7 @@
     $('link').dataset.ok=String(ok);
     set('link',ok?'Connected':h?'Stale data':'Offline');
     set('road',!ok?'No live data':h.observer?(!h.manager || h.ignition==null?'Waiting for Panda':h.started?'Dashcam · Controls off':h.ignition?'Ignition · Waiting':'Offroad · Web'):h.screenless?'Offroad · Web':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
-    $('cruise-tile').disabled=!!h?.screenless;
+    document.body.dataset.cruiseUnits=metric()?'km/h':'mph';
     const parked=ok && h.onroad===false && (!h.observer || (h.manager && h.ignition===false && h.started===false));
     const active=ok && h.onroad && (!h.observer || (h.manager && h.ignition===true && h.started===true));
     window.roadView?.update(active?d:null,!!active,parked,h,metric());
@@ -91,8 +97,8 @@
     set('record',!ok?'No live data':h.screenless && !h.observer?'Recorder off':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
     set('assist',!ok?'Waiting for fresh device readings.':h.observer?(h.stopped?.length?'Stopped · '+h.stopped.join(', '):h.alert || (h.started?'Passive · Manual driving':'Passive · Ignition monitor')):h.screenless?'AGNOS '+h.agnos+' · Screenless · Vehicle controls off':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
     graph(ok?h:null);
-    if (settings) set('lock',settings.writable && ok && !h.onroad?'Offroad · editable':'Read only');
-    for (const b of $('switches').querySelectorAll('button')) b.disabled=writing || !ok || h.onroad || !settings?.writable;
+    if (settings) set('lock',canSave(settings,h)?'Offroad · editable':canStage(settings,h)?'Cruise off · next start':'Read only');
+    for (const b of $('switches').querySelectorAll('button')) b.disabled=writing || !(canSave(settings,h) || (canStage(settings,h) && b.dataset.key==='speed_limit_controller'));
   }
   async function read(path, options={}) {
     const timeout = new AbortController(), handle=setTimeout(()=>timeout.abort(),3500);
@@ -119,13 +125,14 @@
     clearTimeout(timer);
     if (document.hidden || busy) return;
     busy=true;
-    const wasMetric=metric();
+    const wasMetric=metric(), wasQuiet=last?.cruise_off, wasOnroad=last?.onroad;
     const sent=performance.now();
     try {
       last=await get('/health');
       if (last.onroad && performance.now()-sent>650) last=null;
     } catch {last=null;}
     if (metric()!==wasMetric) scale();
+    if (wifi && view==='controls' && last?.fresh && settings && (wasQuiet!==last.cruise_off || wasOnroad!==last.onroad)) loadSettings();
     clearTimeout(expiry);
     if (last?.onroad) expiry=setTimeout(()=>{last=null;render(null);},850);
     render(last);
@@ -200,8 +207,8 @@
   let catalog, choice, pending=false, checking=false, retry;
   function updateModel() {
     set('model',pending?'Pending…':modelName(last?.model));
-    $('reboot').disabled=checking || !last?.fresh || !!last.onroad && !!catalog?.screenless;
-    if (choice) set('gate',last?.fresh && last.reboot_hint || 'Waiting for fresh device data');
+    $('reboot').disabled=checking || !last?.fresh || (!!catalog?.screenless && !catalog.model_reboot && !!last.onroad);
+    if (choice) set('gate',last?.fresh && last.reboot_hint || (last?.cruise_off?'Cruise MAIN off':'Waiting for confirmed cruise MAIN off'));
   }
   function panel(message,mode) {
     set('picker-state',message);
@@ -227,7 +234,7 @@
       button.append(tag);
       button.onclick=()=>{
         choice=item.id;
-        if (catalog.screenless) {
+        if (catalog.screenless && !catalog.model_reboot) {
           panel('Save '+item.name+' for the next normal start? This disables model randomization.', 'save');
         } else panel('Reboot with '+item.name+'?', 'confirm');
         updateModel();
@@ -235,7 +242,8 @@
       };
       list.append(button);
     }
-    if (catalog.screenless && list.childElementCount && !message) message='Choose an installed model for the next normal start.';
+    if (!message && catalog.notice) message=catalog.notice;
+    if (catalog.screenless && !catalog.model_reboot && list.childElementCount && !message) message='Choose an installed model for the next normal start.';
     panel(message || (list.childElementCount?'Choose an installed model to review the reboot checks.':'No installed models available.'),'list');
   }
   async function checkReboot(body) {
@@ -267,24 +275,25 @@
     clearTimeout(retry);
     checking=true;
     try {
+      await authorize;
       catalog=await read('/ragepilot/models');
       for (const item of catalog.models) names.set(item.id,item.name);
-    } catch {
-      panel('Models unavailable. Reopen Model to retry.');
+    } catch (error) {
+      panel(error.code===403?error.message:'Models unavailable. Reopen Model to retry.');
       checking=false;
       if (pending) retry=setTimeout(()=>checkReboot(),1000);
       return;
     }
     checking=false;
-    if (catalog.screenless) listModels();
+    if (catalog.screenless && !catalog.model_reboot) listModels();
     else await checkReboot();
   };
   $('close-picker').onclick=()=>picker.close();
   $('back').onclick=()=>listModels();
   $('reboot').onclick=async()=>{
     if (!choice || !last?.fresh || checking) return;
-    if (!catalog.screenless) return checkReboot({model:choice});
-    if (last.onroad) return;
+    if (!catalog.screenless || catalog.model_reboot) return checkReboot({model:choice});
+    if (last.onroad && !canStage(catalog,last)) return;
     checking=true;
     updateModel();
     try {
@@ -331,13 +340,13 @@
       key,'Offset · '+b.lower+'–'+b.upper+' '+b.unit,'Added to the posted limit.',-b.limit,b.limit,1,b.unit
     ]);
     for (const [key,name,desc,min,max,step,unit] of [fields[0],...offsets,...fields.slice(1)]) {
-      const val=settings.values[key];
+      const val=settings.queued?.[key] ?? settings.values[key];
       const row=document.createElement('article'), text=document.createElement('div'), title=document.createElement('b'), note=document.createElement('small');
-      title.textContent=name; note.textContent=desc;
+      title.textContent=name; note.textContent=settings.queued?.[key]!==undefined?'Queued · currently '+(settings.values[key]?'on':'off'):desc;
       text.append(title,note); row.append(text);
       function action(label,v) {
         const b=document.createElement('button');
-        b.textContent=label;
+        b.dataset.key=key; b.textContent=label;
         b.setAttribute('aria-label',name+(unit?' '+label:''));
         b.onclick=()=>save(key,v,name);
         return b;
@@ -362,9 +371,13 @@
     settings=null;
     render(last);
     try {
+      await authorize;
       settings=await read('/ragepilot/controls');
-      set('saved','Saved preferences · changes require offroad mode.');
+      set('saved',settings.notice || (settings.queued?.speed_limit_controller!==undefined?queuedNote:settings.staging?'Cruise MAIN is off. Queue Speed Limit Controller for offroad.':wifi && !settings.writable?'Turn cruise MAIN off to queue Speed Limit Controller. Other changes require offroad mode.':'Saved preferences · changes require offroad mode.'));
     } catch(e) {
+      if (e.code===403) {
+        $('switches').replaceChildren(); set('lock','Display only');set('saved',e.message);return;
+      }
       if (e.code===404) {
         try {
           const [state,hal]=await Promise.all([get(''),read('/hal/status')]);
@@ -377,17 +390,17 @@
     else { $('switches').replaceChildren(); set('lock','Offline'); set('saved','Could not read settings. Reopen Controls to retry.'); }
   }
   async function save(key,value,name) {
-    if (writing || !settings?.writable || !last?.fresh || last.onroad || settings.values[key]===value) return;
+    if (writing || !(canSave(settings,last) || (key==='speed_limit_controller' && canStage(settings,last)))) return;
     writing=true; render(last); set('saved','Saving '+name+'…');
     try {
       settings=await read('/ragepilot/controls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[key]:value})});
-      set('saved',settings.values[key]===value?name+' saved.':'Value did not match. Check the device.');
+      set('saved',settings.queued?.[key]!==undefined?queuedNote:settings.values[key]===value?name+' saved.':'Value did not match. Check the device.');
     } catch (e) {set('saved',name+' could not be verified. Reopen Controls to refresh.');settings.writable=false;}
     finally { writing=false; paintSettings(); }
   }
   function navigate() {
     view=location.hash.slice(1);
-    if (document.body.hasAttribute('data-wifi') && ['controls','trips'].includes(view)) view='drive';
+    if (wifi && view==='trips') view='drive';
     if (!['drive','telemetry','trips','controls','tools'].includes(view)) view='drive';
     document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!==view);
     document.querySelectorAll('nav a').forEach(a=>{
