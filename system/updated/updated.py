@@ -215,26 +215,15 @@ def finalize_update(manual_update_requested, params, frogpilot_toggles) -> None:
 
 
 def handle_agnos_update() -> None:
-  from openpilot.system.hardware.tici.agnos import flash_agnos_update, get_target_slot_number
-
+  # An app update must never stage firmware over the recovery slot. Read only
+  # the staged version policy, without running the launcher's service setup.
   cur_version = HARDWARE.get_os_version()
-  updated_version = run(["bash", "-c", r"unset AGNOS_VERSION && source launch_env.sh && \
-                          echo -n $AGNOS_VERSION"], OVERLAY_MERGED).strip()
-
-  cloudlog.info(f"AGNOS version check: {cur_version} vs {updated_version}")
-  if cur_version == updated_version:
-    return
-
-  # prevent an openpilot getting swapped in with a mismatched or partially downloaded agnos
-  set_consistent_flag(False)
-
-  cloudlog.info(f"Beginning background installation for AGNOS {updated_version}")
-  set_offroad_alert("Offroad_NeosUpdate", True)
-
-  manifest_path = os.path.join(OVERLAY_MERGED, "system/hardware/tici/agnos.json")
-  target_slot_number = get_target_slot_number()
-  flash_agnos_update(manifest_path, target_slot_number, cloudlog)
-  set_offroad_alert("Offroad_NeosUpdate", False)
+  policy = "unset AGNOS_VERSION && source system/hardware/tici/agnos_version.sh && ragepilot_agnos_version"
+  updated_version = run(["bash", "-c", policy], OVERLAY_MERGED).strip()
+  if not cur_version or cur_version != updated_version:
+    set_consistent_flag(False)
+    raise RuntimeError(f"Staged RagePilot requires AGNOS {updated_version}, running {cur_version}")
+  cloudlog.info(f"Keeping installed AGNOS {cur_version}")
 
 
 

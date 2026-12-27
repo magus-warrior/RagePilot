@@ -128,6 +128,10 @@ The [authenticated service](selfdrive/frogpilot/window_control/server.py) must b
 
 ## Hardware and vehicle support
 
+**Keep the installed AGNOS version.** Launch and app updates follow the running OS, including a fallback slot. Start with the [runtime check and installation guide](tools/agnos_runtime/README.md) on comma 3, 3X and compatible Lite devices. If a newer OS lacks the legacy prebuilt libraries, the guide includes an optional bench runtime. Hardware support still needs verification on each model.
+
+The [C3 Lite 20.8 upgrade](tools/c3_lite_agnos/README.md) is a separate bench experiment for one TICI revision. Normal installation never runs it.
+
 **One install, automatic startup.** The manager checks the driver camera stream, speaker output and microphone input independently. Missing devices skip their corresponding services. The manager retries as devices come online. The UI and road camera processes can start without those peripherals.
 
 **Standard comma 3/3X is the default configuration.** This is an unverified hardware target. On a car, the manager starts the driver monitoring model, attention monitoring, microphone and alert playback. Missing monitoring data, missing processes or an offline sound card at startup block engagement. A hardware failure never selects Lite mode automatically.

@@ -4,7 +4,7 @@ if [ -z "$BASEDIR" ]; then
   BASEDIR="/data/openpilot"
 fi
 
-source "$BASEDIR/launch_env.sh"
+source "$BASEDIR/launch_env.sh" || exit 1
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null && pwd )"
 
@@ -19,16 +19,6 @@ function agnos_init {
   # udev does this, but sometimes we startup faster
   sudo chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
   sudo chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
-
-  # Check if AGNOS update is required
-  if [ $(< /VERSION) != "$AGNOS_VERSION" ]; then
-    AGNOS_PY="$DIR/system/hardware/tici/agnos.py"
-    MANIFEST="$DIR/system/hardware/tici/agnos.json"
-    if $AGNOS_PY --verify $MANIFEST; then
-      sudo reboot
-    fi
-    $DIR/system/hardware/tici/updater $AGNOS_PY $MANIFEST
-  fi
 }
 
 function launch {
@@ -80,6 +70,11 @@ function launch {
 
   # write tmux scrollback to a file
   tmux capture-pane -pq -S-1000 > /tmp/launch_log
+
+  # The optional compatibility image is installed separately after a dependency probe.
+  if [[ -f /AGNOS && -f /data/ragepilot-runtime/enabled && $(< /data/ragepilot-runtime/enabled) == "$AGNOS_VERSION" ]]; then
+    exec sudo -n bash "$DIR/tools/agnos_runtime/runtime.sh" run-compat
+  fi
 
   # start manager
   cd system/manager
