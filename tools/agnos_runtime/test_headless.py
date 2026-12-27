@@ -48,12 +48,13 @@ class Screenless(unittest.TestCase):
 
   def test_routes(self):
     local = "http://127.0.0.1:8082"
-    for path in ("/ragepilot/controls", "/ragepilot/models", "/tools"):
+    for path in ("/ragepilot/controls", "/ragepilot/models", "/tools", "/road/live"):
       self.assertTrue(allowed("POST", path, local, local))
       for origin in (None, "null", "https://other.example"):
         self.assertFalse(allowed("POST", path, origin, local))
-    for path in ("/lock_doors", "/unlock_doors", "/reboot_device", "/ragepilot/model-reboot", "/road/live"):
+    for path in ("/lock_doors", "/unlock_doors", "/reboot_device", "/ragepilot/model-reboot", "/road/standby"):
       self.assertFalse(allowed("POST", path, local, local))
+    self.assertFalse(allowed("GET", "/road/live", None, local))
     self.assertTrue(allowed("GET", "/ragepilot/health", None, local))
     self.assertFalse(allowed("DELETE", "/ragepilot/controls", local, local))
 

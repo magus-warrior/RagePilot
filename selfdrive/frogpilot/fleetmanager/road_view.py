@@ -1,4 +1,7 @@
-"""Local paired-phone access to the existing main road H.264 encoder."""
+"""Road H.264 for paired phones and an on-demand local offroad preview."""
+from contextlib import contextmanager
+import os
+import subprocess
 from pathlib import Path
 import struct
 import threading
@@ -10,8 +13,11 @@ REPLAYS = Path('/data/ragepilot/drive-replay')
 stream_lock = threading.Lock()
 
 
-def packets(sock, paired):
+def packets(sock, paired, startup_timeout=0):
   from cereal import log
+  # A subscriber already waiting when encoderd binds can time out once
+  # even though the publisher is now sending frames. Retry until a keyframe.
+  deadline = time.monotonic() + startup_timeout
   last = None
   checked = 0
   header = b''
@@ -22,6 +28,8 @@ def packets(sock, paired):
       checked = time.monotonic()+1
     raw = sock.receive()
     if not raw:
+      if last is None and time.monotonic() < deadline:
+        continue
       return
     with log.Event.from_bytes(raw) as event:
       packet = event.qRoadEncodeData
@@ -35,6 +43,73 @@ def packets(sock, paired):
       data = (header if key else b'') + packet.data
       last = idx.encodeId
       yield struct.pack('!IIB', len(data), idx.frameId, key) + data
+
+
+@contextmanager
+def road_processes():
+  from openpilot.common.basedir import BASEDIR
+
+  # Launch only our own main road camera and hardware encoder. Do not start
+  # loggerd, the recorder, or a second copy of a running camera stack.
+  env = dict(os.environ, DISABLE_DRIVER="1", DISABLE_WIDE_ROAD="1")
+  children = []
+  try:
+    for directory, exe in (("system/camerad", "camerad"), ("system/loggerd", "encoderd")):
+      children.append(subprocess.Popen(["./" + exe], cwd=Path(BASEDIR) / directory, env=env))
+    yield children
+  finally:
+    for child in reversed(children):
+      child.terminate()
+    for child in reversed(children):
+      try:
+        child.wait(timeout=2)
+      except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+
+
+def preview_ready(parked):
+  from openpilot.selfdrive.frogpilot.diagnostics import HEALTH_KEY
+  from openpilot.selfdrive.frogpilot.ragepilot import read_json_status
+  from openpilot.system.hardware.hardwared import OFFROAD_DANGER_TEMP
+
+  health = read_json_status(HEALTH_KEY)
+  temp = health.get("max_cpu_temp_c")
+  return (parked() and health.get("onroad") is False and
+          0 <= time.time() - health.get("published_at_unix", 0) <= 5 and
+          isinstance(temp, (int, float)) and temp < OFFROAD_DANGER_TEMP)
+
+
+def register_preview(app, parked):
+  """Only registered on the loopback server with its same-origin request guard."""
+  @app.post("/road/live")
+  def preview():
+    import msgq
+    if not preview_ready(parked):
+      return jsonify(error="Check offroad status and CPU temperature."), 409
+    if not stream_lock.acquire(blocking=False):
+      return jsonify(error="Camera already in use."), 409
+
+    def stream():
+      with road_processes() as children:
+        def keep_running():
+          return all(child.poll() is None for child in children) and preview_ready(parked)
+        yield from packets(msgq.sub_sock("qRoadEncodeData", timeout=300), keep_running, startup_timeout=4)
+
+    try:
+      if subprocess.run(["pgrep", "-x", "camerad|encoderd"], stdout=subprocess.DEVNULL).returncode != 1:
+        stream_lock.release()
+        return jsonify(error="Camera already in use."), 409
+      # Bound stalled socket writes so disconnects release both hardware processes.
+      connection = request.environ.get("werkzeug.socket")
+      if connection:
+        connection.settimeout(5)
+      response = Response(stream(), mimetype="application/octet-stream", headers={"Cache-Control": "no-store"})
+      response.call_on_close(stream_lock.release)
+      return response
+    except Exception:
+      stream_lock.release()
+      raise
 
 
 def register(app, address, paired):

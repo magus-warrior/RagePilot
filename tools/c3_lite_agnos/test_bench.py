@@ -15,6 +15,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "agnos_runtime"))
 import device
+import finalize
 from images import expand
 from lite_profile import verify
 
@@ -41,6 +42,19 @@ class Bench(unittest.TestCase):
     for v in ("", "20.8\n10.1", "bad value"):
       (self.root / "VERSION").write_text(v)
       self.assertNotEqual(self.version().returncode, 0)
+
+  def test_finalize_selection(self):
+    class AB:
+      PRIORITY, ACTIVE, SUCCESS, UNBOOTABLE = 3, 4, 8, 16
+
+    flags = dict(boot_a=9, boot_b=15, xbl_a=1, xbl_b=7)
+    finalize.check_flags(AB, 2, flags)
+    with self.assertRaises(ValueError):
+      finalize.check_flags(AB, 1, flags)
+    for key, value in (("boot_b", 7), ("boot_b", 31), ("boot_b", 13), ("boot_b", 11),
+                       ("boot_a", 13), ("boot_a", 25), ("xbl_b", 3), ("xbl_a", 5)):
+      with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+        finalize.check_flags(AB, 2, dict(flags, **{key: value}))
 
   def test_board(self):
     (self.root / "qcom,board-id").write_bytes(struct.pack(">4I", 8, 0, 32, 0))

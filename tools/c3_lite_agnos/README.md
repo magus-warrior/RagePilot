@@ -57,3 +57,29 @@ ssh comma 'cd /data/lite-208 && sudo -n python3 device.py accept-b --bench-only'
 ```
 
 The live check recognizes the exact observed post-mount ext4 journal change. Selection always requires the pristine image. An accepted B retains the maintenance launcher. For offroad web access without the panel, follow [screenless startup](../agnos_runtime/README.md#screenless-startup). Validate the [app runtime](../agnos_runtime/README.md) and its AGNOS version handling before restoring any normal launcher. The saved A launcher runs automatically on A. Keep the backup directory while this launcher is installed.
+
+## After acceptance
+
+Keep the device on stable bench power with the vehicle disconnected. On the Linux laptop, run from a clean trusted checkout of the RagePilot branch. The script needs Git, Python 3.10+, curl, rsync and SSH with an existing host key. For a fresh install allow 16 GiB on the laptop and 11 GiB free under /data for temporary and installed files.
+
+```bash
+bash tools/c3_lite_agnos/post_upgrade.sh comma
+```
+
+This is a separate step after `accept-b`. It checks the accepted 20.8 B boot and the current maintenance hook, transfers the committed app to an isolated directory, prepares and verifies a sparse compatibility image, checks dependencies and starts the offroad web service if the panel is missing. It leaves /data/openpilot and both OS slots alone. On an existing installation it checks the installed version without overwriting it. If interrupted, inspect the printed staging directory before retrying. A connected screen leaves B in maintenance. Full driving startup still requires separate testing.
+
+On the laptop, keep the following command running and open [Drive](http://127.0.0.1:8082/#drive). Select **Camera** for a live preview and **Stop** to release it. See the [screenless guide](../agnos_runtime/README.md#screenless-startup) for manual setup and limitations.
+
+```bash
+ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8082:127.0.0.1:8082 comma
+```
+
+## Verify the final boot selection
+
+The installer runs this check automatically. To repeat it after a reboot, use the copy in the upgrade bundle.
+
+```bash
+ssh comma 'cd /data/lite-208 && sudo -n python3 -B finalize.py'
+```
+
+The finalizer checks the running root, partition layout, both GPT copies, UFS boot LUN, B priority and success flags, A recovery flags, original A boot and firmware, and all seven B payloads. It makes no boot or partition changes. The earlier `accept-b` step marks B successful. Keep the fixed A partition for recovery. Erasing it would add no free space to /data.

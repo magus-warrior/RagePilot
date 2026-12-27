@@ -39,11 +39,17 @@ Once installation succeeds, the upload can be removed. At the next normal launch
 
 On the tested TICI the kernel exposes a fixed DSI connector even with the panel unplugged. The normal launcher checks the Samsung touchscreen on the 894000.i2c bus before starting display-dependent services. It looks for input events independent of their number and requires five seconds of continuous absence with the known controller unbound. A failed controller can look like a disconnected panel. Unknown hardware keeps the usual launch path. The display check never changes the Lite profile.
 
-Screenless mode serves the existing Fleet Manager UI, runs diagnostics and reads host CPU, temperature, memory and storage. The Controls tab saves offroad preferences. The model picker saves an installed model for the next normal start without requesting a reboot. Updates require an exact local origin and confirmed offroad state. The supervisor exits if that state changes. It does not run Qt, Panda, vehicle control, live camera capture or model inference. A setting can persist to the next driving session. Keep the vehicle disconnected for testing.
+Screenless mode serves the existing Fleet Manager UI, runs diagnostics and reads host CPU, temperature, memory and storage. The Controls tab saves offroad preferences. The model picker saves an installed model for the next normal start without requesting a reboot. Updates require an exact local origin and confirmed offroad state. The supervisor exits if that state changes. It does not run Qt, Panda, vehicle control or model inference. The main road camera runs only while a preview is open. A setting can persist to the next driving session. Keep the vehicle disconnected for testing.
+
+### Preview the road camera
+
+Open **Drive → Camera** in Chromium over the local SSH tunnel. Allow a few seconds for the encoder to produce a keyframe. The expand button enlarges the view. **Stop**, choosing **3D**, leaving Drive, hiding the tab or closing the page releases the camera and encoder. Only one viewer can stream at a time. The preview is local, has no driving overlays and starts no recorder. It requires fresh offroad diagnostics and CPU temperature below the offroad limit. If the camera is busy or diagnostics go stale, the preview stops or refuses to open.
+
+The 20.8 maintenance service uses AGNOS's application CPU group and a real-time priority limit of 53 for the two native binaries. Restart an existing service through the start script after changing its unit settings. The separate HTTPS paired-phone view continues to use an existing onroad encoder.
 
 ### Using accepted B in maintenance
 
-On a device using the [Lite maintenance launcher](../c3_lite_agnos/README.md), keep a trusted checkout at `/data/ragepilot-bench`. Leave the fallback checkout alone. After uploading the verified image as above, run the following on the device.
+The [one-command post-upgrade installer](../c3_lite_agnos/README.md#after-acceptance) automates the following manual steps. On a device using the [Lite maintenance launcher](../c3_lite_agnos/README.md), keep a trusted checkout at `/data/ragepilot-bench`. Leave the fallback checkout alone. After uploading the verified image as above, run the following on the device.
 
 ```bash
 cd /data/ragepilot-bench
@@ -66,4 +72,4 @@ To stop maintenance autostart, rename `/data/ragepilot-runtime/bench` to `/data/
 
 ### Validation
 
-Run `python3 tools/agnos_runtime/test_headless.py` on Linux for fixture checks. On one 20.8 C3 Lite with a disconnected panel, the installed 10.1 userspace image passed the manager import, UI and camera library checks, and the screenless service served live readings and saved an existing offroad preference. The extended stack check exercises manager preimports, executable availability and ELF dependencies. It does not execute wrappers, initialize vehicle hardware or validate inference. Full manager startup, permissions, cameras, model execution, audio, power monitoring and driver monitoring require separate validation on each hardware revision.
+Run `python3 tools/agnos_runtime/test_headless.py` on Linux for fixture checks. On one 20.8 C3 Lite with a disconnected panel, the installed 10.1 userspace image passed the manager import, UI and camera library checks, and the screenless service served live readings and saved an existing offroad preference. The extended stack check exercises manager preimports, executable availability and ELF dependencies. It does not execute wrappers, initialize vehicle hardware or validate inference. Chromium decoded the main road preview at 526 × 330 and about 20 fps on this bench unit. Full manager startup, other camera streams, model execution, audio, power monitoring and driver monitoring require separate validation on each hardware revision.

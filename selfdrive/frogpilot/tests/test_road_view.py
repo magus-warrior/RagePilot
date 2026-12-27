@@ -82,3 +82,53 @@ def test_recorded_replay_is_paired_and_supports_seeking(tmp_path):
     response=client.get('/replay/1/drive.mp4',base_url=base,headers={'Range':'bytes=2-5'})
     assert response.status_code==206 and response.data==b'2345'
     assert client.get('/replay/1/other',base_url=base).status_code==404
+
+
+def test_preview_startup_timeout_and_cleanup():
+  event = log.Event.new_message()
+  packet = event.init('qRoadEncodeData')
+  packet.idx.flags = 8
+  packet.header = b'h'
+  packet.data = b'v'
+  raw = event.to_bytes()
+  source = iter([None, raw, None])
+  sock = NS(receive=lambda: next(source))
+  frames = list(road_view.packets(sock, lambda: True, startup_timeout=4))
+  assert len(frames) == 1 and frames[0].endswith(b'hv')
+
+  from unittest.mock import MagicMock
+  from flask import Flask
+  from openpilot.system.manager.headless import configure
+  app = Flask(__name__)
+  configure(app, lambda: True)
+  client = app.test_client()
+  headers = {'Origin': 'http://localhost'}
+  camera, encoder = MagicMock(), MagicMock()
+  camera.poll.return_value = encoder.poll.return_value = None
+  with patch.object(road_view, 'preview_ready', return_value=True), \
+       patch.object(road_view.subprocess, 'run', return_value=NS(returncode=1)), \
+       patch.object(road_view.subprocess, 'Popen', side_effect=[camera, encoder]) as launch, \
+       patch('msgq.sub_sock', return_value=NS(receive=lambda: raw)):
+    assert client.post('/road/live').status_code == 403
+    assert client.post('/road/live', headers={'Origin': 'https://other'}).status_code == 403
+    launch.assert_not_called()
+    with client.post('/road/live', headers=headers, buffered=False) as stream:
+      assert stream.status_code == 200
+      assert next(iter(stream.response)).endswith(b'hv')
+      assert client.post('/road/live', headers=headers).status_code == 409
+      assert launch.call_count == 2
+      assert all(call.kwargs['env']['DISABLE_DRIVER'] == '1' for call in launch.call_args_list)
+    for child in (camera, encoder):
+      child.terminate.assert_called_once()
+      child.wait.assert_called_once()
+    assert not road_view.stream_lock.locked()
+
+
+def test_preview_thermal_and_road_gate():
+  health = dict(published_at_unix=road_view.time.time(), max_cpu_temp_c=40., onroad=False)
+  with patch('openpilot.selfdrive.frogpilot.ragepilot.read_json_status', return_value=health):
+    assert road_view.preview_ready(lambda: True)
+    assert not road_view.preview_ready(lambda: False)
+    for change in (dict(onroad=True), dict(max_cpu_temp_c=80.), dict(max_cpu_temp_c=None), dict(published_at_unix=0)):
+      with patch('openpilot.selfdrive.frogpilot.ragepilot.read_json_status', return_value={**health, **change}):
+        assert not road_view.preview_ready(lambda: True)

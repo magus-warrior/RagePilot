@@ -12,17 +12,21 @@
 <title>RagePilot · Abrasax</title>
 <link rel="icon" href="/static/abrasax.svg">
 <link rel="stylesheet" href="/static/cockpit.css?v=replay1">
-<script src="/static/road-view.js?v=replay1" defer></script>
+<script src="/static/road-view.js?v=preview1" defer></script>
 <script src="/static/cockpit.js?v=screenless2" defer></script>
 {% if config.RAGEPILOT_SCREENLESS %}
 <style>
-  #hal, #standby-setting, #video-view, #install-tools, #replay-link, #trust,
+  #hal, #standby-setting, #install-tools, #replay-link, #trust,
   .tools a[href="/vehicle-controls"], .tools a[href="/addr_input"],
   .tools a[href*=":8443/"], .tools a[href="/dashcam"], .tools a[href="/integrations"] {display:none!important}
+  .scene[data-preview=true] .lane, .scene[data-preview=true] #road-demo {display:none}
+  .scene[data-preview=true] #road-view {top:13%;height:84%}
+  .scene[data-preview=true] #view-note {bottom:4%;font-size:12px;color:#b4fff0}
+  .scene[data-preview=true] #video-view {background:#ffcb9c}
 </style>
 {% endif %}
 </head>
-<body data-cruise-units="{{ cruise_units }}">
+<body {% if config.RAGEPILOT_SCREENLESS %}data-screenless{% endif %} data-cruise-units="{{ cruise_units }}">
 <header>
   <a href="#drive" class="brand" aria-label="RagePilot home">
     <svg viewBox="0 0 80 42" aria-hidden="true"><defs><linearGradient id="prism"><stop stop-color="#aa81ff"/><stop offset=".27" stop-color="#58eaff"/><stop offset=".53" stop-color="#9fffc4"/><stop offset=".76" stop-color="#ffd06f"/><stop offset="1" stop-color="#ff679f"/></linearGradient></defs>

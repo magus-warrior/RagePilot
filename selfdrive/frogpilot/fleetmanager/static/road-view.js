@@ -105,6 +105,9 @@
   let noticeUntil=0;
   const note=text=>{ if (!text && performance.now()<noticeUntil) return; if ($('view-note').textContent!==text) $('view-note').textContent=text; };
   let driving=false, visible=false, video=false, stream=null, lastImage=0, lastSample=0;
+  const screenless=document.body.hasAttribute('data-screenless');
+  let previewReady=false;
+  const canStream=()=>screenless?previewReady:driving;
   const secure=location.protocol==='https:' && location.port==='8443';
   function stopStream() {
     if (stream) stream.abort();
@@ -218,7 +221,7 @@
     }
   }
   function image(frame) {
-    if (!video || !driving || !visible || document.hidden) return;
+    if (!video || !canStream() || !visible || document.hidden) return;
     canvas.hidden=false;
     scene.dataset.live='true';
     const w=frame.displayWidth,h=frame.displayHeight;
@@ -227,6 +230,7 @@
     ctx.setTransform(1,0,0,1,0,0);
     ctx.drawImage(frame,0,0,w,h);
     lastImage=performance.now();
+    if (screenless) return note('Live · Road camera');
     if (!target || lastImage-received>850) return note('Camera · waiting for road telemetry');
     if (!target.road.pose) return note('Camera · waiting for calibration');
     if (Math.abs(frame.timestamp-target.road.frame)>6) return note('Camera · waiting for synchronized telemetry');
@@ -239,7 +243,7 @@
     note(message);
   }
   async function camera() {
-    if (stream || !video || !visible || document.hidden || !driving) return;
+    if (stream || !video || !visible || document.hidden || !canStream()) return;
     const controller=stream=new AbortController();
     const {signal}=controller;
     let decoder, buffer=new Uint8Array(0), sync=false;
@@ -250,6 +254,12 @@
     },300);
     try {
       const res=await fetch('/road/live',{method:'POST',signal,cache:'no-store'});
+      if (signal.aborted) return;
+      if (screenless && !res.ok) {
+        const detail=await res.json().catch(()=>null);
+        if (!signal.aborted) fallback(detail?.error || 'Camera unavailable');
+        return;
+      }
       if (res.status===403) return fallback('Pair this phone in Cruise first');
       if (!res.ok) throw Error();
       decoder=new VideoDecoder({
@@ -286,19 +296,24 @@
   }
   function choose(useVideo) {
     noticeUntil=0;
-    if (useVideo && !secure) { location.href='https://'+location.hostname+':8443/#drive'; return; }
+    if (useVideo && screenless && !previewReady) return note('Waiting for fresh offroad data');
+    if (useVideo && !screenless && !secure) { location.href='https://'+location.hostname+':8443/#drive'; return; }
     if (useVideo && !window.VideoDecoder) return fallback('Camera needs a browser supporting WebCodecs');
     if (video!==useVideo) {stopStream();clear();}
     video=useVideo;
+    if (screenless) {
+      scene.dataset.preview=String(video);
+      $('video-view').textContent=video?'Stop':'Camera';
+    }
     canvas.style.objectFit=video?'contain':'fill';
     $('graphics').setAttribute('aria-pressed',String(!video));
     $('video-view').setAttribute('aria-pressed',String(video));
-    note(driving?'':'Waiting for an active drive');
+    note(screenless || driving?'':'Waiting for an active drive');
     if (video) camera();
     if (!video && !raf && target) raf=requestAnimationFrame(animate);
   }
   $('graphics').onclick=()=>{setDemo(false);choose(false);};
-  $('video-view').onclick=()=>{setDemo(false);choose(true);};
+  $('video-view').onclick=()=>{setDemo(false);choose(!screenless || !video);};
   $('focus-road').onclick=()=>{
     const expanded=scene.parentElement.classList.toggle('road-focus');
     $('focus-road').setAttribute('aria-label',expanded?'Restore gauges':'Expand road view');
@@ -320,15 +335,24 @@
     } catch(e) { $('standby-note').textContent=e.message; }
   }
   standby.onclick=()=>standbySetting({enabled:standby.getAttribute('aria-checked')!=='true'});
-  document.addEventListener('visibilitychange',()=>{if (document.hidden) {setDemo(false);stopStream();clear();}});
+  function leaveView() {
+    setDemo(false);
+    if (screenless && video) choose(false);
+    stopStream();
+    clear();
+  }
+  document.addEventListener('visibilitychange',()=>{if (document.hidden) leaveView();});
+  window.addEventListener('pagehide',leaveView);
   window.roadView={
     navigate(view) {
       visible=view==='drive';
-      if (!visible) {setDemo(false);stopStream();clear();}
+      if (!visible) leaveView();
       if (view==='controls') standbySetting({});
     },
     update(d,onroad,parked=false) {
       driving=onroad;
+      previewReady=screenless && parked && !onroad;
+      if (screenless && video && !previewReady) choose(false);
       scene.dataset.onroad=String(onroad);
       demoButton.hidden=!parked || !visible || document.hidden;
       const link=$('replay-link');
@@ -343,6 +367,10 @@
       } else {
         if (onroad) openDemo=false;
         setDemo(false);
+      }
+      if (previewReady && video && visible && !document.hidden) {
+        camera();
+        return;
       }
       if (!visible || !onroad || document.hidden) {
         previous=target=null;

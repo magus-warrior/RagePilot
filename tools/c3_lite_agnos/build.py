@@ -112,7 +112,7 @@ def main():
     bundle.mkdir()
     for file in files:
       Path(file).rename(bundle / file)
-    for file in ("device.py", "lite_profile.py", "maintenance.sh"):
+    for file in ("device.py", "lite_profile.py", "maintenance.sh", "finalize.py"):
       shutil.copyfile(root / file, bundle / file)
     bundle.rename(out)
     os.chdir(out.parent)

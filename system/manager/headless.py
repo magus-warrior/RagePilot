@@ -16,7 +16,7 @@ PREFIXES = ("/static/", "/ragepilot/trips/", "/footage/", "/preserved/", "/scree
 def allowed(method, path, origin, host):
   if method in ("GET", "HEAD"):
     return path in PAGES or path.startswith(PREFIXES)
-  return method == "POST" and path in SETTINGS and origin == host
+  return method == "POST" and (path in SETTINGS or path == "/road/live") and origin == host
 
 
 def offroad(params, shared):
@@ -26,9 +26,11 @@ def offroad(params, shared):
 
 def configure(app, parked):
   from flask import jsonify, request
+  from openpilot.selfdrive.frogpilot.fleetmanager.road_view import register_preview
 
   app.secret_key = secrets.token_hex(32)
   app.config["RAGEPILOT_SCREENLESS"] = True
+  register_preview(app, parked)
 
   @app.before_request
   def check_request():
