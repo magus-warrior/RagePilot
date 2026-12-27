@@ -10,7 +10,7 @@ from pathlib import Path
 # the maintenance image. The normal launcher and its hardware profile are separate.
 PROCESSES = frozenset("""
   pandad hardwared toad_diagnostics cockpit camerad encoderd road_dashcam
-  sensord locationd calibrationd paramsd card controlsd plannerd radard
+  sensord locationd calibrationd paramsd torqued card controlsd plannerd radard
   frogpilot_process modeld classic_modeld tinygrad_modeld toad_modeld
   navmodeld toad_lagd
 """.split())

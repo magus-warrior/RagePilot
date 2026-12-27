@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import os
 import numpy as np
 import time
 import uuid
@@ -226,7 +227,8 @@ class TorqueEstimator(ParameterEstimator):
           cloudlog.info("restored torque params from cache")
       except Exception:
         cloudlog.exception("failed to restore cached torque params")
-        params.remove("LiveTorqueParameters")
+        if os.getenv("RAGEPILOT_OBSERVER") != "1":
+          params.remove("LiveTorqueParameters")
         self.reset()
         initial_params = {
           'latAccelFactor': self.offline_latAccelFactor,
@@ -557,7 +559,8 @@ def main(demo=False):
   with car.CarParams.from_bytes(params.get("CarParams", block=True)) as CP:
     estimator = TorqueEstimator(CP)
 
-  if not estimator.ragepilot_high_torque_authorized:
+  read_only = os.getenv("RAGEPILOT_OBSERVER") == "1"
+  if not read_only and not estimator.ragepilot_high_torque_authorized:
     status_params.remove(RAGEPILOT_TORQUE_STATUS_KEY)
 
   last_torque_summary_write = 0.0
@@ -574,7 +577,7 @@ def main(demo=False):
 
   while True:
     sm.update()
-    if sm.frame % 20 == 0:
+    if not read_only and sm.frame % 20 == 0:
       _consume_ragepilot_reset(estimator, params, status_params)
 
     if sm['frogpilotPlan'].togglesUpdated:
@@ -590,6 +593,10 @@ def main(demo=False):
     # 4Hz driven by liveLocationKalman
     if sm.frame % 5 == 0:
       pm.send('liveTorqueParameters', estimator.get_msg(valid=sm.all_checks(), with_points=False, frogpilot_toggles=frogpilot_toggles))
+
+    # A passive run can report estimates without replacing the saved driving tune.
+    if read_only:
+      continue
 
     # Cache points every 60 seconds while onroad
     if sm.frame % 240 == 0:
