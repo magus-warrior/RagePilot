@@ -125,19 +125,23 @@
     clearTimeout(timer);
     if (document.hidden || busy) return;
     busy=true;
-    const wasMetric=metric(), wasQuiet=last?.cruise_off, wasOnroad=last?.onroad;
+    const wasMetric=metric();
     const sent=performance.now();
     try {
       last=await get('/health');
       if (last.onroad && performance.now()-sent>650) last=null;
     } catch {last=null;}
     if (metric()!==wasMetric) scale();
-    if (wifi && view==='controls' && last?.fresh && settings && (wasQuiet!==last.cruise_off || wasOnroad!==last.onroad)) loadSettings();
+    if (wifi && view==='controls' && last?.fresh && settings && !writing) {
+      const next=last.onroad?'onroad-'+last.cruise_off:'offroad-'+last.ignition;
+      if (settingsPhase && next!==settingsPhase) loadSettings();
+      settingsPhase=next;
+    }
     clearTimeout(expiry);
     if (last?.onroad) expiry=setTimeout(()=>{last=null;render(null);},850);
     render(last);
     busy=false;
-    timer=setTimeout(poll,view==='drive' && last?.fresh && last.onroad ? 180 : 1000);
+    timer=setTimeout(poll,last?.fresh && last.onroad ? (view==='drive'?180:450) : 1000);
   }
   // Clear frozen gauges even if an in-flight request has not timed out yet.
   let expiry;
@@ -366,6 +370,7 @@
     }
     render(last);
   }
+  let settingsPhase='';
   async function loadSettings() {
     if (writing) return;
     settings=null;
@@ -408,7 +413,7 @@
     });
     if (view==='trips') trips();
     window.roadView?.navigate(view);
-    if (view==='controls') loadSettings();
+    if (view==='controls') {settingsPhase='';loadSettings();}
   }
   window.addEventListener('hashchange',navigate);
   document.addEventListener('visibilitychange',()=>{
