@@ -557,6 +557,7 @@ SettingsWindow::SettingsWindow(QWidget *parent) : QFrame(parent) {
     nav_btns->button(4)->click();
     emit openQuickControl(static_cast<int>(action));
   });
+  overview->setObjectName("rageOverview");
   auto *overviewTab = new QPushButton(tr("Overview"));
   overviewTab->setObjectName("settingsTab");
   overviewTab->setCheckable(true);

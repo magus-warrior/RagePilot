@@ -31,7 +31,7 @@
       if (data.code) message('On the comma’s Overview, approve cruise MAX only if the code matches · '+data.code);
       timer=setTimeout(()=>run({token:data.token || body.token}),450);
     } else if (!data.paired) {
-      message('While offroad, open Settings → Overview on the comma. Pair to allow cruise changes from this browser for 30 days. This replaces the previous pairing.');
+      message('While offroad, tap the top-left settings icon on the comma. Leave Overview open. Pair to allow dashcam access, API settings and cruise changes from this browser for 30 days. This replaces the previous pairing.');
       show('pair');
     } else if (data.applied) {
       message('MAX set to '+body.speed+' '+body.unit+'.');

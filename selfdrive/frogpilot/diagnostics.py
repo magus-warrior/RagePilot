@@ -418,7 +418,33 @@ def read_trip(trace_id, root=ROOT):
   return dict(id=trace_id, samples=samples[::step])
 
 
-def cockpit_snapshot(sample):
+def road_geometry(model, calibration=None):
+  """Send sparse forward/right coordinates to the browser, never to the trace."""
+  def points(line):
+    xs, ys, zs = line.x, line.y, line.z
+    count = min(len(xs), len(ys), 33)
+    result = []
+    for i in range(0, count, 2):
+      x, y = xs[i], ys[i]
+      if not math.isfinite(x) or not math.isfinite(y) or abs(y) > 50 or x > 110:
+        break
+      if x < -1 or (result and x <= result[-1][0]):
+        break
+      z = zs[i] if i < len(zs) else None
+      result.append([round(x, 2), round(y, 3), round(z, 3) if z is not None and math.isfinite(z) else None])
+    return result if len(result) >= 3 else []
+
+  lanes = model.laneLines
+  pose = None
+  if calibration is not None and str(calibration.calStatus) == 'calibrated':
+    angles, height = list(calibration.rpyCalib), list(calibration.height)
+    if len(angles) == 3 and height and .4 < height[0] < 3 and all(abs(a) < .6 for a in angles):
+      pose = [round(v, 6) for v in angles + height[:1]]
+  return dict(pose=pose, lines=[points(lanes[i]) for i in (1, 2)] if len(lanes) >= 3 else [[], []],
+              path=points(model.position), frame=model.frameId)
+
+
+def cockpit_snapshot(sample, model=None, calibration=None):
   """Reuse validated recorder values without opening additional messaging readers."""
   lead = next((item for item in sample.get('radar_leads') or [] if item['slot'] == 0), {})
   recovery = sample.get('recovery') or {}
@@ -430,7 +456,9 @@ def cockpit_snapshot(sample):
               lateral=sample.get('lat_active'), longitudinal=sample.get('long_active'),
               left=lane.get('left_prob'), right=lane.get('right_prob'),
               offset=lane.get('left_of_center_m') if geometry.get('geometry') == 'valid' and lane.get('lane_change') == 'off' else None,
-              gap=lead.get('gap'), mode=recovery.get('mode') if (recovery.get('age_s') or 0) < 1 else None)
+              road=road_geometry(model, calibration) if model is not None else None,
+              lead_right=-lead['lateral'] if lead.get('lateral') is not None else None,
+              lead_track=lead.get('track'), gap=lead.get('gap'), mode=recovery.get('mode') if (recovery.get('age_s') or 0) < 1 else None)
 
 
 def main():
@@ -443,7 +471,7 @@ def main():
   from openpilot.system.loggerd.config import get_available_bytes
   sm = messaging.SubMaster(['deviceState', 'carControl', 'carOutput', 'controlsState',
                             'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates', 'radarState',
-                            'navInstruction', 'liveLocationKalman', 'userFlag'], frequency=5)
+                            'navInstruction', 'liveLocationKalman', 'userFlag', 'liveCalibration'], frequency=5)
   junctions = Junctions()
   junction = None
   shadow = None
@@ -548,7 +576,8 @@ def main():
         # Advisory only. The reboot coordinator independently checks every condition.
         health['reboot_hint'] = disengagement_snapshot(sm, time.monotonic(), params)[1]
       # Only the small display snapshot needs the recorder's full cadence.
-      health['cockpit'] = (cockpit_snapshot(sample) if sample and cs.canValid and
+      calibration = sm['liveCalibration'] if sm.alive['liveCalibration'] and sm.valid['liveCalibration'] else None
+      health['cockpit'] = (cockpit_snapshot(sample, sm['modelV2'], calibration) if sample and cs.canValid and
                            all(0 <= now - sm.logMonoTime[k] * 1e-9 <= .25 for k in required) else None)
       health['published_at_unix'] = time.time()
       health['recording'] = bool(recorder.file and healthy)

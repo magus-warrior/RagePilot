@@ -20,6 +20,10 @@ int main(int argc, char *argv[]) {
     const QString previewPanel = qEnvironmentVariable("ABRASAX_PREVIEW_PANEL");
     if (!previewPanel.isEmpty() && previewPanel != "offroad") {
       QTimer::singleShot(500, &window, [&window, previewPanel] {
+        if (previewPanel == "overview") {
+          window.findChild<HomeWindow *>()->openSettings(5, QString());
+          return;
+        }
         if (previewPanel == "gas") {
           auto *shortcut = window.findChild<QPushButton *>("dashboardGasBrake");
           if (shortcut && shortcut->isVisible()) shortcut->click();
@@ -59,6 +63,7 @@ int main(int argc, char *argv[]) {
       const QString expected = previewPanel == "gas" ? "drivingResponseCard" :
                                previewPanel == "steering" ? "steeringMode" :
                                previewPanel == "theme" ? "roadStyle" :
+                               previewPanel == "overview" ? "rageOverview" :
                                previewPanel == "controls" ? "drivingMenu" : "dashboardGasBrake";
       if (previewPanel != "models") {
         QWidget *target = window.findChild<QWidget *>(expected);

@@ -53,3 +53,28 @@ def test_ragepilot_routes():
   assert b'cockpit.js' in client.get('/').data
   assert client.get('/ragepilot/health').status_code == client.get('/toadpilot/health').status_code == 200
   assert client.get('/ragepilot/trips').status_code == 200
+
+
+def test_posted_speed_offsets():
+  saved = MemoryParams({'IsOffroad': True, 'Offset3': '10.000000', 'Offset4': '5.000000'})
+  with patch.object(helpers, 'params', saved), patch.object(helpers, 'params_memory', MemoryParams()), \
+       patch.object(helpers, 'update_frogpilot_toggles') as update:
+    client = app.test_client()
+    url = '/ragepilot/controls'
+    def save(key, value):
+      return client.post(url, json={key:value}, headers={'Origin':'http://localhost'})
+
+    key = 'offset_mph_3'
+    before = client.get(url).json
+    assert before['values'][key] == 10 and len(before['offsets']) == 7
+    assert before['offsets'][key]['lower'] == 35 and before['offsets'][key]['upper'] == 44
+    for bad in (True, 100, -100, 3.5, '4'):
+      assert save(key, bad).status_code == 400
+    assert save(key, -1).json['values'][key] == -1
+    assert saved.put_calls == [('Offset3', '-1')]
+    saved.values['IsMetric'] = True
+    assert save(key, 5).status_code == 400
+    assert save('offset_km/h_7', 6).json['values']['offset_km/h_7'] == 6
+    saved.values.update(IsOffroad=False, IsOnroad=True)
+    assert save('offset_km/h_1', 2).status_code == 400
+    assert update.call_count == 2

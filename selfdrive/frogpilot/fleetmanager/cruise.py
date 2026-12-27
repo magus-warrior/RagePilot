@@ -32,6 +32,11 @@ def register(app, address, store):
     except OSError:
       return False
 
+  from openpilot.selfdrive.frogpilot.fleetmanager.dashcam import register as register_dashcam
+  register_dashcam(app, address, paired)
+  from openpilot.selfdrive.frogpilot.fleetmanager.road_view import register as register_road_view
+  register_road_view(app, address, paired)
+
   @app.post('/ragepilot/cruise')
   def cruise():
     if request.headers.get('Origin') != f'https://{address}:8443' or not request.is_json:

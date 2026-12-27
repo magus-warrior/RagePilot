@@ -23,6 +23,10 @@ def disengagement_snapshot(sm, now, params):
     offroad = params.get_bool('IsOffroad') and not params.get_bool('IsOnroad')
     if not offroad:
       return False, 'Waiting for confirmed road state'
+    # card and controlsd run only onroad. During shutdown, keep checking
+    # cruise and actuation until all three streams have gone quiet.
+    if all(now - sm.recv_time[name] > .5 for name in SERVICES):
+      return True, 'Offroad confirmed'
   for name in SERVICES:
     if not (sm.valid[name] and sm.alive[name] and 0 <= now - sm.recv_time[name] <= .5 and
             0 <= now - sm.logMonoTime[name] / 1e9 <= .5):

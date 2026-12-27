@@ -1,0 +1,18 @@
+#hal-panel{position:fixed;z-index:100;bottom:calc(var(--bottom) + env(safe-area-inset-bottom) + 6px);right:var(--pad);width:min(390px,calc(100vw - 2 * var(--pad)));height:min(292px,calc(100dvh - var(--bottom) - 22px));border:1px solid #535880;border-radius:24px;background:#101829;box-shadow:0 14px 48px #020512a6;overflow:auto;padding:16px 18px;font-size:15px;line-height:1.4}
+#hal-close{position:absolute;right:8px;top:8px;background:#222f49;border-radius:50%;width:42px;height:42px;font-size:24px}
+#hal[aria-expanded=true]{border-color:var(--ice);color:var(--ice)}
+#hal-panel .hal-heading,#hal-panel .row{display:flex;align-items:center;gap:12px}
+.hal-heading{margin-right:40px}
+#hal-orb{width:32px;height:32px;border:6px solid #706b98;border-radius:50%;flex:none}
+.listening #hal-orb{border-color:#76f0da;box-shadow:0 0 18px #76f0da50,inset 0 0 9px #76f0da66}
+#hal-panel :is(#state,small,#heard){color:#afbfda;font-size:13px}
+#heard{margin-top:12px;overflow-wrap:anywhere}
+#reply{margin:6px 0 12px;font-size:17px}
+#hal-panel button:not(#hal-close){border-radius:14px;padding:10px 14px;min-height:44px;background:#25334e}
+#hal-panel :is(#talk,#yes):not(#hal-close){color:#081421;background:#88ece1}
+#hal-panel #talk.active:not(#hal-close){color:#ffc6d9;background:#42243a}
+#hal-panel .switch{display:flex;align-items:center;justify-content:space-between;margin:10px 0}
+#hal-panel input{accent-color:#75eddd}
+#hal-options,#hal-panel small{display:block;margin-top:8px}
+#pending{padding-bottom:14px}#pending p{margin:0 0 8px}
+#hal-level{width:100%;height:16px;margin-top:6px}

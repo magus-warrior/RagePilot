@@ -100,7 +100,7 @@ async function interruptions() {
     entry[1].fn();
   }
   w.SpeechRecognition=class {
-    start(){assert.equal(this.continuous,false);starts++;active=this;this.onstart()}
+    start(){assert.equal(this.continuous,!el('wake-voice').checked);starts++;active=this;this.onstart()}
     abort(){active=null;this.onend()}
   };
   w.SpeechRecognition.prototype.processLocally=false;
@@ -112,6 +112,7 @@ async function interruptions() {
     return {ok:true,json:async()=>({selected:'Test'})};
   };
   w.eval(js);
+  el('wake-voice').checked=true;
   const say=(...words)=>active.onresult({resultIndex:words.length-1,
     results:words.map(transcript=>({isFinal:true,0:{transcript}}))});
   el('wake').click();
@@ -151,6 +152,67 @@ async function interruptions() {
   el('wake').click();
   assert.equal(tasks.size,0);
   assert.equal(active,null);
+  el('wake-voice').checked=false;
+  w.SpeechRecognition.prototype.onaudiostart=null;
+  el('wake').click();
+
+  const stalled=active;
+  assert.match(el('state').textContent,/Waiting for microphone/);
+  fire(4000);
+  fire(500);
+  stalled.onaudiostart();
+  assert.match(el('state').textContent,/Waiting for microphone/);
+  active.onaudiostart();
+  assert.match(el('state').textContent,/Listening for/);
+  say('Hey Hal model');
+  await wait(5);
+  assert.equal(status,2);
+  const live=active;
+  say('Hey Hal model','Hey Hal model');
+  await wait(5);
+  assert.equal(status,3);
+  assert.equal(active,live);
+  assert.match(el('state').textContent,/Continuous/);
+  el('wake').click();
+  assert.equal(active,null);
+  el('wake').click();
+  active.onaudiostart();
+  say('Hey Hal model');
+  await wait(5);
+  assert.equal(status,4);
+  const partial=transcript=>active.onresult({results:[{isFinal:false,0:{transcript}}]});
+  partial('Hey Hal open settings');
+  assert.ok(![...tasks.values()].some(task=>task.ms===950));
+  partial('Hey Hal check memory');
+  fire(950);
+  await wait(5);
+  assert.equal(status,5);
+  say('Hey Hal check memory.');
+  assert.equal(status,5);
+  partial('Hey Hal check temperature');
+  fire(950);
+  await wait(5);
+  assert.equal(status,6);
+  partial('Hey Hal check storage');
+  fire(5000);
+  fire(250);
+  assert.ok(active);
+  assert.equal(status,6);
+  const orb=w.document.createElement('span');
+  orb.id='hal-orb';
+  w.document.body.append(orb);
+  for (const phrase of ['check memory','Hey Al, what is the temperature?', 'Which model is selected?', 'How much storage is free?']) {
+    say(phrase);
+    await wait(5);
+  }
+  assert.equal(status,10);
+  say('open settings');
+  assert.equal(el('pending').hidden,true);
+  assert.match(el('heard').textContent,/open settings/);
+  assert.match(el('reply').textContent,/Hey Hal/);
+  say('set cruise to 50');
+  assert.equal(status,10);
+  el('wake').click();
   el('wake').click();
   for (const delay of [500,1000,2000]) {
     active.onerror({error:'network'});
@@ -180,6 +242,7 @@ async function repeatCommands() {
     return {ok:true,json:async()=>({selected:'Model '+requests})};
   };
   w.eval(js);
+  el('wake-voice').checked=true;
   el('browser-speech').click();
   el('wake').click();
   const results=[];
@@ -252,6 +315,7 @@ async function run() {
   };
   w.navigate=path=>nav.push(path);
   w.eval(js.replace('location.assign(action.path)','window.navigate(action.path)'));
+  el('wake-voice').checked=true;
   const say=t=>active.onresult({results:[{isFinal:true,0:{transcript:t}}]});
   el('talk').click();
   say('What model is selected?');

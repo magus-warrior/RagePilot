@@ -93,6 +93,29 @@ def test_offroad_requires_fresh_device_and_matching_flags():
   assert not disengagement_snapshot(state, 12., params)[0]
 
 
+@pytest.mark.parametrize('device', [True, False])
+def test_confirmed_offroad_reboot_without_control_publishers(device):
+  state, params = State(), Params()
+  for name in ('frogpilotCarState', 'carControl', 'controlsState'):
+    state.valid[name] = state.alive[name] = False
+    state.recv_time[name] = state.logMonoTime[name] = 0
+  assert not disengagement_snapshot(state, 10., params)[0]
+  state['deviceState'].started = False
+  assert not disengagement_snapshot(state, 10., params)[0]
+  params.data.update(IsOnroad=False, IsOffroad=True)
+  assert not disengagement_snapshot(state, 12., params)[0]
+  control = ModelReboot(params, lambda model: model == 'new', clock=lambda: 10.)
+  if device:
+    control.submit_device(start_thread=False)
+  else:
+    control.submit('new', start_thread=False)
+  for tick in range(5):
+    now = 10. + tick * .25
+    control.step(control.generation, *disengagement_snapshot(state, now, params), now)
+    assert params.get_bool('DoReboot') == (tick == 4)
+  assert params.get('Model') == (b'old' if device else 'new')
+
+
 def test_model_is_committed_only_after_sustained_disengagement():
   params = Params()
   control = ModelReboot(params, lambda mid: mid == 'new', clock=lambda: 10.)

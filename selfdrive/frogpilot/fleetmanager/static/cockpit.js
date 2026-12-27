@@ -73,6 +73,7 @@
     $('link').dataset.ok=String(ok);
     set('link',ok?'Connected':h?'Stale data':'Offline');
     set('road',!ok?'No live data':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
+    window.roadView?.update(d,ok && h.onroad,ok && h.onroad===false);
     document.querySelector('.scene').dataset.running=String(!!d?.lateral);
     const k=metric()?3.6:2.236936, speed=Number.isFinite(d?.speed)?d.speed*k:NaN;
     set('speed',fmt(speed));
@@ -154,6 +155,7 @@
   const https=location.protocol==='https:';
   const fleet=https && location.port==='8443'?'http://'+address+':8082':'';
   if (fleet) for (const a of document.querySelectorAll('.tools a[href^="/"]')) a.href=fleet+a.getAttribute('href');
+  for (const a of document.querySelectorAll('.tools a[href$="/dashcam"], .tools a[href$="/integrations"]')) a.href="https://"+address+":8443"+a.pathname;
   $('setup-link').href=$('trust').href;
   $('secure-link').href='https://'+address+':8443/';
   $('insecure').hidden=https;
@@ -297,7 +299,10 @@
   function paintSettings() {
     $('switches').replaceChildren();
     set('lock', settings.writable && last?.fresh && !last.onroad?'Offroad · editable':'Read only');
-    for (const [key,name,desc,min,max,step,unit] of fields) {
+    const offsets=Object.entries(settings.offsets || {}).map(([key,b])=>[
+      key,'Offset · '+b.lower+'–'+b.upper+' '+b.unit,'Added to the posted limit.',-b.limit,b.limit,1,b.unit
+    ]);
+    for (const [key,name,desc,min,max,step,unit] of [fields[0],...offsets,...fields.slice(1)]) {
       const val=settings.values[key];
       const row=document.createElement('article'), text=document.createElement('div'), title=document.createElement('b'), note=document.createElement('small');
       title.textContent=name; note.textContent=desc;
@@ -314,7 +319,7 @@
       } else if (unit) {
         const controls=document.createElement('div');
         controls.className='stepper';
-        const n=document.createElement('b'); n.textContent=val+' '+unit;
+        const n=document.createElement('b'); n.textContent=(key.startsWith('offset_') && val>0?'+':'')+val+' '+unit;
         controls.append(action('−',Math.max(min,val-step)),n,action('+',Math.min(max,val+step))); row.append(controls);
       } else {
         const b=action(val?'On':'Off',!val);
@@ -360,6 +365,7 @@
       if(a.hash==='#'+view) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
     });
     if (view==='trips') trips();
+    window.roadView?.navigate(view);
     if (view==='controls') loadSettings();
   }
   window.addEventListener('hashchange',navigate);

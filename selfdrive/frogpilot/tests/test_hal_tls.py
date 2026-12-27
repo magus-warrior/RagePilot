@@ -37,7 +37,11 @@ def test_setup_and_rotation(tmp_path):
 
 def test_phone_routes():
   client = voice_app(ADDRESS).test_client()
-  assert client.get('/hal', base_url=BASE).status_code == 200
+  cockpit = client.get('/', base_url=BASE)
+  assert b'hal-orb' in cockpit.data and b'/static/hal.js' in cockpit.data
+  assert b'/hal/overlay' not in cockpit.data
+  assert "frame-ancestors 'none'" in cockpit.headers['Content-Security-Policy']
+  assert "frame-ancestors 'none'" in client.get('/hal', base_url=BASE).headers['Content-Security-Policy']
   assert client.get('/hal', base_url='https://example.com').status_code == 400
   assert client.get('/hal/question', base_url=BASE).status_code == 405
   assert client.get('/tools', base_url=BASE).location == f'http://{ADDRESS}:8082/tools'

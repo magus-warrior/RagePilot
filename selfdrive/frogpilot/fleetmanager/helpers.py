@@ -917,11 +917,22 @@ COCKPIT_FIELDS = ("automatic_traffic_mode", "traffic_mode_entry_time", "traffic_
                    "smart_saturation_warning", "live_steering_delay", "telemetry")
 
 
+def cockpit_offsets():
+  metric = params.get_bool('IsMetric')
+  bounds = (29, 49, 59, 79, 99, 119, 140) if metric else (24, 34, 44, 54, 64, 74, 99)
+  unit = 'km/h' if metric else 'mph'
+  # Include units in the write key so stale pages cannot change a different band.
+  return {f"offset_{unit}_{i}": dict(param=f"Offset{i}", lower=lower+1, upper=upper,
+                                     unit=unit, limit=150 if metric else 99)
+          for i, (lower, upper) in enumerate(zip((-1,) + bounds, bounds), 1)}
+
+
 def cockpit_controls(change=None):
   # Serialize against the existing settings editor. Never accept a whole
   # browser-side config snapshot that could overwrite unrelated changes.
   with _ragepilot_config_lock:
     config = read_ragepilot_config(params)
+    offsets = cockpit_offsets()
     if change is not None:
       _require_ragepilot_offroad()
       if not isinstance(change, dict) or len(change) != 1:
@@ -930,6 +941,15 @@ def cockpit_controls(change=None):
       if key == "speed_limit_controller" and type(value) is bool:
         _require_ragepilot_offroad()
         params.put_bool("SpeedLimitController", value)
+        update_frogpilot_toggles()
+      elif key in offsets:
+        band = offsets[key]
+        if type(value) is not int or abs(value) > band['limit']:
+          raise ValueError('Invalid speed limit offset.')
+        _require_ragepilot_offroad()
+        if key not in cockpit_offsets():
+          raise ValueError('Units changed. Refresh controls.')
+        params.put(band['param'], str(value))
         update_frogpilot_toggles()
       elif key in COCKPIT_FIELDS:
         updated = normalize_ragepilot_config(change, base=config, partial=True)
@@ -940,7 +960,9 @@ def cockpit_controls(change=None):
       config = read_ragepilot_config(params)
     values = {key: getattr(config, key) for key in COCKPIT_FIELDS}
     values["speed_limit_controller"] = params.get_bool("SpeedLimitController")
-    return {"values": values, "writable": _get_ragepilot_road_state()["offroad_confirmed"]}
+    for key, band in offsets.items():
+      values[key] = int(float(params.get(band['param']) or 0))
+    return {"values": values, "offsets": offsets, "writable": _get_ragepilot_road_state()["offroad_confirmed"]}
 
 
 def tools_driving_settings():

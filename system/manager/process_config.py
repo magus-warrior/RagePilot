@@ -81,6 +81,7 @@ procs = [
 
   PythonProcess("dmonitoringmodeld", "selfdrive.modeld.dmonitoringmodeld", driverview, enabled=not LITE and (not PC or WEBCAM)),
   NativeProcess("encoderd", "system/loggerd", ["./encoderd"], allow_logging),
+  PythonProcess("road_dashcam", "system.loggerd.dashcam", allow_logging),
   NativeProcess("stream_encoderd", "system/loggerd", ["./encoderd", "--stream"], notcar),
   # Disabled on this fork: loggerd has been observed growing to ~2 GB RSS and
   # triggering the kernel low-memory killer. Keep lightweight system logging.
