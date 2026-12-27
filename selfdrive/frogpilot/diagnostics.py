@@ -461,6 +461,25 @@ def cockpit_snapshot(sample, model=None, calibration=None):
               lead_track=lead.get('track'), gap=lead.get('gap'), mode=recovery.get('mode') if (recovery.get('age_s') or 0) < 1 else None)
 
 
+def screenless_stats():
+  # hardwared is intentionally absent. Report OS counters only in the cockpit.
+  import psutil
+  from openpilot.system.hardware import HARDWARE
+  from openpilot.system.hardware.hardwared import read_tz
+  from openpilot.system.loggerd.config import get_available_percent
+
+  zones, scale = HARDWARE.get_thermal_config().cpu
+  temperatures = []
+  for zone in zones:
+    try:
+      if value := read_tz(zone):
+        temperatures.append(value / scale)
+    except (KeyError, OSError, ValueError):
+      continue
+  return dict(max_cpu_temp_c=max(temperatures, default=None), memory_percent=psutil.virtual_memory().percent,
+              cpu_percent=psutil.cpu_percent(percpu=True), free_space_percent=get_available_percent())
+
+
 def main():
   from cereal import messaging
   from openpilot.common.params import Params
@@ -480,6 +499,7 @@ def main():
     shadow = ShadowWindow(messaging.SubMaster(['modelV2', 'carControl', 'carOutput', 'frogpilotCarState', 'navInstruction'], poll='modelV2'))
   window = None
   params = Params()
+  screenless = os.getenv("RAGEPILOT_SCREENLESS_STATS") == "1"
   recorder = Recorder()
   stopped = False
 
@@ -559,6 +579,8 @@ def main():
           model_ms=finite(sm['modelV2'].modelExecutionTime * 1000) if sm.alive['modelV2'] else None,
           frame_drop_percent=finite(sm['modelV2'].frameDropPerc) if sm.alive['modelV2'] else None,
           disk_budget_bytes=MAX_TOTAL_BYTES)
+        if screenless and not onroad:
+          health.update(screenless_stats())
         health['junction_inputs_valid'] = bool(junction_inputs_valid)
         health['junction'] = junction
         health['offline_fork'] = junctions.status()

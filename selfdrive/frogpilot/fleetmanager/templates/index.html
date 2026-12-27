@@ -13,7 +13,14 @@
 <link rel="icon" href="/static/abrasax.svg">
 <link rel="stylesheet" href="/static/cockpit.css?v=replay1">
 <script src="/static/road-view.js?v=replay1" defer></script>
-<script src="/static/cockpit.js?v=demo1" defer></script>
+<script src="/static/cockpit.js?v=screenless2" defer></script>
+{% if config.RAGEPILOT_SCREENLESS %}
+<style>
+  #hal, #standby-setting, #video-view, #install-tools, #replay-link, #trust,
+  .tools a[href="/vehicle-controls"], .tools a[href="/addr_input"],
+  .tools a[href*=":8443/"], .tools a[href="/dashcam"], .tools a[href="/integrations"] {display:none!important}
+</style>
+{% endif %}
 </head>
 <body data-cruise-units="{{ cruise_units }}">
 <header>

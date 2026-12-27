@@ -72,7 +72,8 @@
     const steering = ['apex','pulse','solo'].includes(d?.mode) ? d.mode[0].toUpperCase()+d.mode.slice(1) : 'Lateral';
     $('link').dataset.ok=String(ok);
     set('link',ok?'Connected':h?'Stale data':'Offline');
-    set('road',!ok?'No live data':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
+    set('road',!ok?'No live data':h.screenless?'Offroad · Web':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
+    $('cruise-tile').disabled=!!h?.screenless;
     window.roadView?.update(d,ok && h.onroad,ok && h.onroad===false);
     document.querySelector('.scene').dataset.running=String(!!d?.lateral);
     const k=metric()?3.6:2.236936, speed=Number.isFinite(d?.speed)?d.speed*k:NaN;
@@ -85,8 +86,8 @@
     set('accel',fmt(d?.accel,' m/s²',1));
     updateModel(); recommend(); set('temp',ok?fmt(h.max_cpu_temp_c,'°C'):'—');
     set('memory',ok?pct(h.memory_percent):'—'); storage(h);
-    set('record',!ok?'No live data':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
-    set('assist',!ok?'Waiting for fresh device readings.':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
+    set('record',!ok?'No live data':h.screenless?'Recorder off':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
+    set('assist',!ok?'Waiting for fresh device readings.':h.screenless?'AGNOS '+h.agnos+' · Screenless · Vehicle controls off':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
     graph(ok?h:null);
     if (settings) set('lock',settings.writable && ok && !h.onroad?'Offroad · editable':'Read only');
     for (const b of $('switches').querySelectorAll('button')) b.disabled=writing || !ok || h.onroad || !settings?.writable;
@@ -163,7 +164,7 @@
   let installed=matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   let dismissed=preference('hideInstall'), promptEvent;
   function recommend() {
-    $('install').hidden=!!installed || dismissed || !last?.fresh || last.onroad!==false;
+    $('install').hidden=!!installed || dismissed || last?.screenless || !last?.fresh || last.onroad!==false;
     $('install-tools').hidden=!!installed;
     $('native-install').hidden=!promptEvent;
   }
@@ -189,13 +190,15 @@
   let catalog, choice, pending=false, checking=false, retry;
   function updateModel() {
     set('model',pending?'Pending…':modelName(last?.model));
-    $('reboot').disabled=checking || !last?.fresh;
+    $('reboot').disabled=checking || !last?.fresh || !!last.onroad && !!catalog?.screenless;
     if (choice) set('gate',last?.fresh && last.reboot_hint || 'Waiting for fresh device data');
   }
   function panel(message,mode) {
     set('picker-state',message);
     $('catalog').hidden=mode!=='list';
-    $('warning').hidden=$('back').hidden=$('reboot').hidden=mode!=='confirm';
+    $('warning').hidden=mode!=='confirm';
+    $('back').hidden=$('reboot').hidden=mode!=='confirm' && mode!=='save';
+    set('reboot',mode==='save'?'Save model':'Confirm reboot');
     $('cancel-reboot').hidden=mode!=='pending';
     picker.scrollTop=0;
   }
@@ -214,12 +217,15 @@
       button.append(tag);
       button.onclick=()=>{
         choice=item.id;
-        panel('Reboot with '+item.name+'?', 'confirm');
+        if (catalog.screenless) {
+          panel('Save '+item.name+' for the next normal start? This disables model randomization.', 'save');
+        } else panel('Reboot with '+item.name+'?', 'confirm');
         updateModel();
         $('back').focus({preventScroll:true});
       };
       list.append(button);
     }
+    if (catalog.screenless && list.childElementCount && !message) message='Choose an installed model for the next normal start.';
     panel(message || (list.childElementCount?'Choose an installed model to review the reboot checks.':'No installed models available.'),'list');
   }
   async function checkReboot(body) {
@@ -260,11 +266,23 @@
       return;
     }
     checking=false;
-    await checkReboot();
+    if (catalog.screenless) listModels();
+    else await checkReboot();
   };
   $('close-picker').onclick=()=>picker.close();
   $('back').onclick=()=>listModels();
-  $('reboot').onclick=()=>{if (choice && last?.fresh) checkReboot({model:choice});};
+  $('reboot').onclick=async()=>{
+    if (!choice || !last?.fresh || checking) return;
+    if (!catalog.screenless) return checkReboot({model:choice});
+    if (last.onroad) return;
+    checking=true;
+    updateModel();
+    try {
+      catalog=await read('/ragepilot/models',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:choice})});
+      listModels(catalog.selected===choice?'Model saved. No reboot requested.':'Reopen Model to verify the selection.');
+    } catch (error) {panel(error.message);}
+    finally {checking=false;updateModel();}
+  };
   $('cancel-reboot').onclick=()=>checkReboot({cancel:true});
 
   async function trips() {

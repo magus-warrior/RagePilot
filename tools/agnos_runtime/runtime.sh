@@ -11,7 +11,7 @@ case "${1:-check}" in
   check)
     exec bash tools/agnos_runtime/probe.sh
     ;;
-  install)
+  install|install-bench)
     [[ $(id -u) == 0 && -f /AGNOS && -f /TICI && $(< /data/params/d/IsOnroad) == 0 && $2 == /* ]]
     [[ -f ${2:-} && ! -e "$base" && ! -L "$base" ]] || { echo 'Need a new runtime directory and a regular image file' >&2; exit 1; }
     # Keep the verified copy independent of the user-writable upload.
@@ -20,24 +20,39 @@ case "${1:-check}" in
     cp --sparse=always --reflink=auto -- "$2" "$image"
     chmod 0400 "$image"
     echo "$expected  $image" | sha256sum -c -
-    bash "$script" check-compat
-    printf '%s\n' "$(< /VERSION)" > "$base/enabled"
+    if [[ $1 == install-bench ]]; then
+      bash "$script" check-headless
+      marker=bench
+    else
+      bash "$script" check-compat
+      marker=enabled
+    fi
+    printf '%s\n' "$(< /VERSION)" > "$base/$marker"
     trap - EXIT
-    echo 'Bench runtime enabled for the current OS. No reboot requested.'
+    echo "Runtime installed ($marker). No reboot requested."
     ;;
-  check-compat|run-compat)
+  check-compat|run-compat|check-stack|check-headless|headless)
     [[ $(id -u) == 0 && -f /AGNOS && -f /TICI && -f "$image" && ! -L "$image" ]]
     [[ $(stat -c %u:%a "$image") == 0:400 && $(stat -c %u:%a "$base") == 0:755 ]]
     if [[ $1 == run-compat ]]; then
       [[ $(< "$base/enabled") == "$(< /VERSION)" && $(< /data/params/d/IsOnroad) == 0 ]]
     fi
+    if [[ $1 == headless ]]; then
+      marker=enabled
+      if [[ -f "$base/bench" ]]; then marker=bench; fi
+      [[ -s "$base/$marker" && $(< "$base/$marker") == "$(< /VERSION)" ]]
+    fi
+    if [[ $1 == *headless ]]; then
+      [[ $(< /data/params/d/IsOnroad) == 0 && $(< /data/params/d/IsOffroad) == 1 ]]
+    fi
     exec unshare --mount --propagation private bash "$script" private "$1"
     ;;
   private)
     [[ $(id -u) == 0 && $(readlink /proc/self/ns/mnt) != "$(readlink /proc/1/ns/mnt)" ]]
-    [[ $repo == /data/* && ( $2 == check-compat || $2 == run-compat ) ]]
+    [[ $repo == /data/* && ( $2 == check-compat || $2 == run-compat || $2 == check-stack || $2 == check-headless || $2 == headless ) ]]
     root=$(mktemp -d /run/ragepilot.XXXXXXXX)
     trap 'umount -R "$root" 2>/dev/null || true; rmdir "$root" 2>/dev/null || true' EXIT
+    trap "exit 0" TERM INT
     mount -t ext4 -o loop,ro,noload,nodev,nosuid "$image" "$root"
     [[ $(< "$root/VERSION") == 10.1 ]]
     mount --bind /run "$root/run"
@@ -46,6 +61,10 @@ case "${1:-check}" in
         mount --rbind "/$d" "$root/$d"
       fi
     done
+    if [[ $2 == check-headless || $2 == check-stack ]]; then
+      # Keep dependency probes out of shared memory used by the running app.
+      mount -t tmpfs -o nosuid,nodev,mode=1777,size=128m tmpfs "$root/dev/shm"
+    fi
     mount --bind /VERSION "$root/VERSION"
     # Preserve host identity and the explicit hardware profile. No service setup here.
     export RAGEPILOT_HARDWARE=standard
@@ -58,6 +77,13 @@ case "${1:-check}" in
       source /etc/profile
       cd "$1"
       export PYTHONPATH="$PWD"
+      if [[ $2 == check-stack ]]; then
+        exec python3 -Bu tools/agnos_runtime/check_stack.py
+      fi
+      if [[ $2 == *headless ]]; then
+        export PYTHONDONTWRITEBYTECODE=1
+        exec python3 -u -m openpilot.system.manager.headless "$2"
+      fi
       bash tools/agnos_runtime/probe.sh
       if [[ $2 == run-compat ]]; then
         cd system/manager
@@ -65,5 +91,5 @@ case "${1:-check}" in
       fi
     ' bash "$repo" "$2"
     ;;
-  *) echo 'Use check, install IMAGE, or check-compat' >&2; exit 2 ;;
+  *) echo 'Use check, install IMAGE, check-compat, check-stack, install-bench IMAGE, check-headless, or headless' >&2; exit 2 ;;
 esac

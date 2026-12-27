@@ -24,7 +24,9 @@ python3 tools/agnos_runtime/prepare.py "$HOME/ragepilot-10.1.img"
 rsync -S --progress "$HOME/ragepilot-10.1.img" comma:/data/ragepilot-10.1.img
 ```
 
-On the device, with the vehicle disconnected, run from the checkout under /data. The installer refuses to replace an existing runtime. It verifies the copy and runs dependency checks before enabling it for this OS version.
+For screenless use on the maintenance launcher, skip the following installation block and go to [Screenless startup](#screenless-startup). Pick one installation mode.
+
+For normal launch, with the vehicle disconnected, run from the checkout under /data. The installer refuses to replace an existing runtime. It verifies the copy and runs dependency checks before enabling it for this OS version.
 
 ```bash
 sudo -n bash tools/agnos_runtime/runtime.sh install /data/ragepilot-10.1.img
@@ -33,6 +35,35 @@ sudo -n bash tools/agnos_runtime/runtime.sh check-compat
 
 Once installation succeeds, the upload can be removed. At the next normal launch the manager and its children use the read-only image in a private mount namespace. They share the host kernel, devices, data and OS version. This isolates dependencies. It provides no security boundary. No OS partition, bootloader, slot choice or maintenance launcher changes. To disable it before the next launch, rename the flag with `sudo mv /data/ragepilot-runtime/enabled /data/ragepilot-runtime/disabled`.
 
-The 10.1 image matched the repository manifest and passed the dependency probe on an ARM64 Linux host with the checkout mounted read-only. A 20.8 C3 Lite passed the dependency probe using its existing read-only 10.1 slot in a private namespace. The packaged installation and full manager startup still need bench testing on each hardware revision. Check cameras, model execution, permissions, audio and driver monitoring separately. Keep the device off the road during validation.
+## Screenless startup
 
-For a separate firmware experiment on the tested Lite revision only, see the [20.8 bench procedure](../c3_lite_agnos/README.md).
+On the tested TICI the kernel exposes a fixed DSI connector even with the panel unplugged. The normal launcher checks the Samsung touchscreen on the 894000.i2c bus before starting display-dependent services. It looks for input events independent of their number and requires five seconds of continuous absence with the known controller unbound. A failed controller can look like a disconnected panel. Unknown hardware keeps the usual launch path. The display check never changes the Lite profile.
+
+Screenless mode serves the existing Fleet Manager UI, runs diagnostics and reads host CPU, temperature, memory and storage. The Controls tab saves offroad preferences. The model picker saves an installed model for the next normal start without requesting a reboot. Updates require an exact local origin and confirmed offroad state. The supervisor exits if that state changes. It does not run Qt, Panda, vehicle control, live camera capture or model inference. A setting can persist to the next driving session. Keep the vehicle disconnected for testing.
+
+### Using accepted B in maintenance
+
+On a device using the [Lite maintenance launcher](../c3_lite_agnos/README.md), keep a trusted checkout at `/data/ragepilot-bench`. Leave the fallback checkout alone. After uploading the verified image as above, run the following on the device.
+
+```bash
+cd /data/ragepilot-bench
+sudo -n bash tools/agnos_runtime/runtime.sh install-bench /data/ragepilot-10.1.img
+sudo -n bash tools/agnos_runtime/runtime.sh check-headless
+sudo -n bash tools/agnos_runtime/runtime.sh check-stack
+bash tools/agnos_runtime/start-screenless.sh
+systemctl status ragepilot-headless --no-pager
+```
+
+The installer creates a separate version marker called `bench`. It never enables the normal manager. Remove the uploaded copy after successful installation. The current maintenance template calls the start script on subsequent accepted B boots. A pending trial still uses its original rollback timer. Earlier launchers need the start command manually. The service stops the failing display compositor for this boot only. With the screen connected or an unknown controller the maintenance launcher stays in maintenance. Revalidate the normal manager separately before restoring its launcher.
+
+From a trusted laptop, keep this tunnel running and open [the cockpit](http://127.0.0.1:8082/). The web listener only accepts loopback connections. Reconnect the tunnel after a device reboot.
+
+```bash
+ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8082:127.0.0.1:8082 comma
+```
+
+To stop maintenance autostart, rename `/data/ragepilot-runtime/bench` to `/data/ragepilot-runtime/disabled` as root and stop `ragepilot-headless.service`. To restore it, move the marker back and rerun the start command. This does not change any firmware or boot flags.
+
+### Validation
+
+Run `python3 tools/agnos_runtime/test_headless.py` on Linux for fixture checks. On one 20.8 C3 Lite with a disconnected panel, the installed 10.1 userspace image passed the manager import, UI and camera library checks, and the screenless service served live readings and saved an existing offroad preference. The extended stack check exercises manager preimports, executable availability and ELF dependencies. It does not execute wrappers, initialize vehicle hardware or validate inference. Full manager startup, permissions, cameras, model execution, audio, power monitoring and driver monitoring require separate validation on each hardware revision.

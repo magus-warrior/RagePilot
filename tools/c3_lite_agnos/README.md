@@ -56,4 +56,4 @@ ssh comma 'cat /VERSION; abctl --boot_slot; findmnt /data; systemctl --failed; c
 ssh comma 'cd /data/lite-208 && sudo -n python3 device.py accept-b --bench-only'
 ```
 
-The live check recognizes the exact observed post-mount ext4 journal change. Selection always requires the pristine image. An accepted B remains in maintenance until you validate the [app runtime](../agnos_runtime/README.md) and deliberately restore the saved launcher. The saved A launcher runs automatically on A. Keep the backup directory while this launcher is installed.
+The live check recognizes the exact observed post-mount ext4 journal change. Selection always requires the pristine image. An accepted B retains the maintenance launcher. For offroad web access without the panel, follow [screenless startup](../agnos_runtime/README.md#screenless-startup). Validate the [app runtime](../agnos_runtime/README.md) and its AGNOS version handling before restoring any normal launcher. The saved A launcher runs automatically on A. Keep the backup directory while this launcher is installed.

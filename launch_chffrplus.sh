@@ -4,6 +4,25 @@ if [ -z "$BASEDIR" ]; then
   BASEDIR="/data/openpilot"
 fi
 
+# Check before launch_env starts any vehicle-facing services. Never infer a Lite
+# hardware profile from a missing touchscreen.
+if [[ -f /AGNOS && -f /TICI ]]; then
+  source "$BASEDIR/tools/agnos_runtime/display.sh" || exit 1
+  if ragepilot_screenless; then
+    cd "$BASEDIR" || exit 1
+    if [[ -f /data/ragepilot-runtime/bench || -f /data/ragepilot-runtime/enabled ]]; then
+      exec sudo -n bash tools/agnos_runtime/runtime.sh headless
+    fi
+    source system/hardware/tici/agnos_version.sh || exit 1
+    AGNOS_VERSION=$(ragepilot_agnos_version) || exit 1
+    export AGNOS_VERSION PYTHONPATH="$PWD" RAGEPILOT_HARDWARE=standard
+    if [[ -f /data/ragepilot-lite ]]; then
+      export RAGEPILOT_HARDWARE=lite
+    fi
+    exec python3 -u -m openpilot.system.manager.headless headless
+  fi
+fi
+
 source "$BASEDIR/launch_env.sh" || exit 1
 
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" >/dev/null && pwd )"

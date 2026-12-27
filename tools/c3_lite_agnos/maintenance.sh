@@ -11,6 +11,13 @@ if [[ $slot == _b && $(< /VERSION) == 20.8 ]]; then
   if [[ $(< /data/params/d/SshEnabled) == 1 && -s /data/params/d/GithubSshKeys ]]; then
     sudo -n systemctl --no-block start ssh.service || true
   fi
+  if [[ -e "$base/accepted" ]]; then
+    screenless=/data/ragepilot-bench/tools/agnos_runtime/start-screenless.sh
+    if [[ -f "$screenless" && -f /data/ragepilot-runtime/bench ]]; then
+      bash "$screenless" || echo "Screenless startup failed. SSH maintenance remains available."
+    fi
+    exec sleep infinity
+  fi
   # This guard starts only after Linux reaches the launcher.
   sleep 900
   if [[ ! -e "$base/accepted" && $(sudo -n abctl --boot_slot) == _b ]]; then
