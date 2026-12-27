@@ -45,7 +45,7 @@ The legacy `headless` runtime remains available for offroad web access without a
 
 ### Use a phone as the temporary display
 
-Open **Drive** directly at `https://<comma-wifi-ip>:8443/` on the same Wi-Fi. The managed display follows private IPv4 changes on wlan0. It uses the existing RagePilot certificate. If needed, open `http://<comma-wifi-ip>:8083/` for certificate setup. Verify the certificate fingerprint against the device before trusting it.
+Open **Drive** directly at `https://<comma-wifi-ip>:8443/` on the same Wi-Fi. Bookmark `https://<device-hostname>.local:8443/` where the network supports mDNS. The managed display follows private IPv4 changes on wlan0. It uses the existing RagePilot certificate. If needed, open `http://<comma-wifi-ip>:8083/` for certificate setup. Verify the certificate fingerprint against the device before trusting it.
 
 Anyone on that Wi-Fi subnet can see the dashboard and request the road camera without pairing. Use a trusted Wi-Fi network. Vehicle settings, trips, logs and stored footage remain available only through the local tunnel.
 

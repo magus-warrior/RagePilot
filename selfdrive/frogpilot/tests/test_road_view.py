@@ -220,10 +220,11 @@ def test_wifi_https_display(monkeypatch):
   app.add_url_rule('/ragepilot/health', 'health', lambda: jsonify(fresh=True, session='private', model='sample'))
   configure(app, lambda: True, lambda: dict(camera=False, observer=True))
   address = '192.168.4.22'
-  client = Client(wifi_display(app, address, IPv4Network('192.168.4.0/22')))
+  client = Client(wifi_display(app, address, IPv4Network('192.168.4.0/22'), 'comma-test.local'))
   base = 'https://' + address + ':8443'
   args = dict(base_url=base, environ_overrides={'REMOTE_ADDR': '192.168.5.35'})
   assert client.get('/', **args).status_code == 200
+  assert client.get('/', base_url='https://comma-test.local:8443', environ_overrides=args['environ_overrides']).status_code == 200
   data = client.get('/ragepilot/health', **args).json
   assert data['model'] == 'sample' and data['observer'] and not data['writable'] and 'session' not in data
   for url in ['/ragepilot/trips', '/tools', '/error_logs', '/footage', '/ragepilot/models']:

@@ -45,7 +45,7 @@ def bundle(key, cert):
   return cert.public_bytes(PEM) + key.private_bytes(PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
 
 
-def issue(name, key, now, days, issuer=None, address=None):
+def issue(name, key, now, days, issuer=None, address=None, hostname=None):
   ca = issuer is None
   subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
   signer, parent = (key, subject) if ca else issuer
@@ -57,12 +57,15 @@ def issue(name, key, now, days, issuer=None, address=None):
              .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
              .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(signer.public_key()), critical=False))
   if not ca:
-    builder = (builder.add_extension(x509.SubjectAlternativeName([x509.IPAddress(IPv4Address(address))]), critical=False)
+    names = [x509.IPAddress(IPv4Address(address))]
+    if hostname:
+      names.append(x509.DNSName(hostname))
+    builder = (builder.add_extension(x509.SubjectAlternativeName(names), critical=False)
                .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False))
   return builder.sign(signer, hashes.SHA256())
 
 
-def credentials(directory, address, now):
+def credentials(directory, address, now, hostname=None):
   directory.mkdir(mode=0o700, exist_ok=True)
   directory.chmod(0o700)
   root = directory / 'authority.pem'
@@ -79,11 +82,12 @@ def credentials(directory, address, now):
     leaf = x509.load_pem_x509_certificate(server.read_bytes())
     names = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     if (leaf.issuer == cert.subject and x509.IPAddress(IPv4Address(address)) in names
+        and (not hostname or x509.DNSName(hostname) in names)
         and leaf.not_valid_before_utc <= now < leaf.not_valid_after_utc - timedelta(days=30)):
       return cert, server
   signer = serialization.load_pem_private_key(root_data, password=None)
   key = ec.generate_private_key(ec.SECP256R1())
-  save(server, bundle(key, issue(address, key, now, 180, (signer, cert.subject), address)))
+  save(server, bundle(key, issue(address, key, now, 180, (signer, cert.subject), address, hostname)))
   return cert, server
 
 

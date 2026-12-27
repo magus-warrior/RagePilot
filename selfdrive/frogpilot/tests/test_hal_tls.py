@@ -35,6 +35,17 @@ def test_setup_and_rotation(tmp_path):
   assert ExtendedKeyUsageOID.SERVER_AUTH in leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
 
 
+def test_screenless_mdns_certificate_follows_hotspot(tmp_path):
+  now = datetime.now(timezone.utc)
+  root, path = credentials(tmp_path, ADDRESS, now)
+  for ip in (ADDRESS, '172.20.10.4'):
+    assert credentials(tmp_path, ip, now, 'comma-test.local')[0] == root
+    leaf = x509.load_pem_x509_certificate(path.read_bytes())
+    leaf.verify_directly_issued_by(root)
+    names = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert x509.IPAddress(IPv4Address(ip)) in names and x509.DNSName('comma-test.local') in names
+
+
 def test_phone_routes():
   client = voice_app(ADDRESS).test_client()
   cockpit = client.get('/', base_url=BASE)

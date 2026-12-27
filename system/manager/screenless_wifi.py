@@ -1,6 +1,7 @@
 """Read-only phone display on the current private Wi-Fi interface."""
 from datetime import datetime, timezone
 from ipaddress import IPv4Address, IPv4Network
+import socket
 import ssl
 import time
 from threading import Thread
@@ -11,12 +12,16 @@ DISPLAY_KEYS = frozenset("""
 """.split())
 
 
-def wifi_display(app, address, subnet):
+def wifi_display(app, address, subnet, hostname=None):
   """Mark Wi-Fi requests internally. A Host header cannot select the local settings interface."""
   from werkzeug.wrappers import Response
 
+  hosts = {f'{address}:8443'}
+  if hostname:
+    hosts.add(f'{hostname}:8443')
+
   def display(environ, start_response):
-    if (environ.get('HTTP_HOST') != f'{address}:8443' or environ['wsgi.url_scheme'] != 'https' or
+    if (environ.get('HTTP_HOST', '').lower() not in hosts or environ['wsgi.url_scheme'] != 'https' or
         IPv4Address(environ['REMOTE_ADDR']) not in subnet):
       return Response('Use the current Wi-Fi address.', status=403)(environ, start_response)
     environ['ragepilot.wifi'] = True
@@ -41,15 +46,16 @@ def serve(app):
       current = network()
       if current:
         address, subnet = current
-        cert, server = hal_tls.credentials(hal_tls.STORE, address, datetime.now(timezone.utc))
+        hostname = socket.gethostname().split('.')[0].lower() + '.local'
+        cert, server = hal_tls.credentials(hal_tls.STORE, address, datetime.now(timezone.utc), hostname)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(server)
         setup = hal_tls.setup_app(address, cert, screenless=True)
-        with make_server(address, 8443, wifi_display(app, address, subnet), threaded=True, ssl_context=context) as web, \
+        with make_server(address, 8443, wifi_display(app, address, subnet, hostname), threaded=True, ssl_context=context) as web, \
              make_server(address, 8083, setup, threaded=True) as trust:
           for listener in (web, trust):
             Thread(target=listener.serve_forever, daemon=True).start()
-          print(f'Wi-Fi display https://{address}:8443/', flush=True)
+          print(f'Wi-Fi display https://{hostname}:8443/ or https://{address}:8443/', flush=True)
           try:
             deadline = time.monotonic() + 86400
             while time.monotonic() < deadline and network() == current:
