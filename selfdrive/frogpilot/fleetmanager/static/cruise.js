@@ -93,7 +93,7 @@
     dialog.showModal();
     if (document.body.hasAttribute('data-screenless')) {
       const preview=n=>message((n?n+' '+unit+' · ':'')+'Dashcam mode. Cruise unchanged.');
-      presets(unit==='mph'?[25,35,45,55,60,65,70,75]:[30,50,60,80,90,100,110,120],preview);
+      presets(unit==='mph'?[35,45,50,55,60,65,70,75]:[30,50,60,80,90,100,110,120],preview);
       preview(requested);
       el('help').textContent='Preview only. No speed is sent or saved for later.';
       el('controls').onclick=()=>{dialog.close();document.getElementById('hal-close')?.click();location.hash='controls';};
