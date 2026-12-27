@@ -23,6 +23,11 @@
     box.checked=options[name];
     box.onchange=()=>{options[name]=box.checked;save();};
   }
+  const landscape=matchMedia('(orientation: landscape) and (max-height: 540px)');
+  const screenless=document.body.hasAttribute('data-screenless');
+  const drive=$('drive');
+  let autoLandscape=false;
+  $('dual-view').parentElement.firstChild.textContent='Show 3D with camera';
   $('road-options').onclick=()=>dialog.showModal();
   const expanded=()=>scene.parentElement.classList.contains('road-focus');
   const needsWake=()=>expanded() && options.awake && !document.hidden;
@@ -47,13 +52,22 @@
     } catch { $('wake-status').textContent='The browser could not keep the screen awake.'; }
     finally {pending=false;}
   }
-  function focus(on) {
+  function focus(on,automatic=false) {
+    autoLandscape=on && automatic;
     scene.parentElement.classList.toggle('road-focus',on);
     document.body.classList.toggle('road-open',on);
     $('focus-road').setAttribute('aria-label',on?'Restore gauges':'Expand road view');
     $('focus-road').setAttribute('aria-pressed',String(on));
     refreshWake();
   }
+  // Reuse the same canvases and decoder across rotations. A manually expanded
+  // view stays expanded when the phone returns to portrait.
+  function orientation() {
+    if (!screenless || drive.hidden) return;
+    if (landscape.matches && !expanded()) focus(true,true);
+    if (!landscape.matches && autoLandscape) focus(false);
+  }
+  landscape.addEventListener('change',orientation);
   $('focus-road').onclick=()=>focus(!expanded());
   document.addEventListener('keydown',e=>{if (e.key==='Escape' && !dialog.open) focus(false);});
   document.addEventListener('visibilitychange',refreshWake);
@@ -91,13 +105,17 @@
     demo=simulated;
     deviceStyle=h?.screen_style || deviceStyle;
     scene.dataset.demo=String(demo);
-    const message=demo?'':!h?.fresh?'Connection lost':h.alert || (h.stopped?.length?'Stopped · '+h.stopped.join(', '):'');
+    // The permanent mode indicator belongs in the status bar. It must not
+    // mask a stopped process or repeatedly dismiss the options dialog.
+    const status=h?.observer && h.started && h.alert==='Dashcam Mode';
+    const alert=status?'':h?.alert;
+    const message=demo?'':!h?.fresh?'Connection lost':alert || (h.stopped?.length?'Stopped · '+h.stopped.join(', '):'');
     $('road-alert').hidden=!message;
     text('road-alert',message);
     if (message && dialog.open) dialog.close();
     display(d);
   }
-  window.roadHud={options,focus,update,display,
+  window.roadHud={options,focus,orientation,update,display,
     path:()=>options.style==='auto'?deviceStyle.path || 'classic':options.style,
     width:()=>deviceStyle.width || .9};
 })();

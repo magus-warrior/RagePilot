@@ -230,12 +230,22 @@
     stopStream();
     clear();
   }
+  // A rotation or toolbar resize may change the canvas dimensions between
+  // telemetry updates. Never redraw a stale observation.
+  if (window.ResizeObserver) {
+    const resize=new ResizeObserver(()=>{
+      if (!visible || document.hidden || !video || inset.hidden || !target || performance.now()-received>500) return;
+      if (inset.clientWidth) split.draw(target,0);
+    });
+    resize.observe(inset);
+  }
   document.addEventListener('visibilitychange',()=>{if (document.hidden) leaveView();});
   window.addEventListener('pagehide',leaveView);
   window.roadView={
     navigate(view) {
       visible=view==='drive';
       if (!visible) {hud.focus(false);leaveView();}
+      else hud.orientation();
       if (view==='controls') standbySetting({});
     },
     update(d,onroad,parked=false,h=null,isMetric=false) {

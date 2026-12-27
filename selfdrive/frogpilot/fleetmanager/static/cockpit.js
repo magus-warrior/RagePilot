@@ -72,7 +72,7 @@
     const steering = ['apex','pulse','solo'].includes(d?.mode) ? d.mode[0].toUpperCase()+d.mode.slice(1) : 'Lateral';
     $('link').dataset.ok=String(ok);
     set('link',ok?'Connected':h?'Stale data':'Offline');
-    set('road',!ok?'No live data':h.observer?(!h.manager || h.ignition==null?'Waiting for Panda':h.started?'Onroad · Passive':h.ignition?'Ignition · Waiting':'Offroad · Web'):h.screenless?'Offroad · Web':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
+    set('road',!ok?'No live data':h.observer?(!h.manager || h.ignition==null?'Waiting for Panda':h.started?'Dashcam · Controls off':h.ignition?'Ignition · Waiting':'Offroad · Web'):h.screenless?'Offroad · Web':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
     $('cruise-tile').disabled=!!h?.screenless;
     const parked=ok && h.onroad===false && (!h.observer || (h.manager && h.ignition===false && h.started===false));
     const active=ok && h.onroad && (!h.observer || (h.manager && h.ignition===true && h.started===true));
