@@ -87,7 +87,7 @@ def credentials(directory, address, now):
   return cert, server
 
 
-def setup_app(address, cert):
+def setup_app(address, cert, screenless=False):
   app = Flask(__name__, static_folder=None)
   qr = QrCode.encode_text(f'http://{address}:8083/', QrCode.Ecc.MEDIUM)
   size = qr.get_size()
@@ -95,7 +95,7 @@ def setup_app(address, cert):
 
   @app.get('/')
   def setup():
-    return Response(render_template('hal_setup.html', address=address, size=size+8, pixels=pixels,
+    return Response(render_template('hal_setup.html', screenless=screenless, address=address, size=size+8, pixels=pixels,
                                     digest=cert.fingerprint(hashes.SHA256()).hex(':').upper()),
                     headers={'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"})
 

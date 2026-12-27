@@ -76,7 +76,7 @@ The script checks the accepted OS, stages the archive and starts the activation 
 
 The Lite manager starts in **passive observation**. The panel must be missing. Ignition and the usual device checks start the camera, selected model, vehicle state and planning processes. The screenless cockpit stays on loopback and becomes read-only. The car interface uses passive mode and Panda noOutput. The normal launcher's steering and speed settings are preserved. This procedure does not validate the power supply, alert delivery or active driving.
 
-On the laptop, keep the following command running and open [Drive](http://127.0.0.1:8082/#drive). Select **Camera** for a live preview and **Stop** to release it. See the [screenless guide](../agnos_runtime/README.md#screenless-startup) for manual setup and limitations.
+For the Wi-Fi display open `https://<comma-wifi-ip>:8443/`. The local Wi-Fi subnet can see the dashboard and road camera without pairing. For settings on a laptop, keep the following command running and open [Drive](http://127.0.0.1:8082/#drive). Select **Camera** for a live preview and **Stop** to release it. See the [screenless guide](../agnos_runtime/README.md#screenless-startup) for manual setup and limitations.
 
 ```bash
 ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8082:127.0.0.1:8082 comma

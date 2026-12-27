@@ -8,7 +8,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="RagePilot">
 <link rel="apple-touch-icon" href="/static/ragepilot-180.png">
-{% if request.is_secure %}<link rel="manifest" href="/static/cockpit.webmanifest">{% endif %}
+{% if request.is_secure and not config.RAGEPILOT_SCREENLESS %}<link rel="manifest" href="/static/cockpit.webmanifest">{% endif %}
 <title>RagePilot · Abrasax</title>
 <link rel="icon" href="/static/abrasax.svg">
 <link rel="stylesheet" href="/static/cockpit.css?v=replay1">
@@ -19,6 +19,9 @@
 <script src="/static/cockpit.js?v=drive1" defer></script>
 {% if config.RAGEPILOT_SCREENLESS %}
 <style>
+  {% if request.environ.get('ragepilot.wifi') %}
+  nav a[href="#trips"], nav a[href="#controls"], .tools a, #model-tile span:before {display:none!important}
+  {% endif %}
   #hal, #standby-setting, #install-tools, #replay-link, #trust,
   .tools a[href="/vehicle-controls"], .tools a[href="/addr_input"],
   .tools a[href*=":8443/"], .tools a[href="/dashcam"], .tools a[href="/integrations"] {display:none!important}
@@ -29,7 +32,7 @@
 </style>
 {% endif %}
 </head>
-<body {% if config.RAGEPILOT_SCREENLESS %}data-screenless{% endif %} data-cruise-units="{{ cruise_units }}">
+<body {% if request.environ.get("ragepilot.wifi") %}data-wifi{% endif %} {% if config.RAGEPILOT_SCREENLESS %}data-screenless{% endif %} data-cruise-units="{{ cruise_units }}">
 <header>
   <a href="#drive" class="brand" aria-label="RagePilot home">
     <svg viewBox="0 0 80 42" aria-hidden="true"><defs><linearGradient id="prism"><stop stop-color="#aa81ff"/><stop offset=".27" stop-color="#58eaff"/><stop offset=".53" stop-color="#9fffc4"/><stop offset=".76" stop-color="#ffd06f"/><stop offset="1" stop-color="#ff679f"/></linearGradient></defs>
@@ -85,7 +88,7 @@
     </article>
   </div>
   <div class="strip">
-    <button id="model-tile" aria-label="Select installed driving model" title="Select installed driving model"><svg><use href="#chip"/></svg><span>Model<b id="model">—</b></span></button>
+    <button {% if request.environ.get("ragepilot.wifi") %}disabled{% endif %} id="model-tile" aria-label="Select installed driving model" title="Select installed driving model"><svg><use href="#chip"/></svg><span>Model<b id="model">—</b></span></button>
     <div><svg><use href="#icon-temp"/></svg><span>CPU temp<b id="temp">—</b></span></div>
     <div><svg><use href="#icon-memory"/></svg><span>Memory<b id="memory">—</b></span></div>
     <button id="free-tile" aria-label="Toggle free space between percent and GB" title="Toggle free space between percent and GB"><svg><use href="#disk"/></svg><span>Free space<b id="free">—</b></span></button>
@@ -204,7 +207,7 @@
 <symbol id="log" viewBox="0 0 24 24"><path d="M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h4"/></symbol>
 <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-5m0-4v1"/></symbol>
 </svg>
-{% if request.is_secure %}
+{% if request.is_secure and not config.RAGEPILOT_SCREENLESS %}
 <aside id="hal-panel" hidden aria-label="Hey Hal">
   <button id="hal-close" aria-label="Stop listening and close">×</button>
   {% include 'hal_overlay.html' %}

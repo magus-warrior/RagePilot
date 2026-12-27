@@ -62,4 +62,5 @@ if [[ $state == install ]]; then
 fi
 # The transient unit survives an interrupted SSH session during activation.
 "${remote[@]}" "sudo -n systemd-run --unit=ragepilot-install --uid=comma --collect --wait --slice=app.slice /usr/bin/bash '$stage/app/tools/c3_lite_agnos/activate.sh' '$stage' '$commit' '$state'"
-echo "For web access, run ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8082:127.0.0.1:8082 $host"
+echo 'Wi-Fi display at https://<comma-wifi-ip>:8443/ on the same network'
+echo "For settings, run ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8082:127.0.0.1:8082 $host"

@@ -208,7 +208,7 @@
   const standby=$('standby');
   async function standbySetting(body) {
     standby.disabled=true;
-    if (!secure) return;
+    if (!secure || screenless) return;
     try {
       const res=await fetch('/road/standby',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
       if (res.status===403) throw Error('Pair this phone in Cruise to change standby.');

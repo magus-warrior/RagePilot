@@ -41,17 +41,21 @@ On the tested TICI the kernel exposes a fixed DSI connector even with the panel 
 
 The archived 20.8 Lite deployment runs the manager with the cockpit and Panda ignition monitoring. It verifies the attached Panda against the packaged firmware before launching the native process. It never runs the firmware update wrapper. The dashboard shows the ignition state, stopped processes and live controls alerts. The manager requires valid ignition and hardwared startup checks before it starts the onroad processes. In this mode the car interface always selects passive mode and noOutput. An ignition edge locks web writes and releases any parked preview before the driving cameras start. No steering or braking is enabled.
 
-The legacy `headless` runtime remains available for offroad web access without a managed deployment marker. It runs only the web server and diagnostics. Both modes require a local SSH tunnel and enforce same-origin writes while parked.
+The legacy `headless` runtime remains available for offroad web access without a managed deployment marker. It runs only the web server and diagnostics. Use the local SSH tunnel for settings in either mode. Writes require same-origin requests while parked.
 
 ### Use a phone as the temporary display
 
-Open **Drive** through the local SSH tunnel. Tap the expand icon for a full driving display. The sliders open per-browser display options. **Match comma** uses the saved path style. The options include automatic expansion, automatic camera selection at ignition, an optional wake lock and a split view on tall phones. The phone can show speed, cruise MAX, a Toyota dashboard speed sign, lead gap, turn signals, blind spots and live text alerts when available. Vehicle and model settings stay locked at ignition.
+Open **Drive** directly at `https://<comma-wifi-ip>:8443/` on the same Wi-Fi. The managed display follows private IPv4 changes on wlan0. It uses the existing RagePilot certificate. If needed, open `http://<comma-wifi-ip>:8083/` for certificate setup. Verify the certificate fingerprint against the device before trusting it.
+
+Anyone on that Wi-Fi subnet can see the dashboard and request the road camera without pairing. Use a trusted Wi-Fi network. Vehicle settings, trips, logs and stored footage remain available only through the local tunnel.
+
+Tap the expand icon for a full driving display. The sliders open per-browser display options. **Match comma** uses the saved path style. The options include automatic expansion, automatic camera selection at ignition, an optional wake lock and a split view on tall phones. The phone can show speed, cruise MAX, a Toyota dashboard speed sign, lead gap, turn signals, blind spots and live text alerts when available. Vehicle and model settings stay locked at ignition.
 
 With the engine on and the manager started, **Camera** subscribes to the running encoder. The browser draws the calibrated narrow-camera overlay only when frame IDs agree within five frames and the model data is fresh. Missing calibration leaves plain video. **3D** uses the same live lane lines, road edges, path and lead data without camera calibration. The two displays work with trip recording off. If the encoder is disabled, use 3D. The phone display is passive and may lag or disconnect.
 
 ### Preview the road camera offroad
 
-Open **Drive → Camera** in Chromium over the local SSH tunnel. Allow a few seconds for the encoder to produce a keyframe. The expand button enlarges the view. **Stop**, choosing **3D**, leaving Drive, hiding the tab or closing the page releases the camera and encoder. Only one viewer can stream at a time. The preview is local, has no driving overlays and starts no recorder. It requires fresh offroad diagnostics and CPU temperature below the offroad limit. If the camera is busy or diagnostics go stale, the preview stops or refuses to open.
+Open **Drive → Camera** in Chromium over HTTPS or the local SSH tunnel. Allow a few seconds for the encoder to produce a keyframe. The expand button enlarges the view. **Stop**, choosing **3D**, leaving Drive, hiding the tab or closing the page releases the camera and encoder. Only one viewer can stream at a time. The preview is local, has no driving overlays and starts no recorder. It requires fresh offroad diagnostics and CPU temperature below the offroad limit. If the camera is busy or diagnostics go stale, the preview stops or refuses to open.
 
 The 20.8 maintenance service uses AGNOS's application CPU group and a real-time priority limit of 99 for the camera and model processes. Restart an existing service through the start script after changing its unit settings. The separate HTTPS paired-phone view continues to use an existing onroad encoder.
 
@@ -70,7 +74,7 @@ systemctl status ragepilot-headless --no-pager
 
 The installer creates the `bench` compatibility marker. Manual copies without `.ragepilot-commit` stay web-only. Use the post-upgrade script with `--refresh` to install the managed build. Remove the uploaded copy after successful installation. The current maintenance template calls the start script on subsequent accepted B boots. A pending trial still uses its original rollback timer. Earlier launchers need the start command manually. The service stops the failing display compositor for this boot only. With the screen connected or an unknown controller the maintenance launcher stays in maintenance. Revalidate the normal manager separately before restoring its launcher.
 
-From a trusted laptop, keep this tunnel running and open [the cockpit](http://127.0.0.1:8082/). The web listener only accepts loopback connections. Reconnect the tunnel after a device reboot.
+For settings on a trusted laptop, keep this tunnel running and open [the cockpit](http://127.0.0.1:8082/). Port 8082 only accepts loopback connections. Reconnect the tunnel after a device reboot.
 
 ```bash
 ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8082:127.0.0.1:8082 comma

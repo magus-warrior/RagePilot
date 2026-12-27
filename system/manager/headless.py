@@ -32,6 +32,7 @@ def camera_ready(state, now):
 
 def configure(app, parked, status=None):
   from flask import jsonify, request
+  from openpilot.system.manager.screenless_wifi import DISPLAY_KEYS
   from openpilot.selfdrive.frogpilot.fleetmanager.road_view import register_preview
 
   app.secret_key = secrets.token_hex(32)
@@ -44,7 +45,12 @@ def configure(app, parked, status=None):
 
   @app.before_request
   def check_request():
-    if request.host.partition(":")[0] not in ("127.0.0.1", "localhost"):
+    if request.environ.get('ragepilot.wifi'):
+      read = request.method in ('GET', 'HEAD') and (request.path in ('/', '/ragepilot/health') or request.path.startswith('/static/'))
+      camera = request.method == 'POST' and request.path in ('/road/live', '/road/drive')
+      if not (read or camera):
+        return jsonify(error="Display only."), 403
+    elif request.host.partition(":")[0] not in ("127.0.0.1", "localhost"):
       return jsonify(error="Use the local SSH tunnel."), 403
     if not allowed(request.method, request.path, request.headers.get("Origin"), request.host_url.rstrip("/")):
       return jsonify(error="Unavailable in screenless mode."), 403
@@ -61,12 +67,20 @@ def configure(app, parked, status=None):
 
   @app.after_request
   def describe_mode(response):
+    wifi = request.environ.get('ragepilot.wifi')
+    if wifi:
+      response.headers['X-Frame-Options'] = 'DENY'
+      response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+      if response.status_code >= 500:
+        response.set_data("Display unavailable.")
     if response.status_code == 200 and request.path in ("/ragepilot/controls", "/ragepilot/health", "/ragepilot/models"):
       data = response.get_json()
+      if wifi:
+        data = {k: v for k, v in data.items() if k in DISPLAY_KEYS}
       data.update(screenless=True, agnos=os.environ["AGNOS_VERSION"])
       if status is not None:
         data.update(status())
-        if not parked():
+        if wifi or not parked():
           data["writable"] = False
       response.set_data(app.json.dumps(data))
     return response
@@ -147,6 +161,10 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     with make_server("127.0.0.1", 8082, app, threaded=True) as server:
+      if observing:
+        from threading import Thread
+        from openpilot.system.manager.screenless_wifi import serve
+        Thread(target=serve, args=(app,), daemon=True, name="wifi-display").start()
       server.timeout = .2 if observing else 1
       print("Screenless RagePilot on 127.0.0.1:8082")
       while not stopped:

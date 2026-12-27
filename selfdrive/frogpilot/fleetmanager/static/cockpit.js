@@ -194,7 +194,7 @@
   window.addEventListener('appinstalled',()=>{
     installed=true;recommend();$('install-info').close();
   });
-  if (https && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
+  if (https && !document.body.hasAttribute('data-screenless') && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 
   const picker=$('picker'), rebootPath='/ragepilot/model-reboot';
   let catalog, choice, pending=false, checking=false, retry;
@@ -387,6 +387,7 @@
   }
   function navigate() {
     view=location.hash.slice(1);
+    if (document.body.hasAttribute('data-wifi') && ['controls','trips'].includes(view)) view='drive';
     if (!['drive','telemetry','trips','controls','tools'].includes(view)) view='drive';
     document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!==view);
     document.querySelectorAll('nav a').forEach(a=>{

@@ -206,3 +206,32 @@ def test_live_display_is_independent_of_recording_and_drops_stale_sources():
   sm.logMonoTime['modelV2'] = 10_300_000_000
   d = live_cockpit(sm, 10.3, cs)
   assert d['speed'] is None and d['road']['frame'] == 52 and 'limit' not in d
+
+
+def test_wifi_https_display(monkeypatch):
+  from flask import Flask, jsonify
+  from ipaddress import IPv4Network
+  from werkzeug.test import Client
+  from openpilot.system.manager.headless import configure
+  from openpilot.system.manager.screenless_wifi import wifi_display
+  monkeypatch.setenv('AGNOS_VERSION', '20.8')
+  app = Flask(__name__)
+  app.add_url_rule('/', 'home', lambda: 'Drive')
+  app.add_url_rule('/ragepilot/health', 'health', lambda: jsonify(fresh=True, session='private', model='sample'))
+  configure(app, lambda: True, lambda: dict(camera=False, observer=True))
+  address = '192.168.4.22'
+  client = Client(wifi_display(app, address, IPv4Network('192.168.4.0/22')))
+  base = 'https://' + address + ':8443'
+  args = dict(base_url=base, environ_overrides={'REMOTE_ADDR': '192.168.5.35'})
+  assert client.get('/', **args).status_code == 200
+  data = client.get('/ragepilot/health', **args).json
+  assert data['model'] == 'sample' and data['observer'] and not data['writable'] and 'session' not in data
+  for url in ['/ragepilot/trips', '/tools', '/error_logs', '/footage', '/ragepilot/models']:
+    assert client.get(url, **args).status_code == 403
+  for url in ['/ragepilot/controls', '/ragepilot/models', '/tools']:
+    assert client.post(url, headers={'Origin':base}, **args).status_code == 403
+  for url in ['/road/live', '/road/drive']:
+    assert client.post(url, headers={'Origin':'https://other'}, **args).status_code == 403
+  assert client.post('/road/drive', headers={'Origin':base}, **args).status_code == 409
+  assert client.get('/', headers={'Host':'localhost:8082'}, **args).status_code == 403
+  assert client.get('/', base_url=base, environ_overrides={'REMOTE_ADDR':'10.8.1.1'}).status_code == 403
