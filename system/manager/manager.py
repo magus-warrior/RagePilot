@@ -153,7 +153,8 @@ def manager_cleanup() -> None:
 def manager_thread(observer=False) -> None:
   cloudlog.bind(daemon="manager")
   cloudlog.info("manager start")
-  cloudlog.info({"environ": os.environ})
+  if not observer:
+    cloudlog.info({"environ": os.environ})
 
   params = Params()
 
@@ -231,7 +232,8 @@ def manager_thread(observer=False) -> None:
 
     running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)
                        for p in managed_processes.values() if p.proc)
-    print(running)
+    if not observer:
+      print(running)
     cloudlog.debug(running)
 
     # send managerState

@@ -81,18 +81,21 @@ def main():
   def monitor():
     sm.update(0)
     now = time.monotonic()
+
     def fresh(service, age):
       return sm.valid[service] and 0 <= now - sm.logMonoTime[service] * 1e-9 <= age
+
     pandas = sm["pandaStates"]
     ignition = any(p.ignitionLine or p.ignitionCan for p in pandas) if fresh("pandaStates", 1) and len(pandas) else None
     device = sm["deviceState"].started if fresh("deviceState", 2) else None
     controls = sm["controlsState"]
     alert = " ".join((controls.alertText1, controls.alertText2)).strip() if fresh("controlsState", .5) else ""
-    latest.update(ignition=ignition, started=device, checked=now, alert=alert,
+    missing = [p.name for p in sm["managerState"].processes if p.shouldBeRunning and not p.running]
+    latest.update(missing=missing, ignition=ignition, started=device, checked=now, alert=alert,
                   manager=fresh("managerState", 2))
 
   def status():
-    return dict(observer=True, ignition=latest.get("ignition"), started=latest.get("started"),
+    return dict(observer=True, stopped=latest.get("missing", []), ignition=latest.get("ignition"), started=latest.get("started"),
                 manager=latest.get("manager", False), alert=latest.get("alert", ""))
 
   def parked():
@@ -129,7 +132,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     with make_server("127.0.0.1", 8082, app, threaded=True) as server:
-      server.timeout = 1
+      server.timeout = .2 if observing else 1
       print("Screenless RagePilot on 127.0.0.1:8082")
       while not stopped:
         if observing:

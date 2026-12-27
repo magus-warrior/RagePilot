@@ -91,3 +91,6 @@ Pipfile
 # Navigation state written while the manager is running
 /system/manager/CurrentStep.json
 /system/manager/navdirections.json
+
+# Generated for AGNOS git-archive deployments
+/.ragepilot-commit

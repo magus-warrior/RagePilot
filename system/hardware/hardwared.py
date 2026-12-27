@@ -126,7 +126,7 @@ def hw_state_thread(end_event, hw_queue):
           modem_temps = prev_hw_state.modem_temps
 
         # Log modem version once
-        if AGNOS and os.getenv("RAGEPILOT_OBSERVER") != "1" and ((modem_version is None) or (modem_nv is None)):
+        if AGNOS and ((modem_version is None) or (modem_nv is None)):
           modem_version = HARDWARE.get_modem_version()
           modem_nv = HARDWARE.get_modem_nv()
 
@@ -491,10 +491,10 @@ def main():
   hw_queue = queue.Queue(maxsize=1)
   end_event = threading.Event()
 
-  threads = [
-    threading.Thread(target=hw_state_thread, args=(end_event, hw_queue)),
-    threading.Thread(target=hardware_thread, args=(end_event, hw_queue)),
-  ]
+  threads = [threading.Thread(target=hardware_thread, args=(end_event, hw_queue))]
+  # ModemManager and its DBus service are absent in the 20.8 compatibility image.
+  if os.getenv("RAGEPILOT_OBSERVER") != "1":
+    threads.append(threading.Thread(target=hw_state_thread, args=(end_event, hw_queue)))
 
   for t in threads:
     t.start()

@@ -16,7 +16,7 @@ PROCESSES = frozenset("""
 """.split())
 
 
-def checked_serial():
+def checked_serial(require_bench=False):
   """Match the attached USB Panda without Panda.__init__, resets or firmware writes."""
   import usb1
   from panda import Panda, FW_PATH
@@ -36,6 +36,10 @@ def checked_serial():
         raise RuntimeError("Panda firmware differs. No firmware changes made.")
       if tuple(read(0xdd, 3)) != (Panda.HEALTH_PACKET_VERSION, Panda.CAN_PACKET_VERSION, Panda.CAN_HEALTH_PACKET_VERSION):
         raise RuntimeError("Incompatible Panda protocol")
+      if require_bench:
+        health = Panda.HEALTH_STRUCT.unpack(read(0xd2, Panda.HEALTH_STRUCT.size))
+        if any(health[7:12]):
+          raise RuntimeError("Install only on a disconnected, fault-free bench Panda")
       serial = devices[0].getSerialNumber()
       if not serial:
         raise RuntimeError("Missing Panda serial")
@@ -77,12 +81,15 @@ def main():
 
   if os.environ.get('RAGEPILOT_OBSERVER') != '1' or not Path('/data/ragepilot-lite').is_file():
     raise RuntimeError('Use the Lite observation launcher')
-  serial = checked_serial()
+  check = sys.argv[1:] == ['--check']
+  serial = checked_serial(require_bench=check)
   settings = prepare()
   print('Screenless manager: passive observation, model', settings.model, flush=True)
+  if os.getenv("NOBOARD") is not None or os.getenv("BLOCK"):
+    raise RuntimeError("Refusing a partial observation stack")
   managed_processes['pandad'] = NativeProcess('pandad', 'selfdrive/pandad', ['./pandad', serial], always_run)
   managed_processes['cockpit'] = NativeProcess('cockpit', '.', ['python3', '-u', '-m', 'openpilot.system.manager.headless', 'serve'], always_run)
-  if sys.argv[1:] == ['--check']:
+  if check:
     print('Panda firmware, protocol and model configuration OK')
     return
   params = Params()

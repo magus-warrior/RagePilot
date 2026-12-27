@@ -56,7 +56,7 @@ ssh comma 'cat /VERSION; abctl --boot_slot; findmnt /data; systemctl --failed; c
 ssh comma 'cd /data/lite-208 && sudo -n python3 device.py accept-b --bench-only'
 ```
 
-The live check recognizes the exact observed post-mount ext4 journal change. Selection always requires the pristine image. An accepted B retains the maintenance launcher. For offroad web access without the panel, follow [screenless startup](../agnos_runtime/README.md#screenless-startup). Validate the [app runtime](../agnos_runtime/README.md) and its AGNOS version handling before restoring any normal launcher. The saved A launcher runs automatically on A. Keep the backup directory while this launcher is installed.
+The live check recognizes the exact observed post-mount ext4 journal change. Selection always requires the pristine image. An accepted B retains the maintenance launcher. For access to the screenless cockpit, follow [screenless startup](../agnos_runtime/README.md#screenless-startup). Validate the [app runtime](../agnos_runtime/README.md) and its AGNOS version handling before restoring any normal launcher. The saved A launcher runs automatically on A. Keep the backup directory while this launcher is installed.
 
 ## After acceptance
 
@@ -66,7 +66,15 @@ Keep the device on stable bench power with the vehicle disconnected. On the Linu
 bash tools/c3_lite_agnos/post_upgrade.sh comma
 ```
 
-This is a separate step after `accept-b`. It checks the accepted 20.8 B boot and the current maintenance hook, transfers the committed app to an isolated directory, prepares and verifies a sparse compatibility image, checks dependencies and starts the offroad web service if the panel is missing. It leaves /data/openpilot and both OS slots alone. On an existing installation it checks the installed version without overwriting it. If interrupted, inspect the printed staging directory before retrying. A connected screen leaves B in maintenance. Full driving startup still requires separate testing.
+The default invocation checks an existing installation and leaves it in place. To install a newer committed revision over an older screenless app, close the camera preview and run the following on the laptop with the device still on the bench.
+
+```bash
+bash tools/c3_lite_agnos/post_upgrade.sh comma --refresh
+```
+
+The script checks the accepted OS, stages the archive and starts the activation step in a separate systemd unit. It checks the Panda firmware and disconnected harness before swapping app directories. An SSH interruption during activation does not stop the unit. After reconnection, inspect `journalctl -b -u ragepilot-install` and `systemctl status ragepilot-headless`. The previous app is retained in the printed staging directory under `app` after a successful refresh. A failed startup check restores the previous app. Neither OS slot nor /data/openpilot is modified.
+
+The Lite manager starts in **passive observation**. The panel must be missing. Ignition and the usual device checks start the camera, selected model, vehicle state and planning processes. The screenless cockpit stays on loopback and becomes read-only. The car interface uses passive mode and Panda noOutput. The normal launcher's steering and speed settings are preserved. This procedure does not validate the power supply, alert delivery or active driving.
 
 On the laptop, keep the following command running and open [Drive](http://127.0.0.1:8082/#drive). Select **Camera** for a live preview and **Stop** to release it. See the [screenless guide](../agnos_runtime/README.md#screenless-startup) for manual setup and limitations.
 

@@ -3,7 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 host=${1:-comma}
-[[ $host =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$ && $# -le 1 ]] || { echo 'Usage: post_upgrade.sh [ssh-host]' >&2; exit 2; }
+refresh=${2:-}
+[[ -z $refresh || $refresh == --refresh ]] || { echo 'Use --refresh to replace an existing app with rollback.' >&2; exit 2; }
+[[ $host =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$ && $# -le 2 ]] || { echo 'Usage: post_upgrade.sh [ssh-host] [--refresh]' >&2; exit 2; }
 remote=(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 "$host")
 commit=$(git rev-parse --verify HEAD)
 git diff --quiet HEAD -- || { echo 'Use a clean RagePilot checkout.' >&2; exit 1; }
@@ -30,7 +32,7 @@ else
 fi
 CHECK
 ) || { echo 'Requires accepted 20.8 B with the screenless maintenance hook, SSH, space and confirmed offroad state.' >&2; exit 1; }
-if [[ $state == existing ]]; then
+if [[ $state == existing && -z $refresh ]]; then
   echo 'Existing screenless app left untouched. Checking installed version only.'
   "${remote[@]}" 'bash -se' <<'VERIFY'
 cd /data/ragepilot-bench
@@ -42,7 +44,7 @@ done
 VERIFY
   exit 0
 fi
-[[ $state == install || $state == reuse ]]
+[[ $state == install || $state == reuse || $state == existing ]]
 if [[ $state == install ]]; then
   image=$HOME/.cache/ragepilot-agnos/10.1.img
   mkdir -p "$(dirname "$image")"
@@ -58,32 +60,6 @@ if [[ $state == install ]]; then
   rsync -Sz --progress -e 'ssh -o BatchMode=yes -o StrictHostKeyChecking=yes' "$image" "$host:$stage/user.img"
   "${remote[@]}" "cd '$stage/app' && sudo -n bash tools/agnos_runtime/runtime.sh install-bench '$stage/user.img' && rm -- '$stage/user.img'"
 fi
-"${remote[@]}" "bash -se -- '$stage' '$commit'" <<'INSTALL'
-set -euo pipefail
-cd "$1/app"
-sudo -n bash tools/agnos_runtime/runtime.sh check-headless
-sudo -n bash tools/agnos_runtime/runtime.sh check-stack
-sudo -n bash tools/agnos_runtime/runtime.sh check-compat
-echo "$2" > .ragepilot-commit
-cd /data
-mv -Tn "$1/app" /data/ragepilot-bench
-rmdir "$1"
-cd /data/ragepilot-bench
-source tools/agnos_runtime/display.sh
-if [[ $(ragepilot_display) != missing ]]; then
-  echo 'Installed. Screenless service left off because the display is present or unknown.'
-  exit 0
-fi
-bash tools/agnos_runtime/start-screenless.sh
-for i in {1..25}; do
-  if systemctl is-active --quiet ragepilot-headless && curl -fs --max-time 2 http://127.0.0.1:8082/ragepilot/health |
-      python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not (d.get("fresh") and d.get("screenless") and d.get("agnos")=="20.8" and d.get("onroad") is False))' 2>/dev/null; then
-    echo 'Screenless cockpit ready.'
-    exit 0
-  fi
-  sleep 1
-done
-echo 'Check journalctl -u ragepilot-headless before proceeding.' >&2
-exit 1
-INSTALL
+# The transient unit survives an interrupted SSH session during activation.
+"${remote[@]}" "sudo -n systemd-run --unit=ragepilot-install --uid=comma --collect --wait --slice=app.slice /usr/bin/bash '$stage/app/tools/c3_lite_agnos/activate.sh' '$stage' '$commit' '$state'"
 echo "For web access, run ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8082:127.0.0.1:8082 $host"

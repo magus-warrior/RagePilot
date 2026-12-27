@@ -143,6 +143,10 @@ def frogpilot_thread():
       frogpilot_variables.update(theme_manager.theme_assets["holiday_theme"], started)
       frogpilot_toggles = get_frogpilot_toggles()
 
+      if os.getenv("RAGEPILOT_OBSERVER") == "1":
+        params_memory.put_bool("IsOnroad", False)
+        started_previously = False
+        continue
       if frogpilot_toggles.lock_doors_timer:
         run_thread_with_lock("lock_doors", lock_doors, (frogpilot_toggles.lock_doors_timer, sm))
 

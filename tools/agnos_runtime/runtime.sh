@@ -53,7 +53,7 @@ case "${1:-check}" in
     ;;
   private)
     [[ $(id -u) == 0 && $(readlink /proc/self/ns/mnt) != "$(readlink /proc/1/ns/mnt)" ]]
-    [[ $repo == /data/* && ( $2 == check-compat || $2 == run-compat || $2 == check-stack || $2 == check-headless || $2 == headless || $2 == *observe ) ]]
+    [[ $repo == /data/* && ( $2 == check-compat || $2 == run-compat || $2 == check-stack || $2 == check-headless || $2 == headless || $2 == observe || $2 == check-observe ) ]]
     root=$(mktemp -d /run/ragepilot.XXXXXXXX)
     trap 'umount -R "$root" 2>/dev/null || true; rmdir "$root" 2>/dev/null || true' EXIT
     trap "exit 0" TERM INT

@@ -87,7 +87,7 @@
     updateModel(); recommend(); set('temp',ok?fmt(h.max_cpu_temp_c,'°C'):'—');
     set('memory',ok?pct(h.memory_percent):'—'); storage(h);
     set('record',!ok?'No live data':h.screenless && !h.observer?'Recorder off':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
-    set('assist',!ok?'Waiting for fresh device readings.':h.observer?(h.alert || (h.started?'Passive · Manual driving':'Passive · Ignition monitor')):h.screenless?'AGNOS '+h.agnos+' · Screenless · Vehicle controls off':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
+    set('assist',!ok?'Waiting for fresh device readings.':h.observer?(h.stopped?.length?'Stopped · '+h.stopped.join(', '):h.alert || (h.started?'Passive · Manual driving':'Passive · Ignition monitor')):h.screenless?'AGNOS '+h.agnos+' · Screenless · Vehicle controls off':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
     graph(ok?h:null);
     if (settings) set('lock',settings.writable && ok && !h.onroad?'Offroad · editable':'Read only');
     for (const b of $('switches').querySelectorAll('button')) b.disabled=writing || !ok || h.onroad || !settings?.writable;
