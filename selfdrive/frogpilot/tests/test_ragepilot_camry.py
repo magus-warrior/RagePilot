@@ -12,7 +12,7 @@ from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneRefere
 def fixture():
   tune = NS(kp=1., latAccelFactor=2.35, latAccelOffset=0., friction=.12, steeringAngleDeadzoneDeg=0.)
   cp = NS(carName='toyota', carFingerprint=RAGEPILOT_FINGERPRINT, lateralTuning=NS(which=lambda: 'torque', torque=tune),
-          steerLimitTimer=.4, steerActuatorDelay=.12)
+          steerLimitTimer=.4, steerActuatorDelay=.12, passive=False)
   cs = NS(steeringPressed=False, steeringTorque=0., steeringTorqueEps=0., steeringRateDeg=0., canValid=True, gearShifter='drive',
           leftBlinker=False, rightBlinker=False, standstill=False, steerFaultTemporary=False, steerFaultPermanent=False,
           leftBlindspot=False, rightBlindspot=False, brakePressed=False, gasPressed=False)
@@ -473,7 +473,7 @@ def test_bounded_blend_never_adds_a_rise_or_delays_a_release(sign):
 
 
 @pytest.mark.parametrize('sign', [-1., 1.])
-@pytest.mark.parametrize('stop', ['gas', 'override', 'stale', 'fault', 'signal', 'disable', 'brake', 'lane', 'steady'])
+@pytest.mark.parametrize('stop', ['gas', 'override', 'stale', 'fault', 'signal', 'disable', 'brake', 'lane', 'steady', 'passive'])
 @pytest.mark.parametrize('mode', ['pulse', 'apex'])
 def test_controls_runs_one_cycle_per_return_and_clears_motion(monkeypatch, sign, stop, mode):
   import json
@@ -530,11 +530,17 @@ def test_controls_runs_one_cycle_per_return_and_clears_motion(monkeypatch, sign,
       cs.steerFaultTemporary, cs.rightBlinker = stop == 'fault', stop == 'signal'
       if stop == 'disable':
         c.active = False
+      if stop == 'passive':
+        c.CP.passive = True
+        c.sm['frogpilotCarState'].alwaysOnLateralEnabled = True
       if stop == 'stale':
         c.camry_driver_time = None
       if stop == 'lane':
         m.laneLineProbs[1] = .1
     cc, pid = c.state_control(cs)
+    if c.CP.passive:
+      assert not (cc.enabled or cc.latActive or cc.longActive)
+      assert cc.actuators.steer == 0.
     request = cc.actuators.steer
     returns.append(round(request*1500))
     f = c.starpilot_path_recovery.feedback

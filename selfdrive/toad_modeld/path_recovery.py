@@ -404,7 +404,8 @@ class PathRecovery:
     # The fitted lane slope is relative to the vehicle heading. A slope opposite
     # the correction direction means the car is already heading into the lane.
     heading_distance = max(12., min(45., obs.speed * 1.5))
-    closing_distance = max(0., -direction * obs.lane_slope) * heading_distance
+    projected_return = max(0., -direction * obs.lane_slope) * heading_distance
+    closing_distance = projected_return
     # Check a small projected return against eight actual lane samples.
     # Estimate each boundary from the fitted midpoint and near width.
     # Credit the faster return so widening on one side alone cannot
@@ -520,6 +521,10 @@ class PathRecovery:
       step = max(step, min(3. * step, initial - abs(self.trim)))
     if not (obs.midpoint and not self.path_fallback and 0. < direction*self.trim < direction*target):
       self.midpoint_advance = 0.
+    # A path predicting at least the current offset gets one bounded
+    # unwind. The general city ramp must not spend that allowance again.
+    outward_path = (obs.path_consistent and path_agrees and abs(obs.path_bias) >= max(.15, abs(obs.lane_offset)))
+    limit_rise = outward_path or self.midpoint_advance > 0.
     if obs.midpoint and not self.path_fallback and 0. < dt <= .015:
       # Recheck wheel feedback on each faster step. Wind back at least
       # as quickly as we built up when heading predicts a return.
@@ -539,8 +544,8 @@ class PathRecovery:
           # the path predicts a persistent offset. Advance only the part
           # that unwinds this turn, up to straight or the fitted lane curve.
           if (12. <= obs.speed < 22. and not (bend or outside or self.city_paced or obs.wide_target_left_m or obs.traffic_centering)
-              and 2.7 <= obs.lane_width <= 3.6 and obs.path_consistent and path_agrees
-              and abs(obs.path_bias) >= max(.15, abs(obs.lane_offset)) and lane_error >= .075 and closing_distance < self.CENTER_TARGET_M):
+              and 2.7 <= obs.lane_width <= 3.6 and outward_path and lane_error >= .075
+              and projected_return < self.CENTER_TARGET_M):
             outward = min(-direction * obs.curvature, direction * (obs.lane_curvature - obs.curvature))
             early = min(rate*dt, min(outward, limit, abs(target)) - current)
             if early > step:
@@ -556,7 +561,7 @@ class PathRecovery:
     # A confirmed city drift can spend most of the available time
     # building trim. Advance only the first half of the normal allowance
     # while both boundaries and the path still support the same return.
-    if (obs.midpoint and obs.verified_frame and not (self.path_fallback or self.city_paced or self.rechecked_width
+    if (obs.midpoint and obs.verified_frame and not (limit_rise or self.path_fallback or self.city_paced or self.rechecked_width
                                                      or outside or bend or obs.traffic_centering or obs.wide_target_left_m)
         and 12. <= obs.speed < 22. and obs.confidence >= .95 and obs.path_consistent and path_agrees
         and 2.7 <= obs.lane_width <= 3.6 and 0. < dt <= .015 and lane_error >= .075 and closing_distance < .03
@@ -580,6 +585,8 @@ class PathRecovery:
       building = direction * (goal - previous) > 0.
       established = abs(self.trim) * speed2 >= .5 * self.MAX_LAT_ACCEL
       increment = self.LAT_ACCEL_RATE * dt * (1. if building and established else 3.)
+      if building and limit_rise:
+        increment = min(increment, step * speed2)
       demand = previous + max(-increment, min(increment, goal - previous))
       self.trim = direction * min(allowance, max(0., direction * (demand / speed2 - obs.curvature)))
       self.lane_demand = (obs.curvature + self.trim) * speed2
