@@ -1088,6 +1088,8 @@ class Controls:
       self.CP.openpilotLongitudinalControl, gas_pressed=CS.gasPressed,
     )
     CC.longActive = inactive_reason == "active"
+    if self.CP.passive:
+      CC.enabled = CC.latActive = CC.longActive = False
     if getattr(self, 'phone_cruise', None) is not None:
       plan = self.sm['frogpilotPlan']
       now = time.monotonic()

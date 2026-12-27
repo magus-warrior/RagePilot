@@ -31,11 +31,15 @@ case "${1:-check}" in
     trap - EXIT
     echo "Runtime installed ($marker). No reboot requested."
     ;;
-  check-compat|run-compat|check-stack|check-headless|headless)
+  check-compat|run-compat|check-stack|check-headless|headless|observe|check-observe)
     [[ $(id -u) == 0 && -f /AGNOS && -f /TICI && -f "$image" && ! -L "$image" ]]
     [[ $(stat -c %u:%a "$image") == 0:400 && $(stat -c %u:%a "$base") == 0:755 ]]
     if [[ $1 == run-compat ]]; then
       [[ $(< "$base/enabled") == "$(< /VERSION)" && $(< /data/params/d/IsOnroad) == 0 ]]
+    fi
+    if [[ $1 == *observe ]]; then
+      [[ -f /data/ragepilot-lite && -f "$base/bench" && $(< "$base/bench") == 20.8 && $(< /VERSION) == 20.8 ]]
+      [[ -s "$repo/.ragepilot-commit" && $(abctl --boot_slot) == _b ]]
     fi
     if [[ $1 == headless ]]; then
       marker=enabled
@@ -49,7 +53,7 @@ case "${1:-check}" in
     ;;
   private)
     [[ $(id -u) == 0 && $(readlink /proc/self/ns/mnt) != "$(readlink /proc/1/ns/mnt)" ]]
-    [[ $repo == /data/* && ( $2 == check-compat || $2 == run-compat || $2 == check-stack || $2 == check-headless || $2 == headless ) ]]
+    [[ $repo == /data/* && ( $2 == check-compat || $2 == run-compat || $2 == check-stack || $2 == check-headless || $2 == headless || $2 == *observe ) ]]
     root=$(mktemp -d /run/ragepilot.XXXXXXXX)
     trap 'umount -R "$root" 2>/dev/null || true; rmdir "$root" 2>/dev/null || true' EXIT
     trap "exit 0" TERM INT
@@ -61,7 +65,7 @@ case "${1:-check}" in
         mount --rbind "/$d" "$root/$d"
       fi
     done
-    if [[ $2 == check-headless || $2 == check-stack ]]; then
+    if [[ $2 == check-headless || $2 == check-stack || $2 == check-observe ]]; then
       # Keep dependency probes out of shared memory used by the running app.
       mount -t tmpfs -o nosuid,nodev,mode=1777,size=128m tmpfs "$root/dev/shm"
     fi
@@ -80,6 +84,14 @@ case "${1:-check}" in
       if [[ $2 == check-stack ]]; then
         exec python3 -Bu tools/agnos_runtime/check_stack.py
       fi
+      if [[ $2 == *observe ]]; then
+        export PYTHONDONTWRITEBYTECODE=1 RAGEPILOT_SCREENLESS_STATS=1 RAGEPILOT_OBSERVER=1
+        export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+        if [[ $2 == check-observe ]]; then
+          exec python3 -u -m openpilot.system.manager.screenless --check
+        fi
+        exec python3 -u -m openpilot.system.manager.screenless
+      fi
       if [[ $2 == *headless ]]; then
         export PYTHONDONTWRITEBYTECODE=1
         exec python3 -u -m openpilot.system.manager.headless "$2"
@@ -91,5 +103,5 @@ case "${1:-check}" in
       fi
     ' bash "$repo" "$2"
     ;;
-  *) echo 'Use check, install IMAGE, check-compat, check-stack, install-bench IMAGE, check-headless, or headless' >&2; exit 2 ;;
+  *) echo 'Use check, install IMAGE, check-compat, check-stack, install-bench IMAGE, check-headless, headless, check-observe, or observe' >&2; exit 2 ;;
 esac

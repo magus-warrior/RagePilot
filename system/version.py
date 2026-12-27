@@ -138,6 +138,14 @@ def get_build_metadata(path: str = BASEDIR) -> BuildMetadata:
     build_metadata = json.loads(build_metadata_path.read_text())
     return build_metadata_from_dict(build_metadata)
 
+  if os.getenv("RAGEPILOT_OBSERVER") == "1":
+    # post_upgrade.sh uses git archive so the installed tree has no .git.
+    revision = (pathlib.Path(path) / ".ragepilot-commit").read_text().strip()
+    if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
+      raise ValueError("Invalid screenless build revision")
+    return build_metadata_from_dict({"channel": "RagePilot", "openpilot": {
+      "version": get_version(path), "git_commit": revision, "build_style": "screenless"}})
+
   git_folder = pathlib.Path(path) / ".git"
 
   if git_folder.exists():

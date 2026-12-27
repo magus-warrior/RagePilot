@@ -61,7 +61,9 @@ class Car:
     if not self.disengage_on_accelerator:
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.DISABLE_DISENGAGE_ON_GAS
 
-    openpilot_enabled_toggle = self.params.get_bool("OpenpilotEnabledToggle")
+    # Screenless observation always takes the existing passive/noOutput path.
+    # Never modify the saved enable toggle for a later normal boot.
+    openpilot_enabled_toggle = os.environ.get("RAGEPILOT_OBSERVER") != "1" and self.params.get_bool("OpenpilotEnabledToggle")
 
     controller_available = self.CI.CC is not None and openpilot_enabled_toggle and not self.CP.dashcamOnly
 

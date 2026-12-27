@@ -126,7 +126,7 @@ def hw_state_thread(end_event, hw_queue):
           modem_temps = prev_hw_state.modem_temps
 
         # Log modem version once
-        if AGNOS and ((modem_version is None) or (modem_nv is None)):
+        if AGNOS and os.getenv("RAGEPILOT_OBSERVER") != "1" and ((modem_version is None) or (modem_nv is None)):
           modem_version = HARDWARE.get_modem_version()
           modem_nv = HARDWARE.get_modem_nv()
 
@@ -211,7 +211,11 @@ def hardware_thread(end_event, hw_queue) -> None:
   params = Params()
   power_monitor = PowerMonitoring()
 
-  HARDWARE.initialize_hardware()
+  # The 20.8 host owns the CPU, display, modem and IRQ setup. The isolated
+  # legacy userspace still handles the fan, temperature and ignition checks.
+  observer = os.getenv("RAGEPILOT_OBSERVER") == "1"
+  if not observer:
+    HARDWARE.initialize_hardware()
   thermal_config = HARDWARE.get_thermal_config()
 
   fan_controller = None
@@ -358,13 +362,15 @@ def hardware_thread(end_event, hw_queue) -> None:
       should_start = should_start and all(startup_conditions.values())
 
     # Handle force offroad/onroad
-    should_start |= params_memory.get_bool("ForceOnroad")
+    if not observer:
+      should_start |= params_memory.get_bool("ForceOnroad")
     should_start &= not params_memory.get_bool("ForceOffroad")
 
     if should_start != should_start_prev or (count == 0):
       params.put_bool("IsEngaged", False)
       engaged_prev = False
-      HARDWARE.set_power_save(not should_start)
+      if not observer:
+        HARDWARE.set_power_save(not should_start)
 
     if sm.updated['controlsState']:
       engaged = sm['controlsState'].enabled

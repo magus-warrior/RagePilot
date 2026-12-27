@@ -2,6 +2,7 @@
 import datetime
 import errno
 import json
+import os
 import time
 
 import openpilot.system.sentry as sentry
@@ -191,6 +192,9 @@ def frogpilot_thread():
 
     started_previously = started
 
+    if os.getenv("RAGEPILOT_OBSERVER") == "1":
+      # The maintenance installation never runs asset, firmware or app updates.
+      continue
     if now.second % 2 == 0:
       if not assets_checked:
         assets_checks(model_manager, theme_manager)

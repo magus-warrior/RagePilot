@@ -1,8 +1,9 @@
-"""Screenless offroad supervisor for Fleet Manager and diagnostics."""
+"""Local screenless cockpit for parked setup and passive drive telemetry."""
 import argparse
 import os
 import secrets
 import signal
+import time
 
 # Keep writes limited to the existing preference and model handlers. They
 # validate each setting and recheck road state before saving.
@@ -24,7 +25,7 @@ def offroad(params, shared):
           not params.get_bool("IsEngaged") and not shared.get_bool("IsOnroad"))
 
 
-def configure(app, parked):
+def configure(app, parked, status=None):
   from flask import jsonify, request
   from openpilot.selfdrive.frogpilot.fleetmanager.road_view import register_preview
 
@@ -39,6 +40,10 @@ def configure(app, parked):
     if not allowed(request.method, request.path, request.headers.get("Origin"), request.host_url.rstrip("/")):
       return jsonify(error="Unavailable in screenless mode."), 403
     if not parked():
+      if status is not None and request.method in ("GET", "HEAD") and (
+          request.path in ("/", "/ragepilot/health", "/ragepilot/controls", "/ragepilot/models") or
+          request.path.startswith("/static/")):
+        return None
       return jsonify(error="Confirmed offroad state required."), 409
 
   @app.after_request
@@ -46,27 +51,62 @@ def configure(app, parked):
     if response.status_code == 200 and request.path in ("/ragepilot/controls", "/ragepilot/health", "/ragepilot/models"):
       data = response.get_json()
       data.update(screenless=True, agnos=os.environ["AGNOS_VERSION"])
+      if status is not None:
+        data.update(status())
+        if not parked():
+          data["writable"] = False
       response.set_data(app.json.dumps(data))
     return response
 
 
+def verified_offroad(state, now):
+  return (state.get("manager") is True and state.get("ignition") is False and state.get("started") is False and
+          0 <= now - state.get("checked", -2) < 1)
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument("mode", choices=("headless", "check-headless"))
+  parser.add_argument("mode", choices=("headless", "check-headless", "serve"))
   args = parser.parse_args()
   from werkzeug.serving import make_server
   from openpilot.selfdrive.frogpilot.fleetmanager.fleet_manager import app, fleet
   from openpilot.system.manager.process_config import managed_processes
 
+  observing = args.mode == "serve"
+  latest = {}
+  if observing:
+    import cereal.messaging as messaging
+    sm = messaging.SubMaster(["pandaStates", "deviceState", "controlsState", "managerState"], frequency=5)
+
+  def monitor():
+    sm.update(0)
+    now = time.monotonic()
+    def fresh(service, age):
+      return sm.valid[service] and 0 <= now - sm.logMonoTime[service] * 1e-9 <= age
+    pandas = sm["pandaStates"]
+    ignition = any(p.ignitionLine or p.ignitionCan for p in pandas) if fresh("pandaStates", 1) and len(pandas) else None
+    device = sm["deviceState"].started if fresh("deviceState", 2) else None
+    controls = sm["controlsState"]
+    alert = " ".join((controls.alertText1, controls.alertText2)).strip() if fresh("controlsState", .5) else ""
+    latest.update(ignition=ignition, started=device, checked=now, alert=alert,
+                  manager=fresh("managerState", 2))
+
+  def status():
+    return dict(observer=True, ignition=latest.get("ignition"), started=latest.get("started"),
+                manager=latest.get("manager", False), alert=latest.get("alert", ""))
+
   def parked():
+    if observing and not verified_offroad(latest, time.monotonic()):
+      return False
     return offroad(fleet.params, fleet.params_memory)
 
   def check():
     if not parked():
       raise RuntimeError("Screenless mode requires confirmed offroad state")
 
-  check()
-  configure(app, parked)
+  if not observing:
+    check()
+  configure(app, parked, status if observing else None)
   diagnostics = managed_processes["toad_diagnostics"]
   diagnostics.prepare()
   if args.mode == "check-headless":
@@ -83,7 +123,8 @@ def main():
     stopped = True
 
   os.environ["RAGEPILOT_SCREENLESS_STATS"] = "1"
-  diagnostics.start()
+  if not observing:
+    diagnostics.start()
   try:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
@@ -91,12 +132,16 @@ def main():
       server.timeout = 1
       print("Screenless RagePilot on 127.0.0.1:8082")
       while not stopped:
-        check()
-        if not diagnostics.proc.is_alive():
+        if observing:
+          monitor()
+        else:
+          check()
+        if not observing and not diagnostics.proc.is_alive():
           raise RuntimeError("Screenless diagnostics exited")
         server.handle_request()
   finally:
-    diagnostics.stop()
+    if not observing:
+      diagnostics.stop()
 
 
 if __name__ == "__main__":

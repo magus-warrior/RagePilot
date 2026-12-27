@@ -72,9 +72,9 @@
     const steering = ['apex','pulse','solo'].includes(d?.mode) ? d.mode[0].toUpperCase()+d.mode.slice(1) : 'Lateral';
     $('link').dataset.ok=String(ok);
     set('link',ok?'Connected':h?'Stale data':'Offline');
-    set('road',!ok?'No live data':h.screenless?'Offroad · Web':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
+    set('road',!ok?'No live data':h.observer?(!h.manager || h.ignition==null?'Waiting for Panda':h.started?'Onroad · Passive':h.ignition?'Ignition · Waiting':'Offroad · Web'):h.screenless?'Offroad · Web':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
     $('cruise-tile').disabled=!!h?.screenless;
-    window.roadView?.update(d,ok && h.onroad,ok && h.onroad===false);
+    window.roadView?.update(d,ok && h.onroad,ok && h.onroad===false && (!h.observer || h.ignition===false));
     document.querySelector('.scene').dataset.running=String(!!d?.lateral);
     const k=metric()?3.6:2.236936, speed=Number.isFinite(d?.speed)?d.speed*k:NaN;
     set('speed',fmt(speed));
@@ -86,8 +86,8 @@
     set('accel',fmt(d?.accel,' m/s²',1));
     updateModel(); recommend(); set('temp',ok?fmt(h.max_cpu_temp_c,'°C'):'—');
     set('memory',ok?pct(h.memory_percent):'—'); storage(h);
-    set('record',!ok?'No live data':h.screenless?'Recorder off':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
-    set('assist',!ok?'Waiting for fresh device readings.':h.screenless?'AGNOS '+h.agnos+' · Screenless · Vehicle controls off':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
+    set('record',!ok?'No live data':h.screenless && !h.observer?'Recorder off':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
+    set('assist',!ok?'Waiting for fresh device readings.':h.observer?(h.alert || (h.started?'Passive · Manual driving':'Passive · Ignition monitor')):h.screenless?'AGNOS '+h.agnos+' · Screenless · Vehicle controls off':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
     graph(ok?h:null);
     if (settings) set('lock',settings.writable && ok && !h.onroad?'Offroad · editable':'Read only');
     for (const b of $('switches').querySelectorAll('button')) b.disabled=writing || !ok || h.onroad || !settings?.writable;

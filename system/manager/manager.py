@@ -150,7 +150,7 @@ def manager_cleanup() -> None:
   cloudlog.info("everything is dead")
 
 
-def manager_thread() -> None:
+def manager_thread(observer=False) -> None:
   cloudlog.bind(daemon="manager")
   cloudlog.info("manager start")
   cloudlog.info({"environ": os.environ})
@@ -164,7 +164,12 @@ def manager_thread() -> None:
     ignore.append("pandad")
   ignore += [x for x in os.getenv("BLOCK", "").split(",") if len(x) > 0]
 
-  sm = messaging.SubMaster(['deviceState', 'carParams', 'frogpilotPlan'], poll='deviceState')
+  services = ['deviceState', 'carParams', 'frogpilotPlan']
+  if observer:
+    from openpilot.system.manager import screenless
+    ignore.extend(set(managed_processes) - screenless.PROCESSES)
+    services.append('pandaStates')
+  sm = messaging.SubMaster(services, poll='deviceState')
   pm = messaging.PubMaster(['managerState'])
 
   write_onroad_params(False, params)
@@ -181,13 +186,18 @@ def manager_thread() -> None:
   while True:
     sm.update(1000)
 
-    started = sm['deviceState'].started
+    started = screenless.ready(sm) if observer else sm['deviceState'].started
+    if observer:
+      for name in ('pandad', 'hardwared', 'cockpit', 'toad_diagnostics'):
+        proc = managed_processes[name].proc
+        if proc is not None and not proc.is_alive():
+          raise RuntimeError(f'{name} exited in observation mode')
 
     if started and not started_prev:
       params.clear_all(ParamKeyType.CLEAR_ON_ONROAD_TRANSITION)
 
-      # FrogPilot variables
-      frogpilot_toggles = get_frogpilot_toggles()
+      # Load the parked selection before deciding which model daemon to start.
+      frogpilot_toggles = screenless.prepare() if observer else get_frogpilot_toggles()
 
       classic_model = frogpilot_toggles.classic_model
       tinygrad_model = frogpilot_toggles.tinygrad_model
@@ -210,6 +220,8 @@ def manager_thread() -> None:
     if started != started_prev:
       write_onroad_params(started, params)
 
+    if observer and started and not started_prev:
+      screenless.wait_for_preview()
     started_prev = started
 
     # Probe again as camerad and ALSA come online. Never change the controls
