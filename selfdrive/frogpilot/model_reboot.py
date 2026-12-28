@@ -35,7 +35,7 @@ def disengagement_snapshot(sm, now, params):
     return False, 'Waiting for fresh vehicle state'
   command = sm['carControl']
   if car.cruiseState.enabled or car.cruiseState.available:
-    return False, 'Turn off cruise to continue'
+    return False, 'Turn cruise MAIN fully off. Cancel alone leaves MAIN on.'
   if sm['controlsState'].enabled or command.enabled or command.latActive or command.longActive:
     return False, 'Waiting for steering and acceleration control to disengage'
   return True, 'Disengagement confirmed'

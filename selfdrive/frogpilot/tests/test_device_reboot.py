@@ -89,3 +89,29 @@ def test_web_reboot_checks_cruise_and_controls_independently_of_gear():
   assert power.ready(sm, 10., params, params)[0]
   sm['carControl'].latActive = True
   assert not power.ready(sm, 10., params, params)[0]
+
+
+@pytest.mark.parametrize('device', [True, False])
+def test_drive_reboot_requires_main_off_and_fresh_inactive_commands(device):
+  sm, params = state(), Params()
+  car = sm['frogpilotCarState'].vehicleState
+  car.gearShifter, car.standstill, car.vEgo = 'drive', False, 14.
+  car.wheelSpeeds.fl = car.wheelSpeeds.fr = car.wheelSpeeds.rl = car.wheelSpeeds.rr = 14.
+
+  def check():
+    if device:
+      return power.ready(sm, 10., params, params)
+    return power.model_reboot.disengagement_snapshot(sm, 10., params)
+
+  car.cruiseState.enabled, car.cruiseState.available = False, True
+  ok, message = check()
+  assert not ok and 'MAIN' in message and 'Cancel' in message
+  car.cruiseState.available = False
+  assert check()[0]
+  for field in ('latActive', 'longActive'):
+    setattr(sm['carControl'], field, True)
+    assert not check()[0]
+    setattr(sm['carControl'], field, False)
+  sm.logMonoTime['carControl'] = int(9e9)
+  assert not check()[0]
+  assert not params.get_bool('DoReboot')

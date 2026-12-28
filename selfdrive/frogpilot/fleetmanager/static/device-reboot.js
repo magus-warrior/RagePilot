@@ -2,6 +2,9 @@
 (() => {
   const button=document.getElementById('device-reboot');
   const status=document.getElementById('power-note');
+  const rule='Available in Drive with cruise MAIN off and steering and acceleration control inactive. Cancel alone leaves MAIN on.';
+  button.setAttribute('aria-describedby','power-note');
+  status.textContent=rule;
   async function send(body) {
     const response=await fetch('/ragepilot/device-reboot',{
       method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
@@ -13,10 +16,10 @@
   button.onclick=async()=>{
     let restarting=false;
     button.disabled=true;
-    status.textContent='';
+    status.textContent=rule;
     try {
       const {ticket}=await send({action:'review'});
-      if (!ticket || !window.confirm('Reboot this comma now? Turn cruise MAIN off and disengage steering and acceleration. The app will disconnect briefly.')) return;
+      if (!ticket || !window.confirm('Reboot this comma now? '+rule+' The app will disconnect briefly.')) return;
       status.textContent='Checking cruise MAIN is off and controls are disengaged…';
       const result=await send({confirm:ticket});
       status.textContent=result.message || 'Reboot requested.';
@@ -28,7 +31,7 @@
     } catch (e) {
       status.textContent=e instanceof TypeError?'Connection lost. Check the device before retrying.':e.message;
     } finally {
-      if (restarting) setTimeout(()=>{button.disabled=false;status.textContent='';},30000);
+      if (restarting) setTimeout(()=>{button.disabled=false;status.textContent=rule;},30000);
       else button.disabled=false;
     }
   };

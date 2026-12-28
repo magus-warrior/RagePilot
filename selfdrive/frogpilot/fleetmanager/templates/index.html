@@ -144,7 +144,7 @@
   {% if request.is_secure %}
   <button id="nav-settings" aria-haspopup="dialog">Navigation &amp; Mapbox key</button>
   <div id="device-power"><button id="device-reboot">Reboot device</button><span id="power-note" role="status"></span></div>
-  <script src="/static/device-reboot.js?v=cruise-main-3" defer></script>
+  <script src="/static/device-reboot.js?v=cruise-main-4" defer></script>
   {% endif %}
   <div id="settings-totals" class="totals"></div>
   <div id="shortcuts" class="shortcuts"></div>
@@ -206,7 +206,7 @@
   <div id="catalog"></div>
   <div id="warning" hidden>
     <strong id="gate"></strong>
-    <p>Turn cruise MAIN fully off, even when offroad. Cancel alone leaves MAIN on. Steering and acceleration control must disengage.</p>
+    <p>Available in Drive. Turn cruise MAIN fully off and disengage steering and acceleration control. Cancel alone leaves MAIN on.</p>
     <p>With fresh vehicle data and those checks clear, the device will reboot and disable model randomization. The request expires after two minutes. Closing this window does not cancel it.</p>
   </div>
   <div class="actions"><button id="back" hidden>Back</button><button id="reboot" hidden>Confirm reboot</button><button id="cancel-reboot" hidden>Cancel pending reboot</button></div>
