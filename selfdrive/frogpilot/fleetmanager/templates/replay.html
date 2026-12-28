@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Real drives · RagePilot</title>
+<style>
+:root{color-scheme:dark;font:16px/1.45 system-ui;background:#070b14;color:#eff6ff}
+*{box-sizing:border-box}body{max-width:850px;margin:auto;padding:20px 15px}
+a{color:#69eaff;text-decoration:none}header,nav,footer{display:flex;align-items:center;gap:8px;justify-content:space-between}
+h1{font-size:24px;margin:18px 0}small,p{color:#afbed6}small{letter-spacing:.1em}
+button,select{background:#15243b;border:1px solid #304469;border-radius:14px;padding:12px 9px;color:inherit;font:bold 14px system-ui;cursor:pointer}
+nav button{flex:1}button[aria-pressed=true]{background:#69eaff;color:#071324}
+video,canvas{width:100%;max-height:66vh;aspect-ratio:964/604;display:block;background:#0b1222;border-radius:16px;margin:12px 0;object-fit:contain}
+[hidden]{display:none!important}input{min-width:0;flex:1;accent-color:#69eaff}output{font-variant-numeric:tabular-nums}#metrics{display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:16px 0}
+</style>
+<header><a href="/">‹ Cockpit</a><small>RECORDED · CAMRY</small></header>
+<header><h1>Real drives</h1>
+{% if paired %}<select id="drive" aria-label="Recording"><option value="1">Drive 1</option><option value="2">Drive 2</option></select>{% endif %}</header>
+{% if not paired %}
+<p>Pair your phone to view saved footage. While offroad, tap the top-left settings icon on the comma and leave Overview open. In the HTTPS cockpit, tap Cruise → Pair this phone and approve the matching code. Return here through Real drives.</p>
+<a href="/">Open cockpit ›</a>
+{% else %}
+<nav><button id="overlay">Overlay</button><button id="trace">3D drive</button><button id="footage">Video</button></nav>
+<p role="status" id="info">Loading recorded drive…</p>
+<canvas id="road-view" data-replay aria-label="Recorded road replay"></canvas>
+<video hidden controls playsinline id="video"></video>
+<div id="controls">
+<footer><button id="play">Pause</button><input id="seek" type="range" min="0" step="1" value="0" aria-label="Position"><output id="position"></output></footer>
+<div id="metrics"></div>
+<label id="compare"><input type="checkbox" id="show" checked> Show recorded lane lines and model path</label>
+</div>
+<script src="/static/road-renderer.js?v=surround1"></script>
+<script src="/static/road-view.js?v=surround1"></script>
+<script src="/static/replay.js"></script>
+{% endif %}
+</html>

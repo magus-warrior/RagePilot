@@ -50,9 +50,9 @@ ERROR_LOGS_PATH = Path("/data/error_logs")
 MAPD_PATH = Path("/data/media/0/osm/mapd")
 MAPS_PATH = Path("/data/media/0/osm/offline")
 
-DEFAULT_CLASSIC_MODEL = "north-dakota"
-DEFAULT_CLASSIC_MODEL_NAME = "North Dakota (Fallback) 👀📡"
-DEFAULT_CLASSIC_MODEL_VERSION = "v2"
+FALLBACK_MODEL = "toad-macrostiff"
+FALLBACK_MODEL_NAME = "MacroStiff (ToadPilot)"
+FALLBACK_MODEL_VERSION = "v11"
 
 DEFAULT_MODEL = "national-public-radio"
 DEFAULT_MODEL_NAME = "National Public Radio 👀📡"
@@ -217,11 +217,11 @@ frogpilot_default_params: list[tuple[str, str | bytes, int]] = [
   ("MapTurnControl", "1", 1),
   ("MaxDesiredAcceleration", "4.0", 3),
   ("MinimumLaneChangeSpeed", str(LANE_CHANGE_SPEED_MIN / CV.MPH_TO_MS), 2),
-  ("Model", DEFAULT_CLASSIC_MODEL, 1),
+  ("Model", FALLBACK_MODEL, 1),
   ("ModelDrivesAndScores", "", 2),
   ("ModelRandomizer", "0", 2),
   ("ModelUI", "1", 2),
-  ("ModelVersion", DEFAULT_CLASSIC_MODEL_VERSION, 2),
+  ("ModelVersion", FALLBACK_MODEL_VERSION, 2),
   ("ModelVersions", "", 2),
   ("MTSCCurvatureCheck", "1", 2),
   ("NavigationUI", "1", 1),
@@ -742,13 +742,13 @@ class FrogPilotVariables:
           toggle.model_name = toggle.available_model_names.split(",")[toggle.available_models.split(",").index(toggle.model)]
           toggle.model_version = toggle.model_versions.split(",")[toggle.available_models.split(",").index(toggle.model)]
         else:
-          toggle.model = default.get("Model", encoding="utf-8")
-          toggle.model_name = toggle.available_model_names.split(",")[toggle.available_models.split(",").index(toggle.model)]
-          toggle.model_version = toggle.model_versions.split(",")[toggle.available_models.split(",").index(toggle.model)]
+          toggle.model = FALLBACK_MODEL
+          toggle.model_name = FALLBACK_MODEL_NAME
+          toggle.model_version = FALLBACK_MODEL_VERSION
     else:
-      toggle.model = DEFAULT_CLASSIC_MODEL
-      toggle.model_name = DEFAULT_CLASSIC_MODEL_NAME
-      toggle.model_version = DEFAULT_CLASSIC_MODEL_VERSION
+      toggle.model = FALLBACK_MODEL
+      toggle.model_name = FALLBACK_MODEL_NAME
+      toggle.model_version = FALLBACK_MODEL_VERSION
     toggle.classic_model = toggle.model_version in {"v1", "v2", "v3", "v4"}
     toggle.planner_curvature_model = toggle.model_version not in {"v1", "v2", "v3", "v4", "v5"}
     toggle.radarless_model = toggle.model_version in {"v3"}

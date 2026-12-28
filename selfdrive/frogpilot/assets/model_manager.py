@@ -8,13 +8,12 @@ import urllib.request
 
 from openpilot.selfdrive.frogpilot.assets.download_functions import GITLAB_URL, download_file, get_repository_url, handle_error, handle_request_error, verify_download
 from openpilot.selfdrive.frogpilot.frogpilot_utilities import delete_file
-from openpilot.selfdrive.frogpilot.frogpilot_variables import DEFAULT_CLASSIC_MODEL, DEFAULT_MODEL, MODELS_PATH, params, params_default, params_memory
+from openpilot.selfdrive.frogpilot.frogpilot_variables import FALLBACK_MODEL, DEFAULT_MODEL, MODELS_PATH, params, params_memory
 from openpilot.selfdrive.toad_modeld.artifact import (MODELS, artifact_path, catalog_entry,
                                                     installed as modern_model_installed)
 
 VERSION = "v13"
-# Keep North Dakota as the legacy fallback and explicitly integrated modern models.
-RETAINED_MODELS = {DEFAULT_CLASSIC_MODEL, *MODELS}
+RETAINED_MODELS = set(MODELS)
 
 CANCEL_DOWNLOAD_PARAM = "CancelModelDownload"
 DOWNLOAD_PROGRESS_PARAM = "ModelDownloadProgress"
@@ -139,13 +138,11 @@ class ModelManager:
 
   @staticmethod
   def copy_default_model():
-    # North Dakota is retained in /data/models. The bundled classic artifact is
-    # WD-40, so it must never be copied under North Dakota's name.
     ModelManager.copy_modern_model()
 
   def check_models(self, boot_run, repo_url):
-    available_models = set(self.available_models) - {DEFAULT_MODEL, DEFAULT_CLASSIC_MODEL}
-    downloaded_models = {path.stem for path in MODELS_PATH.iterdir() if path.is_file()} - {DEFAULT_MODEL, DEFAULT_CLASSIC_MODEL}
+    available_models = set(self.available_models) - {DEFAULT_MODEL, FALLBACK_MODEL}
+    downloaded_models = {path.stem for path in MODELS_PATH.iterdir() if path.is_file()} - {DEFAULT_MODEL, FALLBACK_MODEL}
 
     outdated_models = downloaded_models - available_models
     for model in outdated_models:
@@ -158,7 +155,7 @@ class ModelManager:
         delete_file(tmp_file)
 
     if params.get("Model", encoding="utf-8") not in self.available_models:
-      params.put("Model", params_default.get("Model", encoding="utf-8"))
+      params.put("Model", FALLBACK_MODEL)
 
     automatically_download_models = not boot_run and params.get_bool("AutomaticallyDownloadModels")
     if not automatically_download_models:
@@ -194,7 +191,7 @@ class ModelManager:
       self.download_all_models()
 
   def update_model_params(self, model_info, repo_url):
-    model_info = [entry for entry in model_info if entry['id'] == DEFAULT_CLASSIC_MODEL]
+    model_info = []
     self.copy_modern_model()
     model_info.extend(catalog_entry(model_id) for model_id in MODELS if modern_model_installed(model_id))
     self.available_models = [model["id"] for model in model_info]

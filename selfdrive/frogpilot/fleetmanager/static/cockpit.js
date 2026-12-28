@@ -37,6 +37,10 @@
     scale();
     render(last);
   };
+  const wifi=false, authorize=null, queuedNote='';
+  const canSave=(state,h)=>state?.writable && h?.fresh && h.onroad===false;
+  const canStage=()=>false;
+  $('controls-model').onclick=()=>$('model-tile').click();
   $('cruise-tile').onclick=()=>window.openCruise(metric()?'km/h':'mph');
   const plots = [
     ['CPU temperature','max_cpu_temp_c','°C',100], ['Memory use','memory_percent','%',100],
@@ -67,12 +71,24 @@
       card.querySelector('path').setAttribute('d',points.map((n,j)=>(j?'L':'M')+(300-5*(points.length-j))+' '+(68-66*Math.min(1,Math.max(0,n/limit)))).join(' '));
     });
   }
+  let apexExpiry, apexUntil=0;
   function render(h) {
     const ok=!!h?.fresh, d=ok && h.onroad ? h.cockpit : null;
-    const steering = ['apex','pulse','solo'].includes(d?.mode) ? d.mode[0].toUpperCase()+d.mode.slice(1) : 'Lateral';
+    clearTimeout(apexExpiry);
+    const remaining=apexUntil-performance.now();
+    const tracking=d?.lateral && d.mode==='apex' && d.apex_active===true && remaining>0;
+    const acquiring=tracking && Number.isFinite(d.apex_weight) && d.apex_weight<1;
+    const steering=tracking?'Apex':['pulse','solo'].includes(d?.mode)?d.mode[0].toUpperCase()+d.mode.slice(1):'Lateral';
+    const scene=$('road').closest('.scene');
+    scene.dataset.apex=acquiring?'acquiring':tracking?'active':'off';
+    if (tracking) apexExpiry=setTimeout(()=>{
+      scene.dataset.apex='off';
+      if ($('road').textContent.startsWith('Apex ')) set('road','Steering status stale');
+    },remaining);
     $('link').dataset.ok=String(ok);
     set('link',ok?'Connected':h?'Stale data':'Offline');
-    set('road',!ok?'No live data':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
+    set('road',!ok?'No live data':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral && d.apex_active===true && remaining<=0?'Steering status stale':acquiring?'Apex '+Math.floor(d.apex_weight*100)+'%':d.lateral?steering+' active':'Manual steering');
+    window.roadView?.update(d,ok && h.onroad,ok && h.onroad===false);
     document.querySelector('.scene').dataset.running=String(!!d?.lateral);
     const k=metric()?3.6:2.236936, speed=Number.isFinite(d?.speed)?d.speed*k:NaN;
     set('speed',fmt(speed));
@@ -116,11 +132,21 @@
     if (document.hidden || busy) return;
     busy=true;
     const wasMetric=metric();
+    const sent=performance.now();
     try {last=await get('/health');} catch {last=null;}
+    const age=last?.cockpit?.apex_age_s;
+    apexUntil=Number.isFinite(age) && age>=0 ? sent+500-age*1000 : 0;
     if (metric()!==wasMetric) scale();
     render(last);
     busy=false;
-    timer=setTimeout(poll,view==='drive' && last?.fresh && last.onroad && last.cockpit ? 200 : 1000);
+    refreshView();
+    const interval=view==='drive' && last?.fresh && last.onroad && last.cockpit ? 200 : 1000;
+    // Refresh before the status expires. Include the last request's latency
+    // in the budget and keep the original 500 ms freshness cutoff.
+    const now=performance.now();
+    const delay=last?.cockpit?.apex_active===true && view==='drive'
+      ? Math.min(interval,Math.max(100,apexUntil-now-(now-sent)-25)) : interval;
+    timer=setTimeout(poll,delay);
   }
   function clock() { set('clock',new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})); }
   clock(); setInterval(clock,10000);
@@ -154,6 +180,7 @@
   const https=location.protocol==='https:';
   const fleet=https && location.port==='8443'?'http://'+address+':8082':'';
   if (fleet) for (const a of document.querySelectorAll('.tools a[href^="/"]')) a.href=fleet+a.getAttribute('href');
+  for (const a of document.querySelectorAll('.tools a[href$="/dashcam"], .tools a[href$="/integrations"]')) a.href="https://"+address+":8443"+a.pathname;
   $('setup-link').href=$('trust').href;
   $('secure-link').href='https://'+address+':8443/';
   $('insecure').hidden=https;
@@ -186,6 +213,7 @@
   const picker=$('picker'), rebootPath='/ragepilot/model-reboot';
   let catalog, choice, pending=false, checking=false, retry;
   function updateModel() {
+    set('controls-model',last?.fresh?'Model · '+modelName(last.model):'Driving model');
     set('model',pending?'Pending…':modelName(last?.model));
     $('reboot').disabled=checking || !last?.fresh;
     if (choice) set('gate',last?.fresh && last.reboot_hint || 'Waiting for fresh device data');
@@ -282,76 +310,92 @@
       }
     } catch {set('history-state','Trip history unavailable. Open Diagnostics to retry.');}
   }
-  const fields=[
-    ['speed_limit_controller','Speed Limit Controller','Use detected limits for the cruise target.'],
-    ['automatic_traffic_mode','Automatic Traffic Mode','Switch to traffic behavior at low speeds.'],
-    ['traffic_mode_entry_time','Traffic entry delay','Time before entering traffic mode.',.5,30,.5,'s'],
-    ['traffic_mode_max_speed_mph','Traffic speed threshold','Upper speed for automatic traffic mode.',5,60,1,'mph'],
-    ['improved_stop_and_go','Stop and go','Use the enhanced stop and go behavior.'],
-    ['responsive_takeoff','Responsive takeoff','Respond to a moving lead from a stop.'],
-    ['matched_lead_prediction','Lead prediction','Match the lead vehicle across sensors.'],
-    ['smart_saturation_warning','Steering warning','Warn when steering reaches its limit.'],
-    ['live_steering_delay','Steering delay learning','Estimate steering response during drives.'],
-    ['telemetry','Drive recording','Save local driving traces and cockpit readings.']
-  ];
-  function paintSettings() {
-    $('switches').replaceChildren();
-    set('lock', settings.writable && last?.fresh && !last.onroad?'Offroad · editable':'Read only');
-    for (const [key,name,desc,min,max,step,unit] of fields) {
-      const val=settings.values[key];
-      const row=document.createElement('article'), text=document.createElement('div'), title=document.createElement('b'), note=document.createElement('small');
-      title.textContent=name; note.textContent=desc;
-      text.append(title,note); row.append(text);
-      function action(label,v) {
-        const b=document.createElement('button');
-        b.textContent=label;
-        b.setAttribute('aria-label',name+(unit?' '+label:''));
-        b.onclick=()=>save(key,v,name);
-        return b;
+  const devicePanel=window.cockpitSettings(save);
+  const library=$('library')?window.driveLibrary(metric):null;
+  let reading=false, generation=0, lastRead=-Infinity, stats, unlocked;
+  function refreshView() {
+    if (!['trips','controls'].includes(view) || document.hidden) return;
+    if (view==='trips' && library) {
+      const available=last?.fresh && last.onroad===false && (!wifi || (last.manager && last.ignition===false && last.started===false));
+      if (!!available!==unlocked) {
+        unlocked=!!available;
+        if (available) library.open();
+        else {
+          library.close();
+          set('library-note',last?.fresh?'Recordings are available offroad.':'Waiting for fresh device status.');
+        }
       }
-      if (val==null) {
-        row.append('Unavailable');
-      } else if (unit) {
-        const controls=document.createElement('div');
-        controls.className='stepper';
-        const n=document.createElement('b'); n.textContent=val+' '+unit;
-        controls.append(action('−',Math.max(min,val-step)),n,action('+',Math.min(max,val+step))); row.append(controls);
-      } else {
-        const b=action(val?'On':'Off',!val);
-        b.setAttribute('role','switch'); b.setAttribute('aria-checked',String(val)); row.append(b);
-      }
-      $('switches').append(row);
+      $('refresh-drives').disabled=!available;
     }
+    if (stats) devicePanel.totals(view==='trips'?'drive-totals':'settings-totals',stats,last,metric());
+    if (!reading && !writing && performance.now()-lastRead>=900) loadSettings();
+  }
+  // A health poll can be out of phase with navigation. Schedule the next
+  // settings read from the previous read, not the last health response.
+  let settingsTimer;
+  function showSettings(result) {
+    stats=result.totals;
+    if (view==='trips') {
+      if (stats) devicePanel.totals('drive-totals',stats,last,metric());
+      return;
+    }
+    const same=settings && JSON.stringify(settings)===JSON.stringify(result);
+    settings=result;
+    if (same) return;
+    if (stats) devicePanel.totals('settings-totals',stats,last,metric());
+    set('saved',settings.notice || (settings.queued?.speed_limit_controller!==undefined?queuedNote:settings.staging?
+      'Cruise MAIN is off. Queue Speed Limit Controller for offroad.':settings.writable?
+      'Saved device settings · Refreshing every second':'Read only · Edit offroad.'));
+    devicePanel.paint(settings);
     render(last);
   }
   async function loadSettings() {
-    if (writing) return;
-    settings=null;
-    render(last);
+    if (writing || reading) return;
+    reading=true;
+    lastRead=performance.now();
+    clearTimeout(settingsTimer);
+    settingsTimer=setTimeout(refreshView,1000);
+    const token=generation;
     try {
-      settings=await read('/ragepilot/controls');
-      set('saved','Saved preferences · changes require offroad mode.');
+      await authorize;
+      const result=await read('/ragepilot/controls');
+      if (token===generation && !writing) showSettings(result);
     } catch(e) {
-      if (e.code===404) {
-        try {
-          const [state,hal]=await Promise.all([get(''),read('/hal/status')]);
-          settings={values:{...state.config,speed_limit_controller:hal.speed_limit},writable:false};
-          set('saved','Restart RagePilot to enable the new controls. Existing settings are available in Tools.');
-        } catch { settings=null; }
-      } else settings=null;
+      if (token!==generation) return;
+      stats=null;
+      $('settings-totals').replaceChildren();
+      $('drive-totals')?.replaceChildren();
+      settings=null;
+      $('switches').replaceChildren();
+      $('shortcuts').replaceChildren();
+      set('lock',e.code===403?'Display only':'Offline');
+      set('saved',e.code===403?e.message:'Could not read settings. Retrying…');
+    } finally {
+      reading=false;
+      if (token!==generation && !writing) refreshView();
     }
-    if (settings) paintSettings();
-    else { $('switches').replaceChildren(); set('lock','Offline'); set('saved','Could not read settings. Reopen Controls to retry.'); }
   }
   async function save(key,value,name) {
-    if (writing || !settings?.writable || !last?.fresh || last.onroad || settings.values[key]===value) return;
-    writing=true; render(last); set('saved','Saving '+name+'…');
+    if (writing || !(canSave(settings,last) || (key==='speed_limit_controller' && canStage(settings,last)))) return;
+    const token=++generation;
+    writing=true;
+    render(last);
+    set('saved','Saving '+name+'…');
     try {
-      settings=await read('/ragepilot/controls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[key]:value})});
-      set('saved',settings.values[key]===value?name+' saved.':'Value did not match. Check the device.');
-    } catch (e) {set('saved',name+' could not be verified. Reopen Controls to refresh.');settings.writable=false;}
-    finally { writing=false; paintSettings(); }
+      const result=await read('/ragepilot/controls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[key]:value})});
+      if (token!==generation) return;
+      showSettings(result);
+      set('saved',result.queued?.[key]!==undefined?queuedNote:result.values[key]===value?name+' saved.':'Value did not match. Check the device.');
+    } catch(e) {
+      if (token===generation) {
+        set('saved',name+' could not be verified. Refreshing…');
+        settings=null;
+        set('lock','Read only');
+      }
+    } finally {writing=false;render(last);}
   }
+  $('controls-drives').onclick=()=>{location.hash='trips';};
+  if ($('secure-drives')) $('secure-drives').href='https://'+address+':8443/#trips';
   function navigate() {
     view=location.hash.slice(1);
     if (!['drive','telemetry','trips','controls','tools'].includes(view)) view='drive';
@@ -359,13 +403,23 @@
     document.querySelectorAll('nav a').forEach(a=>{
       if(a.hash==='#'+view) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
     });
-    if (view==='trips') trips();
-    if (view==='controls') loadSettings();
+    generation++;
+    unlocked=undefined;
+    if (view!=='trips') library?.close();
+    if (view!=='controls' && view!=='trips') clearTimeout(settingsTimer);
+    if (view==='trips' && $('history')) trips();
+    if (view==='controls' || view==='trips') {
+      lastRead=-Infinity;
+      if (view==='controls') {settings=null;render(last);}
+      Promise.resolve(authorize).then(refreshView);
+    }
+    window.roadView?.navigate(view);
   }
   window.addEventListener('hashchange',navigate);
   document.addEventListener('visibilitychange',()=>{
     clearTimeout(timer);
-    if (!document.hidden) {last=null;render(null);poll();navigate();}
+    if (document.hidden) {generation++;library?.close();}
+    else {last=null;render(null);poll();navigate();}
   });
   scale(); navigate(); poll();
 })();

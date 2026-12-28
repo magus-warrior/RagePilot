@@ -6,7 +6,7 @@ This guide is for owners comfortable using SSH on a comma device. The reference 
 
 - Park, enter offroad mode and keep the device powered. Back up your current software and toggle settings.
 - Keep a working rollback copy. Do not delete `/data/params`, `/data/models`, or `/data/toadpilot/model-runtime` when updating an existing RagePilot installation.
-- Preserve `/data/models/north-dakota.thneed` as the fallback. If missing, download North Dakota through the model settings before relying on it. Do not rename another model to North Dakota.
+- Keep MacroStiff installed as the fallback.
 - Use the `RagePilot` branch of this repository.
 
   ```text
@@ -66,7 +66,7 @@ If verification fails, stop and check the download and reference revision. Do no
 python -m selfdrive.toad_modeld.validate --model toad-south-carolina --frames 100 --output /data/south-carolina-validation.json
 ```
 
-Reboot while offroad, then select the installed model in the device's model selector. Keep North Dakota available. Change one model or setting at a time so comparisons are meaningful.
+Reboot while offroad, then select the installed model in the device's model selector. Keep MacroStiff available. Change one model or setting at a time so comparisons are meaningful.
 
 Other models, pinned checksums, and runtime differences are documented in the [model guide](../selfdrive/toad_modeld/README.md). **Deep RL 3 V2 requires a different runtime** from South Carolina. The large model files and installed runtimes live outside the Git checkout and are not included by cloning or pulling this repository.
 

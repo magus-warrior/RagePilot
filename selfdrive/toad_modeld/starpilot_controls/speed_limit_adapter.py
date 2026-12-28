@@ -26,7 +26,11 @@ class SpeedLimitController:
       return
     desired = self.delegate.desired_speed_limit
     old_target = self.target
-    if self.delegate.source == "None":
+    if getattr(self.delegate, 'review_target', None) is not None:
+      self.target = self.delegate.review_target[0]
+      self.confirmation_pending = self.delegate.speed_limit_changed
+      self.confirmation_time = 0.
+    elif self.delegate.source == "None":
       self.target = desired
       self.confirmation_time = 0.
       self.confirmation_pending = False

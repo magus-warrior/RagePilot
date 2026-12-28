@@ -12,7 +12,7 @@ from openpilot.selfdrive.toad_modeld.bootstrap import configure_runtime
 from openpilot.selfdrive.toad_modeld.artifact import is_modern_model, MODEL_ID, MODELS
 from openpilot.selfdrive.toad_modeld.delay import DelaySelector
 from openpilot.selfdrive.toad_modeld.camera_timing import CameraTiming
-from openpilot.selfdrive.toad_modeld.action import action_from_outputs, LAT_SMOOTH_SECONDS, LONG_SMOOTH_SECONDS
+from openpilot.selfdrive.toad_modeld.action import action_from_outputs, update_steering_preview, LAT_SMOOTH_SECONDS, LONG_SMOOTH_SECONDS
 
 from cereal import car, log
 import cereal.messaging as messaging
@@ -123,6 +123,7 @@ def main(shadow=False, max_frames=0, model_id=None, check_camera_timing=False):
       pass
   model.warmup(warm_road, warm_wide)
   previous_action = log.ModelDataV2.Action(longitudinalValid=True)
+  preview_curvature = 0.
   completed_frames = 0
   shadow_timings = []
   shadow_drops = 0
@@ -254,6 +255,11 @@ def main(shadow=False, max_frames=0, model_id=None, check_camera_timing=False):
       fill_model_msg(drivingdata_send, modelv2_send, model_output, previous_action,
                      publish_state, meta_main.frame_id, meta_extra.frame_id, frame_id,
                      frame_drop_ratio, meta_main.timestamp_eof, model_execution_time, inputs_valid)
+
+      if inputs_valid:
+        preview_curvature = update_steering_preview(modelv2_send.modelV2, model_output, v_ego, preview_curvature)
+      else:
+        preview_curvature = 0.
 
       desire_state = modelv2_send.modelV2.meta.desireState
       l_lane_change_prob = desire_state[log.Desire.laneChangeLeft]

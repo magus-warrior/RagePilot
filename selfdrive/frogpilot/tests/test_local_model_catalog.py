@@ -25,28 +25,25 @@ class TestLocalModelCatalog(unittest.TestCase):
                dict(id='north-dakota', name='North Dakota', version='v2'),
                dict(id='not-too-shabby', name='Not Too Shabby', version='v7')]
     with patch.object(mm.urllib.request, 'urlopen', return_value=io.BytesIO(json.dumps(dict(models=entries)).encode())):
-      self.assertEqual(mm.ModelManager.fetch_models('unused'), [entries[1]])
+      self.assertEqual(mm.ModelManager.fetch_models('unused'), [])
     params = MemoryParams()
     with patch.object(mm, 'params', params), patch.object(mm, 'modern_model_installed', return_value=True), \
          patch.object(mm.ModelManager, 'copy_modern_model'):
       mm.ModelManager().update_model_params(entries, None)
-    self.assertEqual(params.values['AvailableModels'].split(','), ['north-dakota', *MODELS])
+    self.assertEqual(params.values['AvailableModels'].split(','), list(MODELS))
 
   def test_removed_model_cannot_be_downloaded_from_stale_request(self):
     with patch.object(mm, 'get_repository_url') as repository, patch.object(mm, 'handle_error') as error:
-      mm.ModelManager().download_model('wd-40')
+      mm.ModelManager().download_model('north-dakota')
     repository.assert_not_called()
     error.assert_called_once()
 
-  def test_boot_preserves_north_dakota_and_does_not_restore_old_defaults(self):
+  def test_boot_does_not_recreate_legacy_artifacts(self):
     with tempfile.TemporaryDirectory() as directory:
       models_path = Path(directory)
-      fallback = models_path / 'north-dakota.thneed'
-      fallback.write_bytes(b'north-dakota-artifact')
       with patch.object(mm, 'MODELS_PATH', models_path), patch.object(mm, 'modern_model_installed', return_value=False):
         mm.ModelManager.copy_default_model()
-      self.assertEqual([p.name for p in models_path.iterdir()], ['north-dakota.thneed'])
-      self.assertEqual(fallback.read_bytes(), b'north-dakota-artifact')
+      self.assertEqual(list(models_path.iterdir()), [])
 
   def test_cached_catalog_adds_only_installed_models_offline_without_duplicates(self):
     params = MemoryParams()
@@ -57,8 +54,8 @@ class TestLocalModelCatalog(unittest.TestCase):
       first = dict(params.values)
       manager.register_local_models()
     self.assertEqual(params.values, first)
-    self.assertEqual(params.values['AvailableModels'].split(','), ['north-dakota', 'toad-pop-v2', 'toad-south-carolina'])
-    self.assertEqual(params.values['ModelVersions'], 'v2,v11,v11')
+    self.assertEqual(params.values['AvailableModels'].split(','), ['toad-pop-v2', 'toad-south-carolina'])
+    self.assertEqual(params.values['ModelVersions'], 'v11,v11')
     self.assertEqual(params.values['ExperimentalModels'], 'toad-pop-v2,toad-south-carolina')
 
   def test_corrupt_cached_catalog_does_not_overwrite_saved_remote_entries(self):

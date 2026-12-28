@@ -33,6 +33,8 @@ struct FrogPilotCarState @0x81c2f05a394cf4af {
   sportGear @13 :Bool;
   trafficMode @14 :Bool;
   trafficModeOverride @15 :Int8;  # -1 forced off, 0 automatic, 1 forced on
+  roadSignType @17 :UInt8;  # optional Toyota RSA2 display information
+  roadSignMonoTime @18 :UInt64;
   vehicleState @16 :Car.CarState;  # same CAN sample as carState, for diagnostic readers
 }
 

@@ -28,7 +28,7 @@ def main():
   trip_stats = {key: tracking.get(key) for key in ('FrogPilotDrives', 'FrogPilotKilometers', 'FrogPilotMinutes')}
   # Read one parked device sample for the sidebar, before entering the preview namespace.
   panel = os.getenv('ABRASAX_PREVIEW_PANEL', 'offroad')
-  if panel not in ('offroad', 'models', 'gas', 'controls', 'steering', 'theme'):
+  if panel not in ('offroad', 'models', 'gas', 'controls', 'steering', 'theme', 'overview'):
     raise ValueError('Unknown preview panel')
   samples = {}
   if panel == 'offroad':

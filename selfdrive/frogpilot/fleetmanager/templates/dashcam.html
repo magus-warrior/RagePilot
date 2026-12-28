@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>{{ 'API settings' if keys else 'Dashcam' }} · RagePilot</title>
+<style>
+:root{color-scheme:dark;font:16px/1.45 system-ui;background:#070b14;color:#eff6ff}
+*{box-sizing:border-box}body{max-width:660px;margin:auto;padding:20px 15px 64px}nav,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}nav{justify-content:space-between}a{color:#69eaff;text-decoration:none}
+section{border:1px solid #253248;border-radius:22px;background:linear-gradient(130deg,#121d33,#0c1321);padding:18px;margin:14px 0}
+h1{letter-spacing:-.04em;margin-bottom:0}h2{font-size:19px;margin:0 0 12px}p,small{color:#afbed6}p{margin:8px 0 14px}label{display:block;margin:13px 0 6px}
+button,select,input,.download{font:inherit;padding:11px;border-radius:12px;border:1px solid #344962;color:inherit;background:#101a2c;min-width:0;cursor:pointer}
+select,input{width:100%;margin:5px 0;accent-color:#69eaff}button.primary{color:#06142a;background:#69eaff;font-weight:700}button:disabled{opacity:.5}
+.row>*{flex:1}video{width:100%;max-height:310px;background:black;border-radius:12px;margin:10px 0}#notice{position:sticky;top:6px;background:#1d3553;border-radius:12px;padding:10px;z-index:2}#notice:empty{display:none}
+input[type=checkbox]{width:auto}summary{cursor:pointer;color:#69eaff}output{color:#76efcd}small{display:block}input[type=range]{padding:0}
+</style>
+<nav><a href="/">‹ RagePilot</a><a href="{{ '/dashcam' if keys else '/integrations' }}">{{ 'Dashcam' if keys else 'API settings' }} ›</a></nav>
+<h1>{{ 'API settings' if keys else 'Dashcam' }}</h1>
+<p id="notice" role="status"></p>
+{% if not paired %}
+<section><h2>Pair your phone</h2><p>While offroad, tap the top-left settings icon on the comma and leave Overview open. In the HTTPS cockpit, tap Cruise, then Pair this phone. Pairing grants access to footage, API settings and Cruise MAX.</p><a href="/">Open cockpit ›</a></section>
+{% elif keys %}
+<p>Saved values stay hidden. Leave fields blank to keep them.</p>
+{% for title,fields,hint in [
+('Google Drive', [('client_id','OAuth client ID'),('client_secret','Client secret'),('refresh_token','Refresh token'),('folder','Folder ID (optional)')], 'Enable Drive API and authorize a desktop OAuth client with drive.file access. Use a writable folder or leave it blank for My Drive.'),
+('Custom destination',[('url','HTTPS upload URL'),('bearer','Bearer token (optional)')], 'Public HTTPS receiver on port 443. Accept a PUT with raw MP4 and X-Filename. A normal sharing link cannot receive video.'),
+('Navigation & positioning',[], 'Updates the device’s existing map and positioning settings.') ] %}
+<section><h2>{{ title }}</h2><p>{{ hint }}</p>
+{% for key,label in fields %}<label>{{ label }}<input data-key="{{key}}" type="password" autocomplete="new-password"></label>{% endfor %}
+{% if not fields %}{% for key in maps %}<label>{{key}}<input data-key="{{key}}" type="password" autocomplete="new-password"></label>{% endfor %}{% endif %}
+</section>
+{% endfor %}
+<button id="saveKeys" class="primary">Save API settings</button>
+{% else %}
+<p id="summary">Main road camera · HEVC</p>
+<section><h2>Cut a clip</h2>
+<p id="empty">No recordings yet.</p>
+<div id="edit" hidden>
+<select id="run" aria-label="Recording"></select>
+<label>Start · <output id="from"></output><input id="start" type="range" min="0"></label>
+<label>End · <output id="to"></output><input id="end" type="range" min="1"></label>
+<p>Up to 5 minutes. The start snaps back to the preceding keyframe. Saved clips stay until deleted.</p>
+<video id="player" controls playsinline hidden></video>
+<div class="row"><button id="preview">Preview</button><button id="last">Last 30 s</button><button id="cut" class="primary">Save clip</button></div>
+</div>
+<p></p><button id="refresh">Refresh timeline</button></section>
+<section><h2>Saved clips</h2><p id="status"></p><div id="clips"></div></section>
+<section><h2>Recording settings</h2>
+<label>Overwrite after<select id="minutes"><option value="30">30 min</option><option value="60">1 hour</option><option value="90">1 hour 30 min</option><option value="120">2 hours</option></select></label>
+<small>Recorded time across drives. Oldest footage expires sooner if storage runs low.</small>
+<label>Auto-upload on<select id="wifi"><option value="">Off</option></select></label>
+<label>Destination<select id="target"><option value="drive">Google Drive</option><option value="custom">Custom HTTPS</option></select></label>
+<p>Uploads new completed segments when connected to the selected network. Unsent recordings still expire.</p>
+<button class="primary" id="apply">Save settings</button></section>
+{% endif %}
+{% if paired %}<script src="/static/dashcam.js"></script>{% endif %}
+</html>

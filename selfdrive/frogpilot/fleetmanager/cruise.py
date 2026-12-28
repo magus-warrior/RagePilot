@@ -32,6 +32,23 @@ def register(app, address, store):
     except OSError:
       return False
 
+  from openpilot.selfdrive.frogpilot.fleetmanager.dashcam import register as register_dashcam
+  register_dashcam(app, address, paired)
+  from openpilot.selfdrive.frogpilot.fleetmanager import drive_library
+  def offroad():
+    from openpilot.common.params import Params
+    p = Params()
+    return p.get_bool('IsOffroad') and not (p.get_bool('IsOnroad') or Params('/dev/shm/params').get_bool('IsOnroad'))
+  drive_library.register(app, paired, offroad)
+  from openpilot.selfdrive.frogpilot.fleetmanager import device_reboot
+  device_reboot.register(app, paired)
+  from openpilot.selfdrive.frogpilot.fleetmanager import navigation
+  navigation.register(app, paired, offroad)
+  from openpilot.selfdrive.frogpilot.window_control.voice import register as register_windows
+  register_windows(app, paired)
+  from openpilot.selfdrive.frogpilot.fleetmanager.road_view import register as register_road_view
+  register_road_view(app, address, paired)
+
   @app.post('/ragepilot/cruise')
   def cruise():
     if request.headers.get('Origin') != f'https://{address}:8443' or not request.is_json:

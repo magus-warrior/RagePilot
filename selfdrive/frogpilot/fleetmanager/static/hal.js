@@ -33,14 +33,24 @@
     toggle.setAttribute('aria-describedby','speech-privacy');
     const note = document.createElement('small');
     note.id = 'speech-privacy';
-    note.textContent = 'Optional. Your browser may send audio to its speech service, including audio before “Hey Hal” and during replies while hands-free is on.';
+    note.textContent = 'Optional. Your browser may send audio to its speech service, including nearby conversations while listening.';
     choice.append(toggle);
-    el('state').after(choice, note);
+    if (el('hal-options')) el('hal-options').append(choice, note); else el('state').after(choice, note);
     toggle.onchange = () => {
       browserSpeech = toggle.checked;
       stop();
     };
   }
+  const wakeVoice = document.createElement('input');
+  wakeVoice.type = 'checkbox';
+  wakeVoice.autocomplete = 'off';
+  wakeVoice.id = 'wake-voice';
+  wakeVoice.checked = !!el('hal-panel');
+  const voiceChoice = document.createElement('label');
+  voiceChoice.className = 'switch';
+  voiceChoice.textContent = 'Speak hands-free replies (pauses mic)';
+  voiceChoice.append(wakeVoice);
+  if (el('hal-options')) el('hal-options').append(voiceChoice); else el('talk').after(voiceChoice);
   const recordings = new Map([
     ['Open driving settings on this phone? Confirm or cancel.', 'settings'],
     ['Open trip diagnostics on this phone? Confirm or cancel.', 'diagnostics'],
@@ -56,16 +66,19 @@
     counts.textContent = mode==='wake' ? 'Mic sessions '+sessions+' · Phrases '+phrases+' · Commands '+commands : '';
   }
   const player = new Audio();
-  let audioDeadline, listenDeadline, followTimer, followUntil = 0, retries = 0;
+  let partialTimer, audioWatch, audioDeadline, listenDeadline, followTimer, followUntil = 0, retries = 0;
   function listeningLabel() {
+    if (pending?.ticket) return 'Tap if clear or say cancel';
     return pending ? 'Say confirm or cancel' : mode !== 'wake' ? 'Listening…'
-      : performance.now() < followUntil ? 'Go ahead · Listening for your question' : 'Listening for “Hey Hal”';
+      : el('hal-panel') ? 'Listening · Tap HAL to stop'
+      : performance.now() < followUntil ? 'Go ahead · Listening for your question' : 'Listening for “Hey Hal”'+(wakeVoice.checked ? '' : ' · Continuous');
   }
   function clearFollow() {
     clearTimeout(followTimer);
     followUntil = 0;
   }
   function silence() {
+    clearTimeout(audioWatch);
     clearTimeout(audioDeadline);
     player.onended = player.onerror = null;
     player.pause();
@@ -96,13 +109,14 @@
       : local ? 'On-device speech · Microphone off'
       : 'On-device speech unavailable. Turn on Use browser speech below or use keyboard dictation.';
     el('wake').disabled = !canRecognize;
-    el('talk').textContent = supported() ? 'Talk once' : 'Type or dictate a question';
+    el('talk').textContent = el('hal-orb') ? 'Start listening' : supported() ? 'Talk once' : 'Type or dictate a question';
     el('wake').checked = false;
     el('talk').classList.remove('active');
     document.body.classList.remove('listening');
     audioMode(null);
   }
   function pause() {
+    clearTimeout(partialTimer);
     clearTimeout(restart);
     clearTimeout(listenDeadline);
     const old = mic;
@@ -132,6 +146,7 @@
     } catch { /* The phone still has its own confirm and cancel buttons. */ }
   }
   function clearQuestion() {
+    if (pending?.ticket) el('yes').textContent='Confirm';
     if (pending?.id) {
       clearTimeout(pending.poll);
       mirror(pending,{clear:true}).catch(()=>{});
@@ -162,6 +177,15 @@
     restart = setTimeout(listen, delay);
   }
   function reply(text, after) {
+    // Keep one capture session across text replies, including confirmations.
+    if (mode==='wake' && !wakeVoice.checked && !speaking) {
+      sequence++;
+      el('reply').textContent = text;
+      if (after) after();
+      if (!mic) resume();
+      else if (document.body.classList.contains('listening')) el('state').textContent = listeningLabel();
+      return;
+    }
     // Phones can silently lose capture during playback without sending onend.
     // Retire this recognizer before playback and start a fresh one in finish.
     pause();
@@ -172,6 +196,7 @@
     let done = false;
     const finish = () => {
       if (done || sequence !== id) return;
+      clearTimeout(audioWatch);
       clearTimeout(audioDeadline);
       done = true;
       speaking = false;
@@ -179,7 +204,7 @@
       if (after) after();
       resume();
     };
-    if (!el('spoken').checked) return finish();
+    if (!(mode==='wake' ? wakeVoice : el('spoken')).checked) return finish();
     speaking = true;
     if (mode) el('state').textContent = 'Speaking · wait for the reply to finish';
     if (mode!=='wake') audioMode('transient');
@@ -189,10 +214,23 @@
       finish();
       silence();
     }, Math.min(45000, 6000 + text.length * 90));
+    // A phone can lose playback focus without emitting ended/error.
+    // Ignore callbacks belonging to an earlier reply or a stopped session.
+    function watchPlayback(playing) {
+      if (mode!=='wake' || done || sequence!==id) return;
+      clearTimeout(audioWatch);
+      const check=()=>{
+        if (done || sequence!==id) return;
+        if (playing()) audioWatch=setTimeout(check,250);
+        else { finish(); silence(); }
+      };
+      audioWatch=setTimeout(check,1200);
+    }
     let attempted = false;
     const localVoice = () => {
       if (sequence !== id || done || attempted) return;
       attempted = true;
+      clearTimeout(audioWatch);
       try {
         const voice = synth?.getVoices().find(v => v.localService && /^en/i.test(v.lang));
         if (!voice) return finish();
@@ -201,6 +239,7 @@
         speech.lang = voice.lang;
         speech.onend = speech.onerror = finish;
         synth.speak(speech);
+        if (!done && typeof synth.speaking==='boolean') watchPlayback(()=>synth.speaking && !synth.paused);
       } catch { finish(); }
     };
     const clip = recordings.get(text);
@@ -208,14 +247,94 @@
     player.src = '/static/hal/'+clip+'.mp3';
     player.onended = finish;
     player.onerror = localVoice;
+    let position=-1, advanced=performance.now();
+    watchPlayback(()=>{
+      if (player.currentTime!==position) {position=player.currentTime;advanced=performance.now();}
+      return !player.ended && !player.paused && performance.now()-advanced<1200;
+    });
     try { player.play()?.catch(localVoice); } catch { localVoice(); }
   }
-  function confirm(yes) {
+  async function windowAPI(data) {
+    const response=await fetch('/hal/windows',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(data),cache:'no-store',signal:AbortSignal.timeout(4500)});
+    const result=await response.json();
+    if (!response.ok) throw Error(result.error || 'Window request failed.');
+    return result;
+  }
+  let windowRun=0;
+  function stopButton() {
+    let button=el('window-stop');
+    if (!button) {
+      button=document.createElement('button');
+      button.id='window-stop';
+      button.textContent='STOP WINDOWS';
+      button.style.cssText='position:fixed;bottom:12px;left:12px;background:#a31225;color:white;padding:16px;z-index:2147483647';
+      button.onclick=stopWindows;
+      document.body.appendChild(button);
+    }
+    return button;
+  }
+  async function stopWindows() {
+    clearQuestion();
+    ++sequence;
+    ++windowRun;
+    try {
+      const result=await windowAPI({stop:true});
+      stopButton().hidden=true;
+      reply(result.active_job?'Stop requested.':'No active window job.');
+    } catch { reply('Stop unconfirmed. Check the windows.'); }
+  }
+  async function moveWindows(ticket) {
+    const run=++windowRun;
+    stopButton().hidden=false;
+    el('reply').textContent='Sending window request…';
+    try {
+      const {job}=await windowAPI({clear:ticket});
+      if (run!==windowRun) return stopWindows();
+      for (let i=0; i<180 && run===windowRun; i++) {
+        const state=await windowAPI({job});
+        if (run!==windowRun) return;
+        if (['completed','failed','cancelled'].includes(state.status)) {
+          stopButton().hidden=true;
+          el('reply').textContent=state.error || 'Window job '+state.status+'.';
+          return;
+        }
+        await new Promise(resolve=>setTimeout(resolve,550));
+      }
+    } catch (error) {
+      if (run===windowRun) el('reply').textContent=error.message+' Check the windows.';
+    }
+  }
+  async function previewWindows(phrase,id) {
+    try {
+      const result=await windowAPI({phrase});
+      if (id!==sequence || document.hidden) return;
+      const question=result.label+' No jam protection. Tap only if all openings are clear.';
+      const action=pending={ticket:result.ticket,ready:false};
+      el('question').textContent=question;
+      el('yes').textContent='Clear · Run';
+      el('yes').disabled=true;
+      el('pending').hidden=false;
+      const expire=()=>{clearQuestion(); reply('Window request expired.');};
+      timer=setTimeout(expire,20000);
+      reply(question,()=>{
+        if (pending!==action) return;
+        clearTimeout(timer);
+        action.ready=true;
+        action.expires=performance.now()+8000;
+        el('yes').disabled=false;
+        timer=setTimeout(expire,8000);
+      });
+    } catch (error) { if (id===sequence) reply(error.message); }
+  }
+  function confirm(yes, tapped=false) {
+    if (pending?.ticket && yes && !tapped) return;
     const action = pending;
     clearQuestion();
     if (!action || !action.ready || performance.now() >= action.expires || document.hidden)
       return reply('No request is awaiting confirmation.');
     if (!yes) return reply('Cancelled.');
+    if (action.ticket) return moveWindows(action.ticket);
     stop();
     location.assign(action.path);
   }
@@ -244,7 +363,7 @@
   // Voice can preselect a value. Only the separate Set button can submit it.
   function cruiseRequest(raw) {
     const phrase = raw.toLowerCase().trim().replace(/^hey hall?[, ]+/, '').replace(/[.!?]$/, '').trim();
-    const match = phrase.match(/^set (?:the )?cruise(?: control)?(?: speed)?(?: to| at)? (.+)$/);
+    const match = phrase.match(/^set (?:the )?(?:cruise(?: control)?(?: speed)?|speed|max)(?: to| at)? (.+)$/);
     if (!match) return null;
     const parts = match[1].match(/^(.+?)(?: *(mph|miles per hour|km\/h|kph|kilometers per hour))?$/);
     const unit = parts[2] ? (/^m/.test(parts[2]) ? 'mph' : 'km/h') : document.body.dataset.cruiseUnits;
@@ -261,26 +380,61 @@
     if (!['mph','km/h'].includes(unit)) return 'Specify miles per hour or kilometers per hour. No change made.';
     const kph = unit==='mph' ? speed*1.609344 : speed;
     if (kph<8 || kph>145) return 'That speed is outside the cruise range. No change made.';
-    if (location.protocol==='https:' && location.port==='8443' && window.openCruise) {
+    if (typeof window.openCruise==='function') {
+      // End capture before the modal covers the microphone controls.
+      if (el('hal-panel')) {
+        el('spoken').checked = wakeVoice.checked;
+        el('hal-close').click();
+      }
       window.openCruise(unit,speed);
-      return 'I heard '+speed+' '+unit+'. Review cruise MAX and tap Set to confirm.';
+      if (location.protocol!=='https:' || location.port!=='8443')
+        return 'I heard '+speed+' '+unit+'. Cruise unchanged. Open the HTTPS cockpit and tap Cruise to review MAX.';
+      return 'I heard '+speed+' '+unit+'. Check MAX before tapping Set.';
     }
-    return 'I heard '+speed+' '+unit+'. Cruise is unchanged. Use the steering wheel controls.';
+    return 'I heard '+speed+' '+unit+'. Cruise is unchanged. The MAX panel failed to load. Reopen the HTTPS cockpit.';
+  }
+  // Only read-only questions may use interim speech results.
+  function reading(text) {
+    let words=text.toLowerCase().replace(/[^a-z]+/g,' ').trim();
+    if (!el('hal-orb') && !/^hey hall? /.test(words)) return;
+    words=words.replace(/^(?:(?:hey|hi|okay) (?:hall?|how|al|hell|hail)|hall?) /,'').replace(/^please | please$/g,'');
+    if (/\b(open|set|change|confirm|cancel|cruise|steer|brake|stop|start|reboot)\b/.test(words)) return;
+    if (words==='how hot is it') return 'temperature';
+    if (words==='are you recording' || words==='is it recording') return 'recording';
+    if (!/^(?:hey |what |which |how |much |check |tell |show |list |give |is |can |do |the |my |device |cpu |current |selected |free |available |model|memory|ram\b|temp|storage|space|status|recording)/.test(words)) return;
+    const topic=words.match(/\b(memory|ram|temp|temperature|storage|space|status|models?|recording)\b/)?.[1];
+    return ({ram:'memory',temp:'temperature',space:'storage'})[topic] || topic;
+  }
+  function missed(text) {
+    if (!el('hal-orb')) return;
+    el('heard').textContent='Heard “'+text.slice(0,100)+'”';
+    el('reply').textContent=pending ? 'Say confirm or cancel.' :
+      'Try “check memory” or “what model is selected?” Try “set cruise to 50”.';
   }
   async function ask(raw, voice=false) {
     let q = raw.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/ +/g,' ').trim();
     const wake = /^hey hall?(?: |$)/;
-    if (voice && mode==='wake' && pending && !wake.test(q) && !['confirm','cancel','stop listening'].includes(q)) return;
+    if (voice && mode==='wake' && !pending && el('hal-orb')) {
+      const topic=reading(raw);
+      if (topic) q='hey hal '+topic;
+    }
+    if (voice && mode==='wake' && pending && !wake.test(q) && !['confirm','cancel','stop listening'].includes(q)) return missed(raw);
     if (voice && mode==='wake' && !pending) {
-      if (!wake.test(q) && performance.now() >= followUntil) return;
+      const direct = el('hal-panel') && /^(?:set (?:the )?(?:cruise|speed|max)|open|show|help|stop listening|speed controller status|is (?:the )?speed)\b/.test(q);
+      if (!direct && !wake.test(q) && performance.now() >= followUntil) {
+        el('state').textContent='Speech received · No matching command';
+        missed(raw);
+        return;
+      }
       if (wake.test(q) && !q.replace(wake,'')) {
         clearFollow();
         followUntil = performance.now()+7000;
         el('heard').textContent = raw;
+        if (el('hal-orb')) el('reply').textContent='Go ahead · What would you like to check?';
         el('state').textContent = listeningLabel();
         followTimer = setTimeout(() => {
           clearFollow();
-          if (mic) el('state').textContent = listeningLabel();
+          if (mic && document.body.classList.contains('listening')) el('state').textContent = listeningLabel();
         }, 7000);
         return;
       }
@@ -296,11 +450,14 @@
     if (voice && mode==='once') { mode=''; idle(); }
     el('heard').textContent = raw;
     if (q==='stop listening') return stop();
+    if (/^stop (?:all )?windows?$/.test(q)) return stopWindows();
     if (pending && q==='cancel') { clearQuestion(); return reply('Cancelled.'); }
     if (pending && q==='confirm') return confirm(true);
     clearQuestion();
     const id = ++sequence;
     if (speaking) { speaking=false; silence(); audioMode(mode ? 'ambient' : null); }
+    if (/^(?:lower|raise|roll)\b|\bwindows?\b|^(?:open|close) (?:the )?(?:passenger|driver|front|rear)\b/.test(q))
+      return previewWindows(raw,id);
     const cruise = cruiseRequest(raw);
     if (cruise) return reply(cruise);
     if (/^(open|show) (the )?(driving )?settings$/.test(q)) return propose('driving settings','/tools#driving-settings');
@@ -342,11 +499,13 @@
         r.processLocally=true;
         if (r.processLocally!==true) throw Error();
       }
-      r.interimResults=false;
-      r.continuous=false;
+      r.interimResults=true;
+      r.continuous=mode==='wake' && !wakeVoice.checked;
     } catch { stop(); el('state').textContent='Cannot initialize speech recognition in this browser.'; return; }
     const started = performance.now();
-    let audioEnded = false;
+    // Recognition can start without reacquiring the microphone after playback.
+    const reportsCapture = 'onaudiostart' in r;
+    let audioEnded = false, capturing = false;
     function deadline(ms) {
       clearTimeout(listenDeadline);
       listenDeadline = setTimeout(() => {
@@ -356,7 +515,11 @@
           retries=0;
           return resume();
         }
-        interrupted('timeout');
+        if (ms===5000 && mode==='wake') {
+          pause();
+          return resume();
+        }
+        interrupted(ms===4000 ? 'no microphone audio' : 'timeout');
       },ms);
     }
     function interrupted(reason) {
@@ -369,36 +532,104 @@
       stop();
       el('state').textContent = 'Listening stopped ('+reason+'). Check your connection and tap to retry.';
     }
-    r.onstart = () => {
-      if (mic!==r) return;
+    function captured() {
+      if (mic!==r || audioEnded || capturing) return;
+      capturing = true;
       sessions++;
       showCounts();
       document.body.classList.add('listening');
       el('state').textContent = listeningLabel();
       deadline(90000);
+    }
+    r.onaudiostart = captured;
+    r.onsoundstart = () => {
+      if (mic!==r || audioEnded) return;
+      captured();
+      el('state').textContent='Sound detected…';
+    };
+    r.onspeechstart = () => {
+      if (mic!==r || audioEnded) return;
+      captured();
+      el('state').textContent='Speech detected…';
+      if (mode==='wake') deadline(5000);
+    };
+    r.onstart = () => {
+      if (mic!==r || audioEnded || capturing) return;
+      if (!reportsCapture) {
+        if (!el('hal-panel')) return captured();
+        el('state').textContent='Speech service ready · Waiting for sound';
+        deadline(5000);
+        return;
+      }
+      el('state').textContent = 'Waiting for microphone audio…';
+      deadline(4000);
+    };
+    // Some browsers leave a continuous session open with only interim text.
+    // Only synthesize a canonical read-only query, never an arbitrary command.
+    let answered;
+    r.onspeechend = () => {
+      if (mic===r && mode==='wake' && !audioEnded && !speaking) deadline(5000);
     };
     r.onresult = e => {
       if (mic!==r) return;
+      captured();
       retries=0;
 
-      const final = [];
+      clearTimeout(partialTimer);
+      const final = [], interim = [];
       for (let i=e.resultIndex || 0; i<e.results.length; i++) {
-        if (e.results[i].isFinal) final.push(e.results[i][0].transcript);
+        (e.results[i].isFinal ? final : interim).push(e.results[i][0].transcript);
       }
       // Ignore playback echo and previously finalized segments.
-      if (!final.length || speaking) return;
+      if (speaking) return;
+      if (!final.length) {
+        const text=interim.join(' ').trim();
+        el('state').textContent='Speech detected…';
+        if (text) el('heard').textContent=text.slice(0,100);
+        if (mode!=='wake') return;
+        if (!audioEnded) deadline(5000);
+        if (pending || !text) return;
+        const query=reading(text);
+        if (query && query!==answered?.query) partialTimer=setTimeout(()=>{
+          if (mic!==r || pending || speaking || document.hidden) return;
+          answered={query,index:e.resultIndex || 0};
+          phrases++;
+          ask('Hey Hal '+query,true);
+          el('heard').textContent=text.slice(0,100);
+        },950);
+        return;
+      }
+      const previous=answered;
+      answered=null;
+      el('state').textContent=listeningLabel();
+      if (previous && previous.index===(e.resultIndex || 0) && reading(final.join(' '))===previous.query) {
+        if (r.continuous && !audioEnded) deadline(90000);
+        return;
+      }
       phrases++;
       showCounts();
       // A wake word alone, ignored noise or a slow status request may not
       // produce a reply. Recover if the browser also omits audioend/end.
-      if (mode==='wake' && !audioEnded) r.onaudioend();
+      if (mode==='wake' && !audioEnded) {
+        if (r.continuous) deadline(90000);
+        else r.onaudioend();
+      }
+      el('heard').textContent=final.join(' ');
       ask(final.join(' '),true);
+      // A final transcript needs no further wait for audioend or end.
+      if (mode==='wake' && mic===r && !r.continuous && !speaking && document.body.hasAttribute('data-screenless')) {
+        clearTimeout(listenDeadline);
+        pause();
+        resume();
+      }
     };
     // Some phones release audio capture without ever delivering onend.
     // Allow time for a final transcript before replacing that session.
     r.onaudioend = () => {
       if (mic!==r || mode!=='wake') return;
       audioEnded = true;
+      document.body.classList.remove('listening');
+      el('state').textContent = 'Finishing recognition…';
       clearTimeout(listenDeadline);
       listenDeadline = setTimeout(() => {
         if (mic!==r) return;
@@ -409,6 +640,7 @@
     r.onend = () => {
       if (mic!==r) return;
       if (mode==='wake' && !speaking && !audioEnded && performance.now()-started<500) return interrupted('ended early');
+      clearTimeout(partialTimer);
       clearTimeout(listenDeadline);
       mic=null;
       retries=0;
@@ -436,7 +668,7 @@
     try {
       audioMode('ambient');
       el('state').textContent='Starting microphone…';
-      deadline(15000);
+      deadline(mode==='wake' ? 6000 : 15000);
       r.start();
     } catch (err) {
       if (err.name==='InvalidStateError') return interrupted('microphone busy');
@@ -451,43 +683,147 @@
     mode=next;
     sessions=phrases=commands=0;
     showCounts();
-    if (speaking) { sequence++; speaking=false; silence(); }
+    // Invalidate outstanding requests from a previous Talk once session.
+    sequence++;
+    if (speaking) { speaking=false; silence(); }
     el('talk').textContent='Stop listening';
     el('talk').classList.add('active');
     el('wake').checked=next==='wake';
     el('wake').disabled=next==='once';
     try {
       if (!browserSpeech && Recognition.available) {
+        el('state').textContent='Checking on-device speech…';
         const state=await Recognition.available(options);
         if (id!==generation) return;
         if (state==='downloadable' && Recognition.install && window.confirm('Download the English speech pack to this phone?')) {
           if (!await Recognition.install(options)) throw Error();
         } else if (state!=='available') throw Error();
+        if (id!==generation) return;
       }
       if (generation===id) listen();
     } catch {
-      if (generation===id) { stop(); el('state').textContent='Local English unavailable. Turn on Use browser speech or use keyboard dictation.'; }
+      if (generation===id) {
+        stop();
+        if (el('hal-options')) el('hal-options').open=true;
+        el('state').textContent='Local English unavailable. Turn on Use browser speech and tap Start listening.';
+      }
     }
   }
+  el('spoken').parentElement.firstChild.textContent = 'Speak replies outside hands-free';
   el('words').setAttribute('enterkeyhint','send');
   function keyboard() {
     el('words').focus();
     el('state').textContent = 'Type or tap the microphone on your keyboard, then tap Send.';
   }
   el('talk').onclick=()=>supported() ? start('once') : keyboard();
+  wakeVoice.onchange=()=>{
+    if (mode!=='wake' || speaking || !mic) return;
+    pause();
+    resume();
+  };
   el('wake').onchange=()=>{
     if (!canRecognize || !el('wake').checked) return stop();
     if (!supported()) {
-      if (!window.confirm('Use browser speech for hands-free listening? Your browser may send audio to its speech service, including conversations before “Hey Hal”.')) return stop();
+      if (!window.confirm('Use browser speech for hands-free listening? Your browser may send audio to its speech service, including nearby conversations while listening.')) return stop();
       el('browser-speech').checked = browserSpeech = true;
     }
     start('wake');
   };
-  el('yes').onclick=()=>confirm(true);
+  el('yes').onclick=()=>confirm(true,true);
   el('no').onclick=()=>{ clearQuestion(); reply('Cancelled.'); };
   el('ask').onsubmit=e=>{ e.preventDefault(); ask(el('words').value); el('words').value=''; };
   document.querySelectorAll('[data-ask]').forEach(b=>b.onclick=()=>ask(b.dataset.ask));
   document.addEventListener('visibilitychange',()=>{ if (document.hidden) stop(); });
   window.addEventListener('pagehide',stop);
   idle();
+  const panel = el('hal-panel');
+  if (panel) {
+    const trigger = el('hal');
+    trigger.setAttribute('aria-controls',panel.id);
+    trigger.setAttribute('aria-expanded','false');
+    // Run this separately from recognition. Never record or transmit samples.
+    const test=el('hal-test'), meter=el('hal-level');
+    let probe;
+    function endTest() {
+      if (!probe) return;
+      const p=probe;
+      probe=null;
+      clearTimeout(p.timer);
+      cancelAnimationFrame(p.frame);
+      p.stream?.getTracks().forEach(track=>track.stop());
+      p.context?.close().catch(()=>{});
+      meter.hidden=true;
+      test.disabled=false;
+    }
+    test.onclick=async()=>{
+      stop();
+      test.disabled=true;
+      const p=probe={};
+      const status=el('state');
+      status.textContent='Waiting for microphone permission…';
+      try {
+        p.context=new (window.AudioContext || window.webkitAudioContext)();
+        const ready=p.context.resume().catch(()=>{});
+        const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+        if (probe!==p) { stream.getTracks().forEach(track=>track.stop()); return; }
+        p.stream=stream;
+        p.timer=setTimeout(()=>{
+          if (probe!==p) return;
+          status.textContent=p.context.state!=='running' ? 'Audio test paused by browser' :
+            p.sound ? 'Mic picked up sound · Tap Start listening' : 'No sound detected · Check microphone input';
+          endTest();
+        },5000);
+        await ready;
+        if (probe!==p) return;
+        const analyser=p.context.createAnalyser();
+        analyser.fftSize=1024;
+        p.context.createMediaStreamSource(stream).connect(analyser);
+        const samples=new Float32Array(analyser.fftSize);
+        status.textContent='Say something · Testing microphone only';
+        meter.hidden=false;
+        function measure() {
+          if (probe!==p) return;
+          analyser.getFloatTimeDomainData(samples);
+          const rms=Math.sqrt(samples.reduce((sum,x)=>sum+x*x,0)/samples.length);
+          meter.value=Math.min(1,rms*12);
+          if (rms>0.005) p.sound=true;
+          p.frame=requestAnimationFrame(measure);
+        }
+        measure();
+      } catch (error) {
+        if (probe!==p) return;
+        status.textContent='Microphone test failed · '+error.name;
+        endTest();
+      }
+    };
+    function closePanel() {
+      if (panel.hidden) return;
+      endTest();
+      stop();
+      panel.hidden=true;
+      el('heard').textContent='';
+      trigger.setAttribute('aria-expanded','false');
+      trigger.focus({preventScroll:true});
+    }
+    function begin() {
+      endTest();
+      if (!canRecognize) return idle();
+      el('wake').checked=true;
+      el('wake').onchange();
+    }
+    trigger.onclick=e=>{
+      e.preventDefault();
+      if (!panel.hidden) return closePanel();
+      panel.hidden=false;
+      panel.scrollTop=0;
+      el('heard').textContent='';
+      el('reply').textContent='Say “set cruise to 50”, “set speed to 50” or “set MAX to 50”.';
+      trigger.setAttribute('aria-expanded','true');
+      begin();
+    };
+    el('talk').onclick=()=>mode ? closePanel() : begin();
+    el('hal-close').onclick=closePanel;
+    document.addEventListener('visibilitychange',()=>{if (document.hidden) closePanel();});
+    window.addEventListener('pagehide',closePanel);
+  }
 })();

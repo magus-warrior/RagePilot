@@ -450,8 +450,17 @@ def ragepilot_health_route():
   from openpilot.selfdrive.frogpilot.diagnostics import HEALTH_KEY
   from openpilot.selfdrive.frogpilot.ragepilot import read_json_status
   state = read_json_status(HEALTH_KEY, fleet.params_memory)
+  state.pop('_guidance', None)
+  state.pop('_destination', None)
   age = time.time() - state.get('published_at_unix', 0)
   state['fresh'] = 0 <= age <= 5
+  cockpit = state.get('cockpit')
+  if isinstance(cockpit, dict):
+    # A repeated health response must never renew an expired steering indication.
+    from openpilot.selfdrive.frogpilot.diagnostics import cockpit_steering, recovery_snapshot
+    live = state.get('onroad') is True and 0 <= age < .5
+    steering = recovery_snapshot(fleet.params_memory, time.time()) if live else None
+    cockpit.update(cockpit_steering(steering, cockpit.get('lateral')))
   response = jsonify(state)
   response.headers['Cache-Control'] = 'no-store'
   return response

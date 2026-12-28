@@ -128,6 +128,8 @@ The [authenticated service](selfdrive/frogpilot/window_control/server.py) must b
 
 ## Hardware and vehicle support
 
+RagePilot follows the installed AGNOS version. Devices on 10.1 can keep their native runtime. On 20.8, check dependencies before installation. The [runtime guide](tools/agnos_runtime/README.md) covers the optional compatibility image and its limitations. App updates do not flash firmware.
+
 **One install, automatic startup.** The manager checks the driver camera stream, speaker output and microphone input independently. Missing devices skip their corresponding services. The manager retries as devices come online. The UI and road camera processes can start without those peripherals.
 
 **Standard comma 3/3X is the default configuration.** This is an unverified hardware target. On a car, the manager starts the driver monitoring model, attention monitoring, microphone and alert playback. Missing monitoring data, missing processes or an offline sound card at startup block engagement. A hardware failure never selects Lite mode automatically.
@@ -197,7 +199,7 @@ The display uses the diagnostic recorder’s existing samples. Drive recording m
 
 On HTTPS, tap **Cruise** under the speedometer. While offroad, open **Settings → Overview** on the comma, tap **Pair this phone**, and approve the matching code on the comma. Pair from the installed app if you use it. Pairing replaces the previous browser and lasts up to 30 days. Use **Unpair** to remove access.
 
-With active Camry TSS2 longitudinal control and Speed Limit Controller, select a speed and tap **Set** within eight seconds. “Hey Hal, set cruise to 50” preselects a speed for the same tap confirmation. No command engages cruise. MAX changes once by up to about 5 mph. Increases require a current accepted sign and stay within its offset-adjusted MAX. The wheel buttons and new posted limits continue to work. Driver input and stale data invalidate open selections.
+With active Camry TSS2 longitudinal control, select a speed and tap **Set** within eight seconds. In the trusted cockpit, tap **HAL** and say “set cruise to 50”. No wake phrase is needed. Tap **HAL** again to stop. A valid speed request stops listening and opens MAX for tap confirmation. Spoken replies default on and use a local English voice when available. No command engages cruise. MAX changes once by up to about 5 mph. With Speed Limit Controller off, a manual selection lasts for the current engagement and cannot exceed Toyota’s set speed. The wheel buttons can adjust it. With Speed Limit Controller on, increases require an accepted sign and stay within its offset-adjusted MAX. Newly accepted signs can change MAX. Driver input and stale data invalidate open selections.
 
 ### Hal on iPhone and Android
 

@@ -1,5 +1,10 @@
 #!/usr/bin/bash
 
+# Keep the OS already installed on this device, including a fallback slot.
+source "$(dirname "${BASH_SOURCE[0]}")/system/hardware/tici/agnos_version.sh" || return 1
+AGNOS_VERSION=$(ragepilot_agnos_version) || return 1
+export AGNOS_VERSION
+
 # Only explicitly configured Lite devices lack both the cabin camera and audio.
 export RAGEPILOT_HARDWARE=standard
 if [ -f /TICI ] && [ -f /data/ragepilot-lite ]; then
@@ -21,10 +26,6 @@ export ATHENA_HOST='wss://athena.konik.ai'
 export API_HOST='https://api.konik.ai'
 export MAPBOX_TOKEN="${MAPBOX_TOKEN:-}"
 
-
-if [ -z "$AGNOS_VERSION" ]; then
-  export AGNOS_VERSION="10.1"
-fi
 
 export STAGING_ROOT="/data/safe_staging"
 

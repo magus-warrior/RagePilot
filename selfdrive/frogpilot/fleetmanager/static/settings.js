@@ -1,0 +1,122 @@
+'use strict';
+window.cockpitSettings = function (save) {
+  const $=id=>document.getElementById(id);
+  function totals(id,stats={},h,metric) {
+    const km=stats.km, minutes=Math.floor(stats.minutes);
+    const cards=[
+      ['Drives',stats.drives ?? '—'],
+      ['Distance',Number.isFinite(km)?Math.round(km*(metric?1:.621371)).toLocaleString()+(metric?' km':' mi'):'—'],
+      ['Drive time',Number.isFinite(stats.minutes)?Math.floor(minutes/60)+' h '+minutes%60+' m':'—'],
+      ['Storage free',h?.fresh && Number.isFinite(h.free_space_percent)?Math.round(h.free_space_percent)+'%':'—']
+    ];
+    const box=$(id);
+    if (!box) return;
+    cards.forEach(([label,value],i)=>{
+      if (!box.children[i]) {
+        const card=document.createElement('div');
+        card.append(label,document.createElement('b'));
+        box.append(card);
+      }
+      const b=box.children[i].lastChild;
+      if (b.textContent!==String(value)) b.textContent=value;
+    });
+  }
+  function paint(state) {
+    const values=state.values, root=$('switches'), shortcuts=$('shortcuts');
+    const previous=document.activeElement;
+    root.replaceChildren();
+    shortcuts.replaceChildren();
+    function section(name) {
+      const heading=document.createElement('h2'), link=document.createElement('button');
+      heading.textContent=link.textContent=name;
+      link.onclick=()=>{$('controls').scrollTop+=heading.getBoundingClientRect().top-$('controls').getBoundingClientRect().top-$('saved').offsetHeight-10;};
+      root.append(heading);
+      shortcuts.append(link);
+    }
+    function field(key,name,desc,options) {
+      if (!(key in values)) return;
+      const val=state.queued?.[key] ?? values[key];
+      const row=document.createElement('article'), text=document.createElement('div'), title=document.createElement('b'), note=document.createElement('small');
+      title.textContent=name;
+      note.textContent=state.queued?.[key]!==undefined?'Queued · currently '+(values[key]?'on':'off'):desc;
+      text.append(title,note);
+      row.append(text);
+      function action(label,v) {
+        const b=document.createElement('button');
+        b.dataset.key=key;
+        b.textContent=label;
+        b.setAttribute('aria-label',name+' '+label);
+        b.onclick=()=>{if (v!==val) save(key,v,name);};
+        return b;
+      }
+      if (val==null) row.append('Unavailable');
+      else if (Array.isArray(options)) {
+        row.className='choice';
+        const choices=document.createElement('div');
+        choices.className='choices';
+        for (const [v,label] of options) {
+          const b=action(label,v);
+          b.setAttribute('aria-pressed',String(val===v));
+          choices.append(b);
+        }
+        row.append(choices);
+      } else if (options) {
+        const {min,max,step,unit}=options;
+        const controls=document.createElement('div'), n=document.createElement('b');
+        controls.className='stepper';
+        n.textContent=(key.startsWith('offset_') && val>0?'+':'')+val+(unit==='%'?'':' ')+unit;
+        const move=delta=>Math.min(max,Math.max(min,Math.round((val+delta)*10)/10));
+        controls.append(action('−',move(-step)),n,action('+',move(step)));
+        if (key==='confidence') controls.append(action('Reset 90%',90));
+        row.append(controls);
+      } else {
+        const b=action(val?'On':'Off',!val);
+        b.setAttribute('role','switch');
+        b.setAttribute('aria-checked',String(val));
+        row.append(b);
+      }
+      root.append(row);
+    }
+    section('Gas / brake');
+    field('personality','Driving personality','Following profile.',[['0','Aggressive'],['1','Standard'],['2','Relaxed']]);
+    field('takeoff_style','Takeoff from stop','Saved boost applies when the planner asks to move.',
+          [['planner','Planner'],['existing',Number.isFinite(state.boost)?'Saved boost · '+state.boost.toFixed(2)+' m/s²':'Saved boost']]);
+    field('pickup',state.metric?'Pickup above 16 km/h':'Pickup above 10 mph','Learns from accelerator presses in Experimental Mode.',
+          [['off','Off'],['gentle','Gentle'],['brisk','Brisk']]);
+    field('matched_lead_prediction','Lead forecast','Choose how the lead vehicle’s motion is estimated.',[[true,'Matched camera'],[false,'Measured motion']]);
+    field('improved_stop_and_go','Stop and go','Enhanced stop and go behavior.');
+    field('responsive_takeoff','Responsive takeoff','Respond to a moving lead from a stop.');
+    field('automatic_traffic_mode','Automatic traffic mode','Switch to traffic behavior at low speeds.');
+    field('traffic_mode_entry_time','Traffic entry delay','Time before entering traffic mode.',{min:.5,max:30,step:.5,unit:'s'});
+    field('traffic_mode_max_speed_mph','Traffic speed threshold','Upper speed for automatic traffic mode.',{min:5,max:60,step:1,unit:'mph'});
+    section('Steering');
+    field('steering_mode','Steering mode','Applies with cruise MAIN off. Apex is experimental.',[['solo','Solo'],['carrot','CarrotPilot'],['apex','Apex']]);
+    field('confidence','Lane confidence','Minimum confidence for lane tracking.',{min:60,max:90,step:1,unit:'%'});
+    field('smart_saturation_warning','Steering warning','Warn when steering reaches its limit.');
+    field('live_steering_delay','Steering delay learning','Estimate steering response during drives.');
+    if ('lane_changes' in values) {
+      section('Lane changes');
+      field('lane_changes','Lane change settings','Use custom settings for signaled lane changes.');
+      field('automatic_changes','Automatic lane changes','Start with a signal without a steering nudge.');
+      field('change_delay','Lane change delay','Wait before starting an automatic change.',{min:0,max:5,step:.1,unit:'s'});
+      field('one_per_signal','One lane change per signal','Require a new signal for another change.');
+      field(state.metric?'minimum_kph':'minimum_mph','Minimum lane change speed','Speed required to initiate a lane change.',
+            {min:0,max:state.metric?150:99,step:1,unit:state.metric?'km/h':'mph'});
+      field(state.metric?'width_m':'width_ft','Minimum lane width','For automatic and repeated changes. Zero disables the width check.',
+            {min:0,max:state.metric?5:15,step:.1,unit:state.metric?'m':'ft'});
+    }
+    section('Speed limits');
+    field('speed_limit_controller','Speed Limit Controller','Use detected limits for the cruise target.');
+    for (const [key,b] of Object.entries(state.offsets || {}))
+      field(key,'Offset · '+b.lower+'–'+b.upper+' '+b.unit,'Added to the posted limit.',{min:-b.limit,max:b.limit,step:1,unit:b.unit});
+    section('Display & data');
+    field('road_style','Road style','Select Match comma in the phone display options to follow this setting.',
+          [['0','Classic'],['1','Rainbow Road'],['2','Rage Road']]);
+    field('telemetry','Drive recording','Save local driving traces and cockpit readings.');
+    if (previous?.dataset.key) {
+      const match=Array.from(root.querySelectorAll('button')).find(b=>b.dataset.key===previous.dataset.key && b.textContent===previous.textContent);
+      match?.focus({preventScroll:true});
+    }
+  }
+  return {paint,totals};
+};

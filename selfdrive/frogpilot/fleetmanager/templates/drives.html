@@ -1,0 +1,46 @@
+<div class="title"><h1>Drives</h1><button id="refresh-drives">Refresh</button></div>
+<div id="drive-totals" class="totals"></div>
+<p id="library-note" role="status"></p>
+<div id="library" hidden>
+  <article id="review">
+    <div class="clip-picker">
+      <button id="earlier" aria-label="Previous minute">‹</button>
+      <select id="chapter" aria-label="Recording time"></select>
+      <button id="later" aria-label="Next minute">›</button>
+    </div>
+    <div id="drive-player">
+      <div id="drive-modes" role="group" aria-label="Video layout">
+        <button data-layout="split">Split</button>
+        <button data-layout="stack">Stack</button>
+        <button data-layout="pip" aria-label="Picture in picture">PiP</button>
+        <button data-layout="cockpit">Cockpit</button>
+        <button data-layout="camera">Camera</button>
+      </div>
+      <div id="drive-screen">
+        <video id="recording" preload="metadata" muted playsinline aria-label="Recorded road camera"></video>
+        <canvas id="composition" width="1280" height="720" aria-label="RagePilot drive replay"></canvas>
+        <button id="start-drive" aria-label="Play recording">▶</button>
+      </div>
+      <div class="scrub">
+        <button id="toggle-drive">Play</button>
+        <input type="range" id="drive-time" min="0" max="60" value="0" step=".05" aria-label="Seek within this minute">
+        <button id="expand-drive">Expand</button>
+      </div>
+      <div class="clip-tools">
+        <label id="overlay-label"><input type="checkbox" id="drive-overlay" checked> Road overlay</label>
+        <button id="capture-drive" hidden>Record clip</button>
+        <a id="save-drive" hidden>Save clip</a>
+        <button id="share-drive" hidden>Share</button>
+      </div>
+      <small id="capture-note" role="status"></small>
+    </div>
+    <div id="drive-highlights" aria-label="3D replay links"></div>
+    <div id="sample-downloads" aria-label="Rendered highlights"></div>
+    <div class="review-status"><output id="reading"></output><a id="download-part" hidden>Original MP4</a></div>
+    <p id="video-note" role="status"></p>
+    <b>Signal events</b>
+    <div id="events"></div>
+    <small id="trace-note"></small>
+  </article>
+  <div id="recordings" aria-label="Recorded drives"></div>
+</div>

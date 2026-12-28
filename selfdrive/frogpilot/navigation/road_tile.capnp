@@ -1,6 +1,6 @@
 @0xb0f9ec11de22b5dd;
 # Read-only wire projection of pfeiferj/openpilot-mapd v1.10.0 offline.capnp.
-# Only the prefix through the one-way flag is needed for local road connectivity.
+# Directional limits use the stored point order.
 struct Point {
   lat @0 :Float64;
   lon @1 :Float64;
@@ -18,6 +18,8 @@ struct Road {
   advisory @9 :Float64;
   hazard @10 :Text;
   oneWay @11 :Bool;
+  forward @12 :Float64;
+  backward @13 :Float64;
 }
 struct Tile {
   south @0 :Float64;

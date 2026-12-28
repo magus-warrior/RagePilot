@@ -108,3 +108,35 @@ def test_pairing(tmp_path):
     exchange.assert_called_once_with(123, 80.5)
     assert not post(dict(action='forget')).json['paired']
     assert not post(body).json['paired']
+
+
+def test_manual_max_without_sign_control(setup):
+  helper, cs, toggles, tick, call = setup
+  toggles.speed_limit_controller = False
+  cs.cruiseState.speed = 25.
+  def update(enabled=True):
+    helper.update_v_cruise(cs, enabled, False, False, toggles, (60., 65.))
+  update()
+  tick(1.)
+  choices = call(3.)
+  assert choices['high'] == 90.
+  assert call(3.1, choices['ticket'], 91.)['ticket'] == '0'
+  assert call(3.2, choices['ticket'], 84.)['current'] == 84.
+  for _ in range(100):
+    update()
+    assert helper.v_cruise_kph == helper.v_cruise_cluster_kph == 84.
+  tick(4.)
+  choices = call(6.)
+  assert call(6.1, choices['ticket'], 87.)['current'] == 87.
+  for pressed in (True, False):
+    cs.buttonEvents = [car.CarState.ButtonEvent(type='decelCruise', pressed=pressed)]
+    update()
+  assert helper.v_cruise_kph == 85.4
+  cs.buttonEvents = []
+  cs.cruiseState.speed = 23.
+  update()
+  assert helper.v_cruise_kph <= 23.*3.6
+  cs.cruiseState.speed = 25.
+  update(False)
+  update()
+  assert helper.manual_max_kph is None and helper.v_cruise_kph == 90.

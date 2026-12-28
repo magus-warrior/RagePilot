@@ -129,3 +129,29 @@ dialog button:disabled:not(.selected){opacity:.55}
 #cruise-tile:hover{background:#142640}
 #max-speed{font:inherit;padding:12px;background:#1b2943;color:white;border-radius:12px;border:1px solid #527092}
 #max-set,#max-pair{background:#72e9ff;color:#041729;font-weight:650}
+.scene{overflow:hidden}
+#road-view{position:absolute;top:15%;width:100%;height:64%;z-index:-1}
+.scene[data-live=true] .road-art,.scene[data-onroad=true] .road-art{display:none}
+#view-buttons{position:absolute;right:3%;top:2%;display:flex;gap:2px;background:#091326ea;border:1px solid #384964;border-radius:12px;padding:3px}
+#view-buttons button{border-radius:9px;font-size:13px;font-weight:650;padding:8px 10px}
+#view-buttons [aria-pressed=true]{color:#031224;background:var(--ice)}
+.scene .mode{top:4%;left:4%;font-size:clamp(11px,3.1cqw,15px);max-width:46%;white-space:normal}
+#view-note{position:absolute;bottom:22%;background:#080d1cef;color:#ffe4ac;padding:6px 12px;border-radius:10px;max-width:95%;text-align:center}
+#view-note:empty{display:none}
+.cluster.road-focus{display:block}
+.road-focus>.gauge,.road-focus>.signals{display:none}
+.road-focus>.scene{height:100%;width:100%}
+.road-focus #road-view{top:9%;height:75%}
+.road-focus .lane{bottom:2%}
+#standby-setting{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:18px;margin-bottom:10px}
+#standby-setting small{display:block;color:var(--muted);margin-top:4px}
+#standby{border:1px solid var(--line);padding:10px 15px;border-radius:12px;background:#14243a}
+#standby[aria-checked=true]{color:var(--ice)}
+#standby:disabled{opacity:.55}
+@container (max-width:320px){#view-buttons button{padding:7px 6px;font-size:11px}.scene .mode{font-size:10px;max-width:40%}}
+#road-demo{position:absolute;bottom:3%;z-index:2;background:#69eaff;color:#05162c;font-weight:750;border-radius:24px;padding:10px 20px;box-shadow:0 3px 18px #02081580}
+#road-demo[aria-pressed=true]{background:#ffcf82}
+#road-demo:not([hidden])~.lane{display:none}
+#replay-link{position:absolute;bottom:3%;left:51%;padding:10px 12px;z-index:2;border-radius:24px;background:#203354;color:var(--ice);font-weight:650}
+#replay-link:not([hidden])+#road-demo{right:51%;padding:10px 11px}
+#replay-link:not([hidden]),#replay-link:not([hidden])+#road-demo{white-space:nowrap;font-size:clamp(11px,3.7cqw,15px)}

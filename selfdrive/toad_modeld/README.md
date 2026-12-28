@@ -17,7 +17,7 @@ Supported models use the comma device's existing QCOM GPU:
 | Rebellious Hope (`toad-rebellious-hope`) | v15 | `6bd48c28e8feea277cfdd3916c313dfec6236a93` |
 | Deep RL 3 V2 (`toad-deep-rl3-v2`) | v15 | `d97100bd14beb93810f93cd080c5c887e915471a` |
 
-North Dakota is the retained legacy fallback. The catalog excludes other legacy
+MacroStiff is the fallback. The catalog excludes legacy
 downloads, and boot no longer recreates WD-40, NPR, or Not Too Shabby. Existing
 legacy runner code remains available. Each artifact has a pinned SHA-256
 and its own installed runtime; serialized GPU programs cannot be mixed with an
@@ -45,10 +45,16 @@ construction, parser, constants, message filling and action conversion are adapt
 from the pinned StarPilot source. Runtime and upstream licenses are installed
 beside the artifact.
 
-The v15 action's first component is divided by `max(1, vEgo)^2` to obtain
-curvature. Lateral and longitudinal output smoothing use 0.1 and 0.3 seconds,
-respectively. v11 derives acceleration and curvature from the plan at the
-configured action horizon, following the pinned upstream mlsim path. A v15 stop uses the raw acceleration and upstream 0.3 m/s and 0.1 m/s²
+All catalog models use the predicted plan's yaw and initial yaw rate at
+the steering horizon, with 0.1 s lateral smoothing. Apex still selects the
+lane target when eligible. The v15 direct steering head runs a separate
+display filter using a 2.5 m/s speed floor. The magenta dot projects that
+curvature held constant to 15 m forward, using the plan's road elevation.
+It disappears at standstill, on short plans, on arcs that cannot reach
+15 m forward, and on models without the direct head. Drive samples pair
+both curvatures in inverse metres under `steering_comparison` before Apex.
+v11 acceleration comes from the plan and v15 acceleration comes from the
+action head. Both use 0.3 s smoothing. A v15 stop uses the raw acceleration and upstream 0.3 m/s and 0.1 m/s²
 thresholds. The model uses the vehicle’s configured steering delay as its fallback.
 On the torque-steered TSS2 Camry it includes FrogPilot’s 0.2-second offset,
 matching the controller and the delay publisher. A validated live estimate can
@@ -77,7 +83,7 @@ the revision, working-tree modifications and model SHA-256. It installs into
 The model manager adds installed models to its catalog and creates its model
 file link. The randomizer excludes these new models; select one explicitly in the
 model selector. Restart after installing the schema/process changes before
-selecting it. Returning to North Dakota selects the original runner.
+selecting it.
 
 `python -m selfdrive.toad_modeld.modeld --shadow --max-frames 100` checks an
 already-running camera stream without publishing model or odometry messages.

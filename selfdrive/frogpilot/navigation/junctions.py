@@ -84,9 +84,17 @@ def load_graph(origin, root=ROOT):
   tile = schema.Tile.from_bytes_packed(path.read_bytes(), traversal_limit_in_words=8*1024**2)
   if not (tile.south <= lat < tile.north and tile.west <= lon < tile.east):
     return RoadGraph(origin, ())
-  ways = ([(p.lat, p.lon) for p in r.points] for r in tile.roads
-          if r.oneWay and r.south <= lat+.012 and r.north >= lat-.012 and r.west <= lon+.025 and r.east >= lon-.025)
-  return RoadGraph(origin, ways)
+  # Share the existing tile decode. Keep the original one-way fork graph
+  # independent of all display-only links and posted limits.
+  local = [r for r in tile.roads if r.south <= lat+.012 and r.north >= lat-.012 and r.west <= lon+.025 and r.east >= lon-.025]
+  graph = RoadGraph(origin, ([(p.lat, p.lon) for p in r.points] for r in local if r.oneWay))
+  try:
+    from openpilot.selfdrive.frogpilot.navigation.streets import Streets
+    graph.streets = Streets(origin, (([(p.lat, p.lon) for p in r.points], r.oneWay, r.lanes,
+                                      r.forward or r.limit, r.backward or r.limit) for r in local))
+  except Exception:
+    graph.streets = None
+  return graph
 
 
 def fresh(sm, key, now, max_age):
@@ -142,7 +150,7 @@ class Junctions:
     return dict(reports=self.matches, visible=self.show_fork, distance_m=self.last_distance,
                 error_m=self.distance_error)
 
-  def offline(self, pos, bearing, speed, now):
+  def nearby(self, pos, now):
     if self.pending is not None and self.pending.done():
       try:
         self.graph = self.pending.result()
@@ -156,7 +164,15 @@ class Junctions:
       self.pending = self.worker.submit(load_graph, pos)
     if moved > 650.:
       return None
-    return self.graph.fork(pos, bearing, min(250., speed*10.))
+    return self.graph
+
+  def offline(self, pos, bearing, speed, now):
+    graph = self.nearby(pos, now)
+    return graph.fork(pos, bearing, min(250., speed*10.)) if graph else None
+
+  def streets(self, pos, bearing, now):
+    streets = getattr(self.nearby(pos, now), 'streets', None)
+    return streets.ahead(pos, bearing) if streets else {}
 
   def update(self, sm, cs, now):
     cue = self.hint(sm, cs, now)

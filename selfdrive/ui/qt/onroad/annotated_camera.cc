@@ -905,6 +905,21 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
   if (draw_world_objects) {
     update_model(s, model, sm["uiPlan"].getUiPlan());
     drawLaneLines(painter, s, v_ego);
+    if (model.hasSteeringPreview() && s->scene.calibration_valid &&
+        (!s->scene.wide_cam || s->scene.calibration_wide_valid) &&
+        sm.valid("modelV2") && nanos_since_boot() - sm.rcv_time("modelV2") < 200000000ULL) {
+      const auto preview = model.getSteeringPreview();
+      const auto height = sm["liveCalibration"].getLiveCalibration().getHeight();
+      QPointF point;
+      if (height.size() && preview.getX() > 0 &&
+          calib_frame_to_full_frame(s, preview.getX(), preview.getY(), preview.getZ() + height[0], &point)) {
+        painter.save();
+        painter.setPen(QPen(QColor("#160e24"), 4));
+        painter.setBrush(QColor("#ff45d4"));
+        painter.drawEllipse(point, 14., 14.);
+        painter.restore();
+      }
+    }
 
     leadTextRect = QRect();
     if (s->scene.longitudinal_control && sm.rcv_frame("radarState") > s->scene.started_frame && !s->scene.hide_lead_marker) {

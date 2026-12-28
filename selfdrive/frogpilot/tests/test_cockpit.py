@@ -53,3 +53,69 @@ def test_ragepilot_routes():
   assert b'cockpit.js' in client.get('/').data
   assert client.get('/ragepilot/health').status_code == client.get('/toadpilot/health').status_code == 200
   assert client.get('/ragepilot/trips').status_code == 200
+
+
+def test_posted_speed_offsets():
+  saved = MemoryParams({'IsOffroad': True, 'Offset3': '10.000000', 'Offset4': '5.000000'})
+  with patch.object(helpers, 'params', saved), patch.object(helpers, 'params_memory', MemoryParams()), \
+       patch.object(helpers, 'update_frogpilot_toggles') as update:
+    client = app.test_client()
+    url = '/ragepilot/controls'
+    def save(key, value):
+      return client.post(url, json={key:value}, headers={'Origin':'http://localhost'})
+
+    key = 'offset_mph_3'
+    before = client.get(url).json
+    assert before['values'][key] == 10 and len(before['offsets']) == 7
+    assert before['offsets'][key]['lower'] == 35 and before['offsets'][key]['upper'] == 44
+    for bad in (True, 100, -100, 3.5, '4'):
+      assert save(key, bad).status_code == 400
+    assert save(key, -1).json['values'][key] == -1
+    assert saved.put_calls == [('Offset3', '-1')]
+    saved.values['IsMetric'] = True
+    assert save(key, 5).status_code == 400
+    assert save('offset_km/h_7', 6).json['values']['offset_km/h_7'] == 6
+    saved.values.update(IsOffroad=False, IsOnroad=True)
+    assert save('offset_km/h_1', 2).status_code == 400
+    assert update.call_count == 2
+
+
+def test_apex_requires_live_lane_reference():
+  status = dict(mode='apex', reference='midpoint', confirmed=True, age_s=.15, lane_reference=dict(active=True))
+  def active(lat=True, **changes):
+    return cockpit_snapshot(dict(lat_active=lat, recovery={**status, **changes}))['apex_active']
+  assert active()
+  assert not active(False)
+  assert not active(mode='pulse')
+  assert not active(reference='model')
+  assert not active(confirmed=False)
+  assert not active(lane_reference={'active': False})
+  assert not active(lane_reference=None)
+  for age in (None, -.01, .5, float('nan')):
+    assert not active(age_s=age)
+
+
+def test_phone_uses_current_steering_and_expires_cached_health():
+  import json
+  from openpilot.selfdrive.frogpilot.diagnostics import HEALTH_KEY
+  health = dict(published_at_unix=100., onroad=True, cockpit=dict(lateral=True, apex_active=False))
+  steering = dict(published_at_unix=100.1, path_recovery_state='tracking', centering_mode='apex',
+                  centering_reference='midpoint', path_recovery_confirmed=True, lane_reference_active=True,
+                  lane_reference_weight=.05, path_recovery_curvature_delta=.0001)
+  mem = MemoryParams({HEALTH_KEY: json.dumps(health)})
+  with patch.object(helpers, 'params_memory', mem), patch('time.time', return_value=100.2) as clock:
+    client = app.test_client()
+    def read():
+      mem.values['ToadPilotSteeringStatus'] = json.dumps(steering)
+      return client.get('/ragepilot/health').json['cockpit']
+    assert read()['apex_weight'] == .05
+    steering.update(lane_reference_active=False)
+    assert not read()['apex_active']
+    steering.update(lane_reference_active=True, lane_reference_weight=1.)
+    assert read()['apex_active']
+    clock.return_value = 100.51
+    assert not read()['apex_active']
+    health['published_at_unix'] = 100.6
+    mem.values[HEALTH_KEY] = json.dumps(health)
+    clock.return_value = 100.7
+    assert not read()['apex_active']

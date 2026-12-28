@@ -42,6 +42,88 @@ def lane_position(model):
               left_of_center_m=finite((ly + ry) / 2), lane_change=str(model.meta.laneChangeState))
 
 
+def lane_change_evidence(sm, now):
+  """Keep the model's maneuver estimate separate from its path and the measured steering."""
+  model = sm['modelV2']
+  meta = model.meta
+  state = str(meta.laneChangeState)
+  if state == 'off':
+    return None
+  stamp = sm.logMonoTime.get('modelV2', 0)
+  if not (sm.alive.get('modelV2') and sm.valid.get('modelV2') and stamp > 0 and 0 <= now - stamp * 1e-9 <= .15):
+    return None
+
+  from cereal import log
+  from openpilot.selfdrive.toad_modeld.single_line_clearance import samples
+  data = dict(frame=model.frameId, model_ns=stamp, state=state, direction=str(meta.laneChangeDirection),
+              turn=str(meta.turnDirection))
+  probs = meta.desireState
+  if len(probs) > log.Desire.laneChangeRight:
+    left, right = probs[log.Desire.laneChangeLeft], probs[log.Desire.laneChangeRight]
+    if 0 <= left <= 1 and 0 <= right <= 1 and left + right <= 1.00001:
+      # DesireHelper compares the unrounded sum with .02 after its fade.
+      data.update(left_prob=finite(left), right_prob=finite(right), below_finish_threshold=left + right < .02)
+
+  prediction = meta.desirePrediction
+  if len(prediction) == 32:
+    data['predicted_left'] = [finite(prediction[i + log.Desire.laneChangeLeft]) for i in range(0, 32, 8)]
+    data['predicted_right'] = [finite(prediction[i + log.Desire.laneChangeRight]) for i in range(0, 32, 8)]
+
+  # Both inner lines can be reassigned during a crossing. Retain all four
+  # in model coordinates (right positive), even when confidence falls.
+  distances = (0., 10., 20., 30., 40.)
+  data['x_m'] = distances
+  data['line_prob'] = [finite(p) for p in list(model.laneLineProbs)[:4]]
+  data['line_std_m'] = [finite(s) for s in list(model.laneLineStds)[:4]]
+
+  def profile(line, stations):
+    try:
+      return [finite(y) for y in samples(line, stations)]
+    except ValueError:
+      return None
+
+  data['line_y_m'] = [profile(line, distances) for line in list(model.laneLines)[:4]]
+  # A short plan still has useful near-field samples. Never extrapolate it.
+  position = model.position
+  if len(position.x):
+    covered = [x for x in distances[1:] if x <= position.x[-1]]
+    if covered:
+      data['path_y_m'] = profile(position, covered)
+      data['path_x_m'] = covered
+
+  # Preserve the near-term plan independently of the action output. The
+  # recorded timestamps allow interpolation at different steering delays.
+  yaw = model.orientation
+  if len(model.orientationRate.z) and len(yaw.t) == len(yaw.z) and len(yaw.t):
+    data['yaw_rate_rad_s'] = finite(model.orientationRate.z[0])
+    data['yaw_plan'] = [[finite(t), finite(z)] for t, z in zip(yaw.t, yaw.z) if 0 <= t <= 1.]
+  return data
+
+
+def line_clearance_evidence(model, speed, floor):
+  """Sample the same four stations as check_boundary, even on rejected frames."""
+  from openpilot.selfdrive.toad_modeld.single_line_clearance import EDGE_RESERVE_M, EDGE_STD_MULTIPLIER, samples
+  try:
+    lp, rp = model.laneLineProbs[1], model.laneLineProbs[2]
+    if not (5. <= speed <= 35. and 0. <= min(lp, rp) <= .5 and floor <= max(lp, rp) <= 1.):
+      return None
+    side, sign = (1, 1) if lp > rp else (2, -1)
+    ds = (0., 5., 10., max(12., min(30., speed * .8)))
+    path = [0.] + samples(model.position, ds[1:])
+    def distances(line):
+      return [finite(sign * (y + .04 - p)) for y, p in zip(samples(line, ds), path)]
+    far_std = model.roadEdgeStds[2-side]
+    if not all(math.isfinite(x) and x >= 0. for x in (far_std, model.laneLineStds[side])):
+      return None
+    far = distances(model.roadEdges[2-side])
+    return dict(side='left' if sign == 1 else 'right', lookahead_m=finite(ds[-1]),
+                gap_m=[-x for x in distances(model.laneLines[side])], opposite_m=distances(model.laneLines[3-side]),
+                far_room_m=[finite(x - EDGE_RESERVE_M - EDGE_STD_MULTIPLIER * far_std) for x in far],
+                line_std_m=finite(model.laneLineStds[side]), far_std_m=finite(far_std))
+  except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
+    return None
+
+
 def path_evidence(sm, now, speed, confidence_pct=90):
   """Recompute geometry only. Never treat this 5 Hz snapshot as a control decision."""
   from openpilot.selfdrive.toad_modeld.path_recovery import confidence_percent, lane_geometry
@@ -54,7 +136,8 @@ def path_evidence(sm, now, speed, confidence_pct=90):
   if len(model.laneLineProbs) < 3:
     return None
   if not all(floor <= model.laneLineProbs[i] <= 1. for i in (1, 2)):
-    return dict(geometry='weak_lines')
+    evidence = line_clearance_evidence(model, speed, floor)
+    return dict(geometry='weak_lines', clearance=evidence) if evidence else dict(geometry='weak_lines')
   geometry = lane_geometry(model, speed, confidence_floor=floor)
   if not geometry.valid:
     return dict(geometry='rejected')
@@ -220,13 +303,23 @@ def user_flag_time(sm, now):
   return None
 
 
+def steering_comparison(model):
+  """Record the two independent outputs before lane selection, including short takeoff plans."""
+  if not hasattr(model, '_has') or not model._has('steeringPreview'):
+    return None
+  direct, path = model.steeringPreview.curvature, model.action.desiredCurvature
+  if math.isfinite(direct) and math.isfinite(path):
+    return dict(frame=model.frameId, path=round(path, 8), direct=round(direct, 8))
+  return None
+
+
 def driving_sample(sm, now, cs=None, confidence_pct=90):
   if cs is None:
     cs = sm['carState']
   cc, output = sm['carControl'], sm['carOutput'].actuatorsOutput
   controls, plan, model = sm['controlsState'], sm['longitudinalPlan'], sm['modelV2']
   fp_plan = sm['frogpilotPlan'] if sm.alive['frogpilotPlan'] and sm.valid['frogpilotPlan'] else None
-  return dict(t=round(time.time(), 3), mono=round(now, 3), speed=finite(cs.vEgo),
+  sample = dict(t=round(time.time(), 3), mono=round(now, 3), speed=finite(cs.vEgo),
     heading=heading_evidence(sm, now, cs.vEgo) if cc.latActive else None,
     torque=torque_evidence(sm, now) if cs.canValid and cc.latActive else None,
     lane=lane_position(model), path_evidence=path_evidence(sm, now, cs.vEgo, confidence_pct),
@@ -253,7 +346,7 @@ def driving_sample(sm, now, cs=None, confidence_pct=90):
     should_stop=bool(plan.shouldStop),
     planner_target=finite(plan.aTarget), experimental_mode=bool(controls.experimentalMode),
     model_accel=finite(model.action.desiredAcceleration), model_stop=bool(model.action.shouldStop),
-    model_curvature=finite(model.action.desiredCurvature),
+    model_curvature=finite(model.action.desiredCurvature), steering_comparison=steering_comparison(model),
     model_length=finite(model.position.x[-1]) if len(model.position.x) else None,
     stop_detected=bool(fp_plan.redLight) if fp_plan is not None else None,
     approach_stop_length=finite(fp_plan.approachStopLength) if fp_plan is not None else None,
@@ -267,6 +360,10 @@ def driving_sample(sm, now, cs=None, confidence_pct=90):
     planned_cruise_speed_mps=finite(fp_plan.vCruise) if fp_plan is not None else None,
     traffic_mode=bool(sm['frogpilotCarState'].trafficMode) if sm.alive['frogpilotCarState'] and sm.valid['frogpilotCarState'] else None,
     model_ms=finite(model.modelExecutionTime * 1000), frame_drop_percent=finite(model.frameDropPerc))
+  change = lane_change_evidence(sm, now)
+  if change is not None:
+    sample['lane_change'] = change
+  return sample
 
 
 def vehicle_fault_sample(sm, now, cs=None):
@@ -418,7 +515,57 @@ def read_trip(trace_id, root=ROOT):
   return dict(id=trace_id, samples=samples[::step])
 
 
-def cockpit_snapshot(sample):
+def road_geometry(model, calibration=None):
+  """Send sparse forward/right coordinates to the browser, never to the trace."""
+  def points(line):
+    xs, ys, zs = line.x, line.y, line.z
+    count = min(len(xs), len(ys), 33)
+    result = []
+    for i in range(0, count, 2):
+      x, y = xs[i], ys[i]
+      if not math.isfinite(x) or not math.isfinite(y) or abs(y) > 50 or x > 110:
+        break
+      if x < -1 or (result and x <= result[-1][0]):
+        break
+      z = zs[i] if i < len(zs) else None
+      result.append([round(x, 2), round(y, 3), round(z, 3) if z is not None and math.isfinite(z) else None])
+    return result if len(result) >= 3 else []
+
+  lanes = model.laneLines
+  pose = None
+  if calibration is not None and str(calibration.calStatus) == 'calibrated':
+    angles, height = list(calibration.rpyCalib), list(calibration.height)
+    if len(angles) == 3 and height and .4 < height[0] < 3 and all(abs(a) < .6 for a in angles):
+      pose = [round(v, 6) for v in angles + height[:1]]
+  def feature(line, probability):
+    return dict(points=points(line), strength=round(max(0., min(1., probability)), 3)) if math.isfinite(probability) else None
+
+  probs = getattr(model, 'laneLineProbs', ())
+  outer = [feature(lanes[i], probs[i]) for i in (0, 3)] if min(len(lanes), len(probs)) >= 4 else []
+  edges = [feature(line, 1. - std) for line, std in zip(getattr(model, 'roadEdges', ()), getattr(model, 'roadEdgeStds', ()))]
+  preview = getattr(model, 'steeringPreview', None)
+  point = None
+  if preview is not None and preview.x > 0 and all(map(math.isfinite, (preview.x, preview.y, preview.z))):
+    point = [preview.x, preview.y, preview.z]
+  return dict(pose=pose, steering_preview=point, outer=outer, edges=edges, lines=[points(lanes[i]) for i in (1, 2)] if len(lanes) >= 3 else [[], []],
+              path=points(model.position), frame=model.frameId)
+
+
+def cockpit_steering(recovery, lateral):
+  recovery = recovery or {}
+  age = recovery.get('age_s')
+  fresh = type(age) in (int, float) and 0 <= age < .5
+  apex_active = (fresh and lateral is True and recovery.get('mode') == 'apex'
+                 and recovery.get('reference') == 'midpoint' and recovery.get('confirmed') is True
+                 and (recovery.get('lane_reference') or {}).get('active') is True)
+  weight = (recovery.get('lane_reference') or {}).get('weight')
+  return dict(mode=recovery.get('mode') if fresh else None, apex_active=apex_active,
+              apex_age_s=age if apex_active else None,
+              apex_weight=weight if apex_active and type(weight) in (float, int) and 0 <= weight <= 1 else None,
+              lane_reason=(recovery.get('lane_reference') or {}).get('reason') if fresh else None)
+
+
+def cockpit_snapshot(sample, model=None, calibration=None):
   """Reuse validated recorder values without opening additional messaging readers."""
   lead = next((item for item in sample.get('radar_leads') or [] if item['slot'] == 0), {})
   recovery = sample.get('recovery') or {}
@@ -430,10 +577,19 @@ def cockpit_snapshot(sample):
               lateral=sample.get('lat_active'), longitudinal=sample.get('long_active'),
               left=lane.get('left_prob'), right=lane.get('right_prob'),
               offset=lane.get('left_of_center_m') if geometry.get('geometry') == 'valid' and lane.get('lane_change') == 'off' else None,
-              gap=lead.get('gap'), mode=recovery.get('mode') if (recovery.get('age_s') or 0) < 1 else None)
+              road=road_geometry(model, calibration) if model is not None else None,
+              lane_change=str(getattr(getattr(model, 'meta', None), 'laneChangeState', 'off')),
+              lane_direction=str(getattr(getattr(model, 'meta', None), 'laneChangeDirection', 'none')),
+              blinkers=[sample.get('left_blinker'), sample.get('right_blinker')],
+              blindspots=[sample.get('left_blindspot'), sample.get('right_blindspot')],
+              lead_right=-lead['lateral'] if lead.get('lateral') is not None else None,
+              lead_track=lead.get('track'), gap=lead.get('gap'),
+              lane_floor=(recovery.get('confidence_pct') or 90) / 100 if recovery else None,
+              **cockpit_steering(recovery, sample.get('lat_active')))
 
 
 def main():
+  from openpilot.selfdrive.frogpilot.surroundings import Surroundings
   from cereal import messaging
   from openpilot.common.params import Params
   from openpilot.selfdrive.frogpilot.navigation.junctions import Junctions, position
@@ -442,8 +598,9 @@ def main():
   from openpilot.selfdrive.frogpilot.model_reboot import disengagement_snapshot
   from openpilot.system.loggerd.config import get_available_bytes
   sm = messaging.SubMaster(['deviceState', 'carControl', 'carOutput', 'controlsState',
-                            'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates', 'radarState',
-                            'navInstruction', 'liveLocationKalman', 'userFlag'], frequency=5)
+                            'modelV2', 'longitudinalPlan', 'frogpilotPlan', 'frogpilotCarState', 'pandaStates', 'radarState', 'liveTracks',
+                            'navInstruction', 'frogpilotNavigation', 'liveLocationKalman', 'userFlag', 'liveCalibration'], frequency=5)
+  surroundings = Surroundings()
   junctions = Junctions()
   junction = None
   shadow = None
@@ -452,6 +609,11 @@ def main():
     shadow = ShadowWindow(messaging.SubMaster(['modelV2', 'carControl', 'carOutput', 'frogpilotCarState', 'navInstruction'], poll='modelV2'))
   window = None
   params = Params()
+  from openpilot.selfdrive.frogpilot.navigation import display_route
+  from openpilot.selfdrive.frogpilot.navigation.streets import features, SignalMotion
+  from openpilot.selfdrive.frogpilot.navigation.junctions import fresh
+  motion = SignalMotion()
+  guide = display_route.Guide(params) if os.getenv('RAGEPILOT_DISPLAY_ROUTE') == '1' else None
   recorder = Recorder()
   stopped = False
 
@@ -548,8 +710,44 @@ def main():
         # Advisory only. The reboot coordinator independently checks every condition.
         health['reboot_hint'] = disengagement_snapshot(sm, time.monotonic(), params)[1]
       # Only the small display snapshot needs the recorder's full cadence.
-      health['cockpit'] = (cockpit_snapshot(sample) if sample and cs.canValid and
+      calibration = sm['liveCalibration'] if sm.alive['liveCalibration'] and sm.valid['liveCalibration'] else None
+      health['cockpit'] = (cockpit_snapshot(sample, sm['modelV2'], calibration) if sample and cs.canValid and
                            all(0 <= now - sm.logMonoTime[k] * 1e-9 <= .25 for k in required) else None)
+      traffic = surroundings.update(sm, time.monotonic(), health['cockpit'])
+      if health['cockpit'] is not None:
+        health['cockpit']['traffic'] = traffic
+      # Only anonymous, car-relative geometry is eligible for recordings.
+      # Turn text and the active destination stay behind the paired API.
+      health.pop('_guidance', None)
+      health.pop('_destination', None)
+      if not onroad and guide:
+        guide.reset(None)
+      if onroad:
+        try:
+          fix = position(sm, now)
+          valid_car = cs is not None and cs.canValid and fresh(sm, 'frogpilotCarState', now, .25)
+          route, detail, destination = {}, {}, None
+          if guide:
+            route, detail = guide.update(fix, cs.vEgo if valid_car else 0., now)
+            destination = guide.dest
+          elif fix:
+            route, detail = display_route.native(sm, now)
+            destination = params.get('NavDestination')
+          if detail and destination:
+            health.update(_guidance=detail, _destination=display_route.route_id(destination))
+          if health['cockpit'] is not None and valid_car:
+            streets = junctions.streets(*fix, now) if fix else {}
+            signs = features(sm['frogpilotCarState'], now, streets, route)
+            movement = motion.update(sm, cs, signs, now)
+            if movement:
+              signs['motion'] = movement
+            if signs:
+              health['cockpit']['streets'] = signs
+              health['cockpit']['limit'] = signs.get('limit')
+        except Exception:
+          # Damaged tiles, invalid directions or a failure in the optional
+          # display must never interrupt telemetry.
+          motion.reset()
       health['published_at_unix'] = time.time()
       health['recording'] = bool(recorder.file and healthy)
       health['error'] = error
@@ -565,6 +763,8 @@ def main():
       if deadline > time.monotonic():
         time.sleep(max(0., deadline - time.monotonic()))
   finally:
+    if guide:
+      guide.worker.shutdown(wait=False, cancel_futures=True)
     junctions.worker.shutdown(wait=False, cancel_futures=True)
     recorder.close('shutdown')
 

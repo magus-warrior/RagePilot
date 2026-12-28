@@ -1180,7 +1180,8 @@ class MidpointResponses:
 
 class ModelPathRecovery:
   """20 Hz geometry and persistent evidence, with a 100 Hz correction ramp."""
-  def __init__(self, *, ordinary_corrections=True):
+  def __init__(self, *, ordinary_corrections=True, partial_clearance=False):
+    self.partial_clearance = partial_clearance
     self.ordinary_corrections = ordinary_corrections
     self.confidence_pct = 90
     self.recovery = PathRecovery()
@@ -1329,7 +1330,8 @@ class ModelPathRecovery:
           # independent checks of width, opposite edge and stable gap.
           width = max(TYPICAL_WIDTH_M, self.lane_width.width) if widening else self.lane_width.width
           self.boundary, self.line_check = check_boundary(
-            model, speed, .04, width, confidence_floor=self.recovery.confidence_floor, require_wide=widening)
+            model, speed, .04, width, confidence_floor=self.recovery.confidence_floor, require_wide=widening,
+            allow_partial=self.partial_clearance)
         if self.line_check == 'changing_width':
           self.corridor_condition = 'changing_width'
       if self.previous_stamp is not None and not 0. < model_time-self.previous_stamp <= .15:
@@ -1634,6 +1636,10 @@ class ModelPathRecovery:
     wide_clearance = self.boundary is not None and self.boundary.wide_span is not None
     single = (conditional and clearance_allowed and condition == 'weak_lines' and self.boundary is not None
               and (not wide_clearance or matched_output) and abs(curvature) <= PathRecovery.MAX_BASE_CURVATURE)
+    if single and self.boundary.partial:
+      single = (matched_output and lane_first and self.feedback.fresh_return and self.feedback.previous_exact
+                and not (self.wide.side or self.wide.direction or self.wide.opened is not None)
+                and abs(curvature)*speed**2 <= .10)
     gap_trim, gap_state = self.clearance.update(self.boundary, now, model_time, frame, speed, single)
     if single:
       trim, state = gap_trim, gap_state
@@ -1783,7 +1789,8 @@ class ModelPathRecovery:
                    'outside_bend_ticks': self.outside_ticks, 'outside_bend_margin': margin,
                    'strong_lane_early_ticks': self.strong_ticks, 'retained_lane_ticks': self.observed_ticks,
                    'one_line_request_ticks': self.single_ticks, 'two_line_request_ticks': self.paired_ticks,
-                   'visible_line_target_m': (minimum_gap if wide_clearance else self.lane_width.width * .5) if single else None,
+                   'visible_line_target_m': (self.boundary.distance + self.boundary.error if single and self.boundary.partial else
+                                             (minimum_gap if wide_clearance else self.lane_width.width * .5) if single else None),
                    'visible_line_gap_m': self.boundary.distance - HALF_BODY_M if single else None,
                    'conditional_centering': bool(conditional), 'centering_condition': condition,
                    'strong_lane_frames': self.strong_lane.frames, 'centering_paired': bool(matched_output),

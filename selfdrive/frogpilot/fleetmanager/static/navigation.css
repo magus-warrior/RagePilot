@@ -1,0 +1,29 @@
+#nav-open,#nav-settings,#nav-cue,#nav-dialog button{background:#132a44;border:1px solid #32597a;color:#93edff;min-height:42px;border-radius:13px;padding:8px 13px;font-weight:650;font-size:15px}
+#nav-open{display:flex;align-items:center;gap:6px;font-size:14px}
+#nav-open svg{width:18px;height:18px}
+#nav-open.routing,#nav-dialog #nav-start{background:#70efff;color:#081d30}
+#nav-settings{margin:0 0 14px}
+#nav-cue{position:absolute;z-index:2;bottom:15%;max-width:min(94%,520px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-height:34px;font-size:clamp(12px,3.4cqw,16px);background:#081d30ee;box-shadow:0 4px 20px #0006}
+.scene:has(#road-alert:not([hidden]),#view-note:not(:empty),#road-demo[aria-pressed=true]) #nav-cue{display:none}
+.road-focus #nav-cue{bottom:170px}
+@container(min-width:671px){.road-focus #nav-cue{bottom:83px}}
+@media(orientation:landscape) and (max-height:540px){.road-focus #nav-cue{bottom:63px}}
+@media(max-width:620px){#nav-open{padding:7px 10px;min-height:38px}#nav-open span{display:none}}
+#nav-dialog{width:min(94vw,490px);max-height:90dvh;border-radius:23px;padding:0 18px 16px;border:1px solid #385270;background:#0e192b;color:#f4faff;overflow-y:auto}
+#nav-dialog::backdrop{background:#02050bc9}
+.nav-title,#nav-dialog form div{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.nav-title{position:sticky;top:0;background:#0e192b;padding:12px 0;border-bottom:1px solid var(--line)}
+.nav-title h2{margin:0;font-size:22px}
+#nav-dialog label,#nav-dialog strong{display:block;font-weight:650;margin:14px 0 8px}
+#nav-dialog input{flex:1;min-width:0;background:#060e1d;border:1px solid #39567a;font:inherit;padding:12px;border-radius:12px;color:white}
+#nav-dialog small,#nav-dialog p{color:#a3bdd7;font-size:13px;line-height:1.45}
+#nav-dialog small{display:block;letter-spacing:.08em;font-weight:750;margin-top:15px}
+#nav-dialog button:disabled{opacity:.5}
+#nav-dialog #nav-stop{color:#ffa2af;border-color:#87354a;background:#361827}
+#nav-dialog #nav-note,#nav-dialog #nav-key-note{color:#ffd490}
+#nav-dialog #nav-directions{color:#8ff3ff;font-size:15px}
+#nav-current,#nav-pick{border-radius:15px;background:#192a40;padding:1px 14px 12px;margin:14px 0;overflow-wrap:anywhere}
+#nav-dialog :is(#nav-saved,#nav-results) button{display:block;text-align:left;background:transparent;border:0;border-radius:0;width:100%;padding:13px 0;color:#eaf6ff;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#nav-keys{margin-top:15px}
+#nav-keys summary{padding:12px 0;cursor:pointer;font-weight:650}
+#nav-config{float:right;color:var(--ice);font-size:14px}

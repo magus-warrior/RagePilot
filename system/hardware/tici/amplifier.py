@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import errno
+import os
 import time
 from smbus2 import SMBus
 from collections import namedtuple
@@ -129,7 +131,15 @@ class Amplifier:
       try:
         self._set_configs(configs)
         return True
-      except OSError:
+      except OSError as error:
+        # A Lite without an external amp reports ENOTCONN. Retry a transient
+        # miss once, and probe again at the next power transition.
+        if error.errno == errno.ENOTCONN and os.getenv("RAGEPILOT_HARDWARE") == "lite":
+          if i > 0:
+            print("Lite amplifier disconnected")
+            return False
+          time.sleep(0.02)
+          continue
         print(f"Failed to set amp config, {tries - i - 1} retries left")
         time.sleep(0.02)
     return False

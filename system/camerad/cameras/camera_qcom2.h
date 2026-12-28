@@ -59,6 +59,7 @@ public:
 
   int32_t session_handle;
   int32_t sensor_dev_handle;
+  bool sensor_acquired = false;
   int32_t isp_dev_handle;
   int32_t csiphy_dev_handle;
 

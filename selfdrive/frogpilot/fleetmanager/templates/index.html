@@ -11,16 +11,27 @@
 {% if request.is_secure %}<link rel="manifest" href="/static/cockpit.webmanifest">{% endif %}
 <title>RagePilot · Abrasax</title>
 <link rel="icon" href="/static/abrasax.svg">
-<link rel="stylesheet" href="/static/cockpit.css">
-<script src="/static/cockpit.js" defer></script>
+<link rel="stylesheet" href="/static/cockpit.css?v=replay1">
+<script src="/static/road-renderer.js?v=streets1" defer></script>
+<script src="/static/road-view.js?v=surround1" defer></script>
+<link rel="stylesheet" href="/static/overview.css?v=stage1">
+<script src="/static/drive-stage.js?v=streets1" defer></script>
+<script src="/static/drives.js?v=stage1" defer></script>
+<script src="/static/settings.js?v=drives1" defer></script>
+<script src="/static/cockpit.js?v=drives1" defer></script>
+{% if request.is_secure %}
+<link rel="stylesheet" href="/static/navigation.css?v=streets1">
+<script src="/static/navigation.js?v=streets1" defer></script>
+{% endif %}
 </head>
-<body>
+<body data-cruise-units="{{ cruise_units }}">
 <header>
   <a href="#drive" class="brand" aria-label="RagePilot home">
     <svg viewBox="0 0 80 42" aria-hidden="true"><defs><linearGradient id="prism"><stop stop-color="#aa81ff"/><stop offset=".27" stop-color="#58eaff"/><stop offset=".53" stop-color="#9fffc4"/><stop offset=".76" stop-color="#ffd06f"/><stop offset="1" stop-color="#ff679f"/></linearGradient></defs>
     <path d="M3 36 40 4 77 36H58L40 20 22 36Z" fill="none" stroke="url(#prism)" stroke-width="3.5" stroke-linejoin="round"/><path d="m31 36 9-8 9 8-9 4Z" fill="#6de6ff"/></svg>
     <span>RAGE<b>PILOT</b><small>ABRASAX</small></span>
   </a>
+  {% if request.is_secure %}<button id="nav-open" aria-label="Navigation" aria-haspopup="dialog"><svg><use href="#nav"/></svg><span>Navigate</span></button>{% endif %}
   <span class="link" id="link" role="status">Connecting</span>
   <button id="install" hidden>Install app</button>
   <time id="clock"></time>
@@ -42,6 +53,16 @@
     <article class="scene">
       <div class="mode"><i></i><span id="road">Waiting for device</span></div>
       <div class="road-art" aria-hidden="true"></div>
+      <canvas id="road-view" hidden aria-label="Road visualization"></canvas>
+      <a id="replay-link" href="/replay" hidden>Real drives ›</a>
+      <button id="road-demo" hidden>▶ 3D Demo</button>
+      <div id="view-buttons">
+        <button id="graphics" aria-pressed="true">3D</button>
+        <button id="video-view" aria-pressed="false">Camera</button>
+        <button id="focus-road" aria-label="Expand road view">⛶</button>
+      </div>
+      {% if request.is_secure %}<button id="nav-cue" hidden aria-haspopup="dialog"></button>{% endif %}
+      <small id="view-note" role="status"></small>
       <div class="lane"><div>Left line <b id="left">—</b></div><div>Offset <b id="offset">—</b></div><div>Right line <b id="right">—</b></div></div>
     </article>
     <article class="signals">
@@ -63,12 +84,27 @@
   <p id="assist"></p>
 </section>
 <section id="trips" class="view" hidden>
-  <div class="title"><h1>Trip history</h1><a href="/diagnostics">Diagnostics ↗</a></div>
+  {% if request.is_secure %}{% include "drives.html" %}{% else %}
+  <div class="title"><h1>Drives</h1><a href="/diagnostics">Diagnostics ↗</a></div>
+  <p><a id="secure-drives">Open recorded drives over HTTPS ›</a></p>
+  <div id="drive-totals" class="totals"></div>
+  {% endif %}
+  {% if not request.environ.get("ragepilot.wifi") %}
   <p id="history-state" role="status"></p><div id="history"></div>
+  {% endif %}
 </section>
 <section id="controls" class="view" hidden>
-  <div class="title"><h1>Driving controls</h1><span id="lock"></span></div>
+  <div class="title"><h1>Settings</h1><span id="lock"></span></div>
+  <div class="shortcuts"><button id="controls-model">Driving model</button><button id="controls-drives">Drives</button></div>
+  {% if request.is_secure %}
+  <button id="nav-settings" aria-haspopup="dialog">Navigation &amp; Mapbox key</button>
+  <div id="device-power"><button id="device-reboot">Reboot device</button><span id="power-note" role="status"></span></div>
+  <script src="/static/device-reboot.js?v=cruise-main-3" defer></script>
+  {% endif %}
+  <div id="settings-totals" class="totals"></div>
+  <div id="shortcuts" class="shortcuts"></div>
   <p id="saved" role="status">Reading saved settings…</p>
+  <article id="standby-setting"><div><b>Comma screen standby</b><small id="standby-note">Pair in the HTTPS cockpit to change standby.</small></div><button id="standby" disabled>—</button></article>
   <div id="switches"></div>
 </section>
 <section id="tools" class="view" hidden>
@@ -80,7 +116,9 @@
     <a href="/diagnostics"><svg><use href="#pulse"/></svg>Diagnostics</a>
     <a href="/tools"><svg><use href="#tools-icon"/></svg>All settings</a>
     <a id="trust" href="/hal"><svg><use href="#phone"/></svg>Phone setup</a>
-    <a href="/footage"><svg><use href="#camera"/></svg>Dashcam</a>
+    <a href="/dashcam"><svg><use href="#camera"/></svg>Dashcam</a>
+    <a href="/integrations"><svg><use href="#sliders"/></svg>API settings</a>
+    <a href="/footage"><svg><use href="#camera"/></svg>Route footage</a>
     <a href="/preserved"><svg><use href="#bookmark"/></svg>Saved footage</a>
     <a href="/screenrecords"><svg><use href="#screen"/></svg>Screen recordings</a>
     <a href="/error_logs"><svg><use href="#log"/></svg>Error logs</a>
@@ -98,7 +136,7 @@
   <div id="catalog"></div>
   <div id="warning" hidden>
     <strong id="gate"></strong>
-    <p>Park first. Turn cruise MAIN fully off. Cancel alone leaves MAIN on. Steering and acceleration control must disengage.</p>
+    <p>Turn cruise MAIN fully off. Cancel alone leaves MAIN on. Steering and acceleration control must disengage.</p>
     <p>With fresh vehicle data and those checks clear, the device will reboot and disable model randomization. The request expires after two minutes. Closing this window does not cancel it.</p>
   </div>
   <div class="actions"><button id="back" hidden>Back</button><button id="reboot" hidden>Confirm reboot</button><button id="cancel-reboot" hidden>Cancel pending reboot</button></div>
@@ -117,13 +155,14 @@
   </div>
   <button id="dismiss">Don’t suggest again</button>
 </dialog>
+{% if request.is_secure %}{% include "navigation.html" %}{% endif %}
 <nav aria-label="Workspace">
-<a href="#drive" aria-current="page"><svg><use href="#dial"/></svg>Drive</a>
+<a href="#drive" aria-current="page"><svg><use href="#dial"/></svg>Live</a>
 <a href="#telemetry"><svg><use href="#pulse"/></svg>Telemetry</a>
-<a href="#trips"><svg><use href="#trips-icon"/></svg>Trips</a>
-<a href="#controls"><svg><use href="#sliders"/></svg>Controls</a>
+<a href="#trips"><svg><use href="#trips-icon"/></svg>Drives</a>
+<a href="#controls"><svg><use href="#sliders"/></svg>Settings</a>
 <a href="#tools"><svg><use href="#tools-icon"/></svg>Tools</a>
-<a id="hal" href="/hal"><svg><use href="#mic"/></svg>Hey Hal</a>
+<a id="hal" href="/hal"><svg><use href="#mic"/></svg>HAL</a>
 </nav>
 <svg xmlns="http://www.w3.org/2000/svg" class="defs" aria-hidden="true">
 <symbol id="full" viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4"/></symbol>
@@ -148,4 +187,12 @@
 <symbol id="log" viewBox="0 0 24 24"><path d="M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h4"/></symbol>
 <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-5m0-4v1"/></symbol>
 </svg>
+{% if request.is_secure %}
+<aside id="hal-panel" hidden aria-label="HAL">
+  <button id="hal-close" aria-label="Stop listening and close">×</button>
+  {% include 'hal_overlay.html' %}
+</aside>
+<link rel="stylesheet" href="/static/hal-panel.css">
+<script src="/static/hal.js?v=dec28speed1"></script>
+{% endif %}
 </body></html>
