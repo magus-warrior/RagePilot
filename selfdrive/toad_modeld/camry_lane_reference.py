@@ -398,7 +398,7 @@ class CamryLaneReference:
       # The previous demand determines the reachable step only. Apply the
       # lane target every tick, without a midpoint dead band.
       prior = previous * speed**2
-      self.runs += int(not old)
+      self.runs += int(not self.duration)
       wheel = measured * speed**2
       if self.bend_entry:
         reduction = self._entry_reduction(prior, wheel, f)

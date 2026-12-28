@@ -32,11 +32,11 @@ def test_parallel_paint_jitter(monkeypatch):
 
 
 @pytest.mark.parametrize('side', [-1, 1])
-def test_split_and_return(monkeypatch, side):
-  widths = [3.4]*30 + [3.47, 3.54, 3.54, 3.54, 3.47, 3.4, 3.4]
-  reasons = run_widths(monkeypatch, widths, side)
-  assert 'changing_width' in reasons
-  assert reasons[-1] == 'lane'
+def test_brief_opening_that_returns_keeps_tracking(monkeypatch, side):
+  widths, weights = [3.4]*30 + [3.47, 3.54, 3.54, 3.54, 3.47, 3.4, 3.4], []
+  reasons = run_widths(monkeypatch, widths, side, weights=weights)
+  assert set(reasons[145:]) <= {'lane', 'paint_gap'}
+  assert reasons[-1] == 'lane' and min(weights[145:]) == 1.
 
 
 @pytest.mark.parametrize('side', [-1, 1])
@@ -92,21 +92,114 @@ def test_narrow_reading_does_not_hide_sustained_opening(monkeypatch, side):
   assert reasons[-1] == 'changing_width'
 
 
-def test_repeated_opening_requires_clean_camera_window():
-  lane = LaneMidpointController()
-  for frame in range(30):
-    lane.opening = frame in (0, 3, 9)
+class Width:
+  confidence, max_line_std, min_width_m, max_width_m = .97, .10, 3.4, 3.4
+
+  def __init__(self, width, side=1.):
+    self.lane_width, self.lane_offset = width, side*(width-3.4)/2
+
+
+def watch(widths, side=1.):
+  lane, states = LaneMidpointController(), []
+  for frame, width in enumerate(widths):
     for _ in range(5):
-      assert lane._width_unsettled(frame*.05, True) == (frame == 0 or 3 <= frame < 17)
+      lane._watch_width(frame*.05, Width(width, side))
+    states.append(lane.opening)
+  return states
 
 
-def test_width_recovery_interrupted_by_feedback_and_frame_gap():
-  lane = LaneMidpointController()
-  for frame in range(26):
-    lane.opening = frame in (0, 2)
-    if frame == 15:
-      continue
-    blocked = lane._width_unsettled(frame*.05, frame != 8)
-    assert blocked == (frame == 0 or 2 <= frame < 8 or 9 <= frame < 23)
-  lane._reset()
-  assert not lane._width_unsettled(2., True)
+def ramp(rate, frames, start=3.4):
+  return [start+rate*.05*i for i in range(1, frames+1)]
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_separate_release_and_resume_thresholds(side):
+  # Release past 12 cm of growth. Hovering at 10 cm neither releases nor resumes.
+  widths = [3.4]*41 + ramp(.3, 14) + [3.42, 3.45]*5
+  states = watch(widths, side)
+  first = states.index(True)
+  assert widths[first]-3.4 >= .12
+  assert not states[-1]
+  hover = watch([3.4]*41 + ramp(.3, 11) + [3.49, 3.53]*5, side)
+  assert hover[-1]
+  assert not any(watch([3.4]*41 + [3.47, 3.51]*10, side))
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_wobble_to_a_width_already_seen_is_not_a_split(side):
+  wobble = ([3.4]*10 + ramp(.06, 40) + ramp(-.06, 40, 3.52))*3
+  assert not any(watch(wobble, side))
+  # Past every remembered width it is a split again.
+  assert watch(wobble + [3.4]*41 + ramp(.15, 41), side)[-1]
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_paint_that_moves_once_and_stops_is_the_new_width(side):
+  states = watch([3.4]*41 + [3.45, 3.50] + [3.53]*60 + ramp(.15, 30, 3.53), side)
+  assert sum(states[:103]) <= 10 and not any(states[55:103])
+  assert states[-1]
+
+
+def fade(monkeypatch, weak, *, veto=None, line=2, prob=.4, frames=70):
+  c, cs = camry.setup()
+  c.camry_lane = lane = LaneMidpointController()
+  cs.vEgo, rows = 20., []
+  for i in range(frames*5):
+    frame = i//5
+    # The model wants to steer away from the measured midpoint.
+    model = camry.lane(frame, .08, width=3.45)
+    model.action.desiredCurvature = .0004
+    if frame in weak:
+      model.laneLineProbs[line] = prob
+      if veto == 'edge':
+        model.roadEdges, model.roadEdgeStds = [model.position], [.1]
+      if veto == 'split':
+        paint = model.laneLines[2]
+        paint.y = [y+.03*x for x, y in zip(paint.x, paint.y)]
+      if veto == 'nan':
+        model.laneLineProbs[line] = float('nan')
+      cs.steeringPressed = veto == 'driver'
+      cs.brakePressed = veto == 'brake'
+      cs.leftBlinker = veto == 'signal'
+      if veto == 'turn':
+        model.meta.turnDirection = 'left'
+    c.desired_curvature = camry.tick(monkeypatch, c, cs, i, model, stale=veto == 'stale' and frame in weak)
+    camry.record(c, i)
+    rows.append((lane.active, lane.holding, lane.weight, c.desired_curvature*cs.vEgo**2, lane.reason, lane.runs))
+  return rows
+
+
+@pytest.mark.parametrize('weak', [1, 2, 3])
+@pytest.mark.parametrize('line', [1, 2])
+def test_faded_paint_does_not_restart_tracking(monkeypatch, weak, line):
+  rows = fade(monkeypatch, range(40, 40+weak), line=line)
+  before, gap, after = rows[199], rows[200:200+5*weak], rows[200+5*weak:]
+  assert before[0] and before[2] == 1.
+  assert all(not active and held and weight == 1. and reason == 'paint_gap' for active, held, weight, _, reason, _ in gap)
+  # Only ease toward the model. Never build a correction on missing paint.
+  model = .0004*20.**2
+  request = [before[3]] + [row[3] for row in gap]
+  assert all(abs(b-model) <= abs(a-model) and abs(b-a) <= .0021 for a, b in zip(request, request[1:]))
+  assert all(active and weight == 1. and run == before[5] for active, _, weight, _, _, run in after)
+
+
+def test_lasting_fade_releases_then_resumes_quickly(monkeypatch):
+  rows = fade(monkeypatch, range(40, 46), frames=80)
+  released = next(i for i in range(200, 400) if not rows[i][1] and not rows[i][0])
+  assert released <= 217
+  assert not any(row[0] or row[1] for row in rows[released:230])
+  resumed = next(i for i in range(230, 400) if rows[i][0])
+  full = next(i for i in range(resumed, 400) if rows[i][2] == 1.)
+  assert resumed <= 275 and full-resumed <= 40
+
+
+def test_flickering_paint_cannot_hold_indefinitely(monkeypatch):
+  rows = fade(monkeypatch, range(40, 70, 2))
+  assert any(not row[0] and not row[1] for row in rows[200:260])
+
+
+@pytest.mark.parametrize('veto', ['edge', 'split', 'nan', 'driver', 'brake', 'signal', 'turn', 'stale'])
+def test_memory_yields_to_every_veto(monkeypatch, veto):
+  rows = fade(monkeypatch, [40], veto=veto, prob=.96)
+  assert rows[199][0]
+  assert not any(row[0] or row[1] for row in rows[200:205])

@@ -1,5 +1,16 @@
 # Camry Apex · next drive · 28 December 2026
 
+## v68 · paint memory and width thresholds in the controller
+
+Not yet driven. Simulated curvature selection only, with no torque or steering rack. The sections below describe v67 recordings.
+
+- **Cause.** One bad camera frame cleared the lane history and the Apex weight. Recovery took 0.4 s of confirmation and a 1 s ramp. The paint memory written for this (`ApexLaneMemory`) stayed in tools/ragepilot_offline and never ran in the car. The width check used one 12 cm threshold to leave and resume, then an extra eight-frame wait before resuming.
+- **Paint memory.** From 10 m/s, a fully established track keeps its history through at most three consecutive unusable frames and four per second (`paint_gap`). It holds the last request for up to 0.17 s and only eases toward the model. Driver input, signals, brake, stale or unmatched feedback, road edges, an opening ahead and tight bends still release at once.
+- **Width.** Release above 12 cm of one-sided growth for three frames, or at once above 18 cm. Resume below 8 cm for three frames. Widths seen in the last 12 s and paint that moves once and stops do not count as a split.
+- **Ramp.** Full weight returns in about 0.33 s when tracking was full within the last 2 s. It stays 1 s after driver input or an excluded state.
+- **Check on the next drive.** `path_recovery_version` 68. Count `lane_reference_last_end.reason` by type, especially `paint_gap`, `changing_width`, `width`, `confirming` and `geometry`, and compare time beyond 10 cm with the v67 baseline. Watch real exits: slow openings released 0.1–0.25 s later in simulation, and a 5 cm/s opening hidden in 3 cm of width wander usually was not detected within five seconds.
+- The swing without a switch below is not addressed.
+
 **First question: is the widening detector too sensitive?** Check real lane exits and continuous swings separately. The driver reports repeated Apex/Lateral switches and poor settling on dashed straights. Judge recovery by measured position, wheel response and time off center.
 
 ## Start immediately when asked to monitor

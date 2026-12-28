@@ -15,7 +15,7 @@ from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as 
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque, SteeringErrorFilter
 from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference, _bound
-from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
+from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, lane_geometry
 
 
 STEERING_MODE_KEY = 'RagePilotSteeringMode'
@@ -484,14 +484,29 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
   RESPONSE = .70  # rad/s, critically damped
   RELEASE = .15   # maximum withdrawal on fresh but unmatched feedback
 
+  # Paint memory. An established track rides through a few bad camera frames
+  # on the lane it already confirmed, easing toward the model meanwhile.
+  GAP_FRAMES = 3      # consecutive unusable frames
+  GAP_BUDGET = 4      # and the most within GAP_WINDOW
+  GAP_WINDOW = 1.     # seconds
+  GAP_RELEASE = .17   # longest hold after the last tracked tick, seconds
+  JUMP = .12          # width change from the recent median that marks an outlier, m
+  RESUME = 2.         # how long full tracking is remembered for a quick ramp, seconds
+  # Width memory. Separate thresholds to release and to resume, in metres.
+  OPENING, CLEARED = .12, .08
+  FORK = .18          # growth that needs no confirmation
+  CONFIRM = 3         # camera frames to confirm either change
+  SEEN = 12.          # how long earlier widths are remembered, seconds
+
   def __init__(self):
     super().__init__()
     self.bend_entry = False
     self.widths = deque()
-    self.before_widths = deque(maxlen=5)
-    self.last_opening = None
-    self.width_clear = None
-    self.was_opening = False
+    self.seen_widths = deque()
+    self.width_votes = 0
+    self.missed = 0
+    self.missed_at = deque(maxlen=self.GAP_BUDGET)
+    self.full_at = None
     self.disagreement = self.lane_goal = None
     self.opening = False
     self.holding = False
@@ -542,38 +557,116 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
   def _reset(self):
     super()._reset()
     self.widths.clear()
-    self.before_widths.clear()
-    self.last_opening = self.width_clear = None
-    self.was_opening = False
+    self.seen_widths.clear()
+    self.width_votes = self.missed = 0
     self.opening = False
     self._clear_tracking()
 
-  def _width_unsettled(self, stamp, eligible):
+  def _fit(self, model, speed, stamp, floor):
+    return super()._observe(model, speed, stamp, floor)
+
+  def _observe(self, model, speed, stamp, floor):
+    """Keep the confirmed history through a few unusable camera frames.
+
+    The bad frame itself never enters the history or selects a target. The
+    caller holds the previous request and eases it toward the model.
+    """
+    if self.frame == model.frameId:
+      if self.missed and stamp == self.stamp and floor == self.floor:
+        return 'paint_gap'
+      return self._fit(model, speed, stamp, floor)
+    memory = None
+    if (self.last_direct is not None and self.weight == 1. and speed >= 10. and len(self.frames) == 8 and floor == self.floor
+        and self.frame is not None and model.frameId == self.frame+1 and .03 <= stamp-self.stamp <= .07
+        and self.missed < self.GAP_FRAMES
+        and not (len(self.missed_at) == self.GAP_BUDGET and stamp-self.missed_at[0] < self.GAP_WINDOW)):
+      memory = {key: value.copy() if isinstance(value, deque) else value for key, value in
+                ((key, getattr(self, key)) for key in ('frames', 'good', 'trusted_at', 'paired_since', 'widths', 'seen_widths',
+                                                      'width_votes', 'opening', 'missed', 'weight', 'seen', 'ramped',
+                                                      'last_direct', 'disputed_at'))}
+    issue = self._fit(model, speed, stamp, floor)
+    if memory is None:
+      self.missed = 0
+      return issue
+    if issue is None:
+      # One frame that jumps and returns is noise. A lasting change is
+      # accepted after GAP_FRAMES and must pass the usual width checks.
+      width = median(g.lane_width for _, g, _ in memory['frames'])
+      outlier = len(self.frames) == 1 or abs(self.frames[-1][1].lane_width-width) > self.JUMP
+      if not outlier:
+        self.missed = 0
+        return None
+    elif issue not in ('uncertain', 'preview', 'geometry') or not self._recoverable(model, speed):
+      self.missed = 0
+      return issue
+    for key, value in memory.items():
+      setattr(self, key, value)
+    self.frame, self.stamp = model.frameId, stamp
+    self.missed += 1
+    self.missed_at.append(stamp)
+    return 'paint_gap'
+
+  @staticmethod
+  def _recoverable(model, speed):
+    """Faded or noisy paint can return. A split, an edge or a tight bend is a reason to let go."""
+    try:
+      if not all(isfinite(model.laneLineProbs[i]) and isfinite(model.laneLineStds[i]) for i in (1, 2)):
+        return False
+    except (AttributeError, IndexError, TypeError):
+      return False
+    g = lane_geometry(model, speed, confidence_floor=0., lane_only=True)
+    if not g.valid:
+      return g.condition == 'weak_lines'
+    return bool(not (g.wide and g.wide.opening) and 2.7 <= g.min_width_m <= g.max_width_m <= 3.85
+                and g.max_width_m-g.min_width_m <= .15 and abs(g.lane_slope) <= .025 and abs(g.lane_offset) < .50
+                and abs(g.lane_curvature)*speed**2 <= .85
+                # Near boundary noise in a bend has its own corroborated check.
+                and max(map(abs, g.boundary_curvatures)) <= CamryLaneReference.MAX_BOUNDARY_CURVATURE)
+
+  def _watch_width(self, stamp, g):
+    """Release for a confirmed one-sided opening, with a lower threshold to resume.
+
+    A single marking can move slowly enough to pass the short width window
+    at a fork, so compare the span over two seconds. Paint wobble returns to
+    widths already seen. A fork keeps going past them.
+    """
+    if self.widths and self.widths[-1][0] == stamp:
+      return
+    self.widths.append((stamp, g.lane_width, g.lane_offset))
+    while len(self.widths) > 41 or stamp-self.widths[0][0] > 2.:
+      row = self.widths.popleft()
+      self.seen_widths.append((row[0], median(width for _, width, _ in [row, *list(self.widths)[:4]])))
+    while self.seen_widths and stamp-self.seen_widths[0][0] > self.SEEN:
+      self.seen_widths.popleft()
+    history = list(self.widths)
+    if len(history) < 10:
+      self.opening, self.width_votes = False, 0
+      return
+    # Ten frames outvote a short dip at the old end of the window.
+    old, new = history[:min(10, len(history)//2)], history[-5:]
+    width = median(row[1] for row in new)
+    growth = width - median(row[1] for row in old)
+    shift = median(row[2] for row in new) - median(row[2] for row in old)
+    # Narrowing and common motion of both lines are not a split.
+    one_sided = abs(abs(shift) - .5*growth) < .06
+    recent = [row[1] for row in history[-10:]]
+    precise = g.confidence >= .85 and g.max_line_std <= .15 and g.max_width_m-g.min_width_m <= .05
+    if self.CLEARED < growth <= self.FORK and precise and len(history) >= 20 and max(recent)-min(recent) <= .03:
+      # The paint moved once and stopped. Measure any further opening from here.
+      while len(self.widths) > 10:
+        self.widths.popleft()
+      self.opening, self.width_votes = False, 0
+      return
     if self.opening:
-      if self.last_opening is not None and not self.was_opening and 0. < stamp-self.last_opening <= 1.5:
-        self.width_clear = 0
-      self.last_opening = stamp
-      self.was_opening = True
-      if self.width_clear is not None:
-        self.width_clear = 0
-      return True
-    self.was_opening = False
-    if self.width_clear is None:
-      return False
-    if not eligible:
-      self.width_clear = 0
-      return False
-    # Count consecutive camera frames, never repeated control ticks.
-    if self.width_clear and self.clear_stamp == stamp:
-      return True
-    if self.width_clear and not 0. < stamp-self.clear_stamp <= .075:
-      self.width_clear = 0
-    self.clear_stamp = stamp
-    self.width_clear += 1
-    if self.width_clear < 8:
-      return True
-    self.width_clear = None
-    return False
+      changed = growth < self.CLEARED
+    else:
+      known = max((row[1] for row in self.seen_widths), default=None)
+      changed = growth > self.OPENING and one_sided and (known is None or width > known+.04)
+      if changed and growth > self.FORK:
+        self.width_votes = self.CONFIRM
+    self.width_votes = self.width_votes+1 if changed else 0
+    if self.width_votes >= self.CONFIRM:
+      self.opening, self.width_votes = not self.opening, 0
 
   def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
     reason = super()._target(model, speed, stamp, now, recovery, paired, blocked, measured)
@@ -584,49 +677,9 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
             and isfinite(model.action.desiredCurvature) and abs(g.path_bias) <= .50):
       return 'path_bias'
 
-    # A single marking can move slowly enough to pass the short width
-    # window at a fork. Compare the observed span over two seconds too.
-    if not self.widths or self.widths[-1][0] != stamp:
-      self.widths.append((stamp, g.lane_width, g.lane_offset))
-      while len(self.widths) > 41 or stamp-self.widths[0][0] > 2.:
-        self.before_widths.append(self.widths.popleft())
-      if len(self.widths) >= 10:
-        # Only veto a sustained widening with one nearly stationary edge.
-        # Narrowing and common motion of both lines are not a split.
-        history = list(self.widths)
-        old, new = history[:5], history[-5:]
-        growth = median(row[1] for row in new) - median(row[1] for row in old)
-        shift = median(row[2] for row in new) - median(row[2] for row in old)
-        self.opening = growth > .12 and abs(abs(shift) - .5*growth) < .06
-        if self.opening:
-          # The five-frame median can still describe a split after both
-          # boundaries have returned. Require two fresh matching pairs.
-          width = median(row[1] for row in old)
-          center = median(row[2] for row in old)
-          returned = all(abs(y-center) + .5*abs(w-width) <= .04 for _, w, y in new[-2:])
-          # A short dip two seconds ago can look like a fork as it
-          # leaves the window. Only discount a dip bracketed by matching
-          # widths during continuous, precise, full-weight tracking.
-          dip = False
-          if (self.active and self.weight == 1. and len(self.before_widths) == 5
-              and len(history) >= 15 and stamp-self.before_widths[0][0] <= 2.30
-              and growth <= .16 and g.confidence >= .95 and g.max_line_std <= .12
-              and g.max_width_m-g.min_width_m <= .03):
-            before = median(row[1] for row in self.before_widths)
-            after = median(row[1] for row in history[5:10])
-            dip = (abs(before-after) <= .03 and min(before, after)-width >= .035
-                   and max(row[1] for row in new)-min(before, after) <= .10)
-          if dip:
-            self.opening = False
-          if returned and g.confidence >= .90 and g.max_line_std <= .12 and g.max_width_m-g.min_width_m <= .05:
-            self.opening = False
-      else:
-        self.opening = False
-    # A moving fork boundary can clear the two-second check for just
-    # one camera frame. After a second opening, require a complete clean
-    # observation window before starting another acquisition ramp.
-    if self._width_unsettled(stamp, reason == 'lane'):
-      return 'changing_width' if self.opening else 'width_confirming'
+    self._watch_width(stamp, g)
+    if self.opening:
+      return 'changing_width'
     if reason != 'lane':
       return reason
 
@@ -653,7 +706,10 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
         self.weight = min(1., max(0., (self.prior*speed**2-model_accel)/(self.lane_goal-model_accel)))
       dt = min(.10, stamp-self.ramped) if self.ramped is not None else .05
       self.ramped = stamp
-      self.weight = min(1., self.weight + dt)
+      # Both lines have just been confirmed again. Soon after full tracking,
+      # return to it in a third of a second instead of a full one.
+      quick = self.full_at is not None and 0. <= now-self.full_at <= self.RESUME
+      self.weight = min(1., self.weight + dt*(3. if quick else 1.))
     if self.weight < 1.:
       self.goal = _bound(model_accel + self.weight * (self.lane_goal-model_accel), self.CEILING)
     return 'lane'
@@ -665,27 +721,37 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     self.disagreement = self.lane_goal = None
     self.prior = kwargs['previous']
     self._read_wheel(kwargs.get('measured', 0.), speed, now)
+    duration = self.duration
     selected = super().choose(model, speed, stamp, now, recovery, **kwargs)
     f = recovery.feedback
     previous = kwargs['previous']
     # A fresh but unequal return cannot build any more lane authority.
     # Unwind toward the current model for a short, bounded interval. A
     # missing publication, stale packet or lane veto ends it immediately.
+    # A short paint gap uses the same withdrawal. It also needs matched feedback.
+    gap = self.missed > 0 and self.reason == 'paint_gap' and kwargs['paired'] and not kwargs['blocked']
     self.holding = bool(self.last_direct is not None and not self.active and self.ready
-                        and self.reason == (f.blocked_by or 'feedback') and self.disputed_at is None
+                        and (gap or self.reason == (f.blocked_by or 'feedback')) and self.disputed_at is None
                         and f.checked_at == now and f.fresh_return and f.can_keep_observation
                         and f.latest and f.older and .005 <= f.latest[0]-f.older[0] <= .015
-                        and .014 <= now-f.older[0] <= .026 and 0. < now-self.last_direct <= self.RELEASE
+                        and .014 <= now-f.older[0] <= .026 and 0. < now-self.last_direct <= (self.GAP_RELEASE if gap else self.RELEASE)
                         and abs(previous-model.action.desiredCurvature)*speed**2 <= .50)
     if self.active:
       self.last_direct = now
+      if self.weight == 1.:
+        self.full_at = now
     elif self.holding:
+      if gap:
+        # The same run continues when the paint returns.
+        self.duration = duration
       selected = previous + _bound(selected-previous, .002/speed**2)
       recovery.status.update(path_recovery_curvature_delta=selected-model.action.desiredCurvature,
                              path_recovery_state='paused', centering_reference='midpoint')
     else:
       # A disagreement must clear before a new acquisition can begin.
       disputed_at = self.disputed_at if self.reason == 'disagreement' else None
+      if not self.ready or self.reason in ('disagreement', 'path_bias'):
+        self.full_at = None
       self._clear_tracking()
       self.disputed_at = disputed_at
     recovery.status.update(
@@ -710,8 +776,8 @@ class LowSpeedApex(LaneMidpointController):
   FULL_SPEED = 12. * .44704
   MAX_BOUNDARY_CURVATURE = .004
 
-  def _observe(self, model, speed, stamp, floor):
-    issue = super()._observe(model, speed, stamp, floor)
+  def _fit(self, model, speed, stamp, floor):
+    issue = super()._fit(model, speed, stamp, floor)
     if issue:
       return issue
     _, g, preview = self.frames[-1]

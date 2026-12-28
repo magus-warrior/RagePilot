@@ -87,7 +87,7 @@
   // strong evidence, a broken stripe is marginal, a dotted stripe is weak.
   const grade=(p,floor)=>!Number.isFinite(p)?'unknown':p<(floor??.6)?'weak':p<.8?'fair':'strong';
   const confidence=(p,floor)=>({unknown:'#a5b3c9',weak:'#ff967e',fair:'#ffcd67',strong:'#62f798'})[grade(p,floor)];
-  const reason={geometry:'Geometry',width:'Width',changing_width:'Width shift',confirming:'Acquiring',
+  const reason={geometry:'Geometry',width:'Width',changing_width:'Width shift',paint_gap:'Holding lane',confirming:'Acquiring',
     low_speed_confirming:'Checking lanes',low_speed_confidence:'Low signal',low_speed_turn:'Turn',
     confirming_width:'Checking width',pending_step:'Steering feedback',sustained_limit:'Steering limit',
     confidence:'Low signal',path_bias:'Path bias',excluded:'Paused'};

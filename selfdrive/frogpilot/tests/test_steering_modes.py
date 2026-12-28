@@ -251,10 +251,14 @@ def test_apex_tracks_repeated_short_dashed_line_dips(monkeypatch, marking):
     if i >= 50:
       assert c.camry_lane.active
   assert c.camry_lane.runs == 1 and c.camry_lane.weight == 1.
-  m = precise_pair(60)
-  m.laneLineProbs[marking] = .59
-  tick(monkeypatch, c, cs, 300, m)
-  assert not c.camry_lane.active and not c.camry_lane.holding
+  # Paint that stays below the floor ends the hold within four frames.
+  for i in range(300, 320):
+    m = precise_pair(i//5)
+    m.laneLineProbs[marking] = .59
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+    assert not c.camry_lane.active
+    assert c.camry_lane.holding == (i < 315)
 
 
 def test_precise_pair_recenters_in_a_shallow_bend(monkeypatch):
