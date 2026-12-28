@@ -6,7 +6,7 @@
   const ctx=canvas.getContext('2d'), scene=canvas.parentElement;
   const wheel=document.querySelector('.signals svg');
   const clamp=(n,a,b)=>Math.max(a,Math.min(n,b));
-  let previous, target, received=0, frameTime=0, raf=0;
+  let previous, previousReceived=0, target, received=0, frameTime=0, raf=0;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   const hud=window.roadHud, layers=hud?.options;
   const {draw,blend,overlay}=window.roadRenderer(canvas,hud);
@@ -45,6 +45,7 @@
     demoButton.textContent='▶ 3D Demo';
     canvas.after(demoButton);
   }
+  let splitTime=0;
   let demo=false, demoStart=0, parkedAt=-Infinity, openDemo=location.search==='?demo=1';
   function setDemo(enabled) {
     if (demo===enabled) return;
@@ -61,18 +62,7 @@
     }
   }
   demoButton.onclick=()=>setDemo(!demo && performance.now()-parkedAt<2400);
-  function demoSample(t) {
-    const offset=.48*Math.sin(t*.85), bend=.005*Math.sin(.54*t+.7);
-    const gap=19+11*Math.cos(t*.63);
-    const line=(side)=>Array.from({length:24},(_,i)=>{
-      const x=i*i*.15;
-      return [x,bend*x*x+side+(side?offset:offset*(1-Math.exp(-x/12)))];
-    });
-    const pair=(width,strength)=>[-width,width].map(y=>({points:line(y),strength}));
-    return {road:{lines:[line(-1.8),line(1.8)],path:line(0),outer:pair(5.4,.78),edges:pair(7.1,.84)},
-            offset,angle:-2000*bend,cruise:24.59,limit:22.35,
-            speed:18+4*Math.sin(t*.63),left:.95,right:.97,lateral:true,gap,lead_right:bend*gap*gap+offset};
-  }
+  const demoSample=window.roadRenderer.demoSample;
   function animate(now) {
     raf=0;
     if (demo) {
@@ -83,13 +73,29 @@
       canvas.hidden=false;
       scene.dataset.live='true';
       const sample=demoSample((now-demoStart)/1000);
-      draw(sample,clamp((now-frameTime)/1000,0,.08));
+      draw(sample,reduced.matches?0:clamp((now-frameTime)/1000,0,.08));
       if (now-lastDemo>160) {hud.display(sample);lastDemo=now;}
       frameTime=now;
       raf=requestAnimationFrame(animate);
       return;
     }
+    if (video && !target) {inset.hidden=true;return;}
     if (!visible || document.hidden || !driving || !target) return clear();
+    if (video) {
+      // The inset has its own clock. Never clear the live camera for a stale model.
+      if (now-received>500 || inset.hidden || !inset.clientWidth) {
+        inset.hidden=true;
+        splitTime=0;
+        return;
+      }
+      if (now-splitTime>=32) {
+        const dt=splitTime?clamp((now-splitTime)/1000,0,.08):0;
+        split.draw(blend(previous,now-received>350?{...target,traffic:[]}:target,reduced.matches?1:clamp((now-received)/190,0,1)),reduced.matches?0:dt);
+        splitTime=now;
+      }
+      raf=requestAnimationFrame(animate);
+      return;
+    }
     if (now-received>850) {
       clear();
       note('Waiting for fresh road data');
@@ -100,11 +106,11 @@
     if (!video) {
       canvas.hidden=false;
       scene.dataset.live='true';
-      draw(blend(previous,target,reduced.matches?1:clamp((now-received)/190,0,1)),reduced.matches?0:dt);
+      draw(blend(previous,now-received>350?{...target,traffic:[]}:target,reduced.matches?1:clamp((now-received)/190,0,1)),reduced.matches?0:dt);
     }
     raf=requestAnimationFrame(animate);
   }
-  function image(frame) {
+  function image(frame, synced) {
     if (!video || !canStream() || !visible || document.hidden) return;
     canvas.hidden=false;
     scene.dataset.live='true';
@@ -120,10 +126,18 @@
     if (lastImage-received>500) inset.hidden=true;
     if (hud.path()==='off' && !layers.lanes && !layers.edges && !layers.lead) return note('');
     if (!target || lastImage-received>500) return note('Camera · waiting for road telemetry');
-    if (!target.road.pose) return note('Camera · waiting for calibration');
-    if (Math.abs(frame.timestamp-target.road.frame)>5) return note('Camera · waiting for synchronized telemetry');
+    if (synced && lastImage-synced.time<=500 && Math.abs(frame.timestamp-synced.data.road.frame)<=5 && synced.data.road.pose) {
+      note('');
+      overlay({...target,...synced.data},w,h);
+      return;
+    }
+    // Video can arrive behind the newest telemetry on a separate connection.
+    const gap=sample=>Math.abs(frame.timestamp-sample.road.frame);
+    const matched=previous && lastImage-previousReceived<=500 && gap(previous)<gap(target)?previous:target;
+    if (!matched.road.pose) return note('Camera · waiting for calibration');
+    if (gap(matched)>5) return note('Camera · waiting for synchronized telemetry');
     note('');
-    overlay(target,w,h);
+    overlay(matched,w,h);
   }
   function fallback(message) {
     wantCamera=false;
@@ -142,7 +156,7 @@
       if (!signal.aborted && performance.now()-lastImage>(sync?750:5200)) fallback('Camera timed out · 3D selected');
     },300);
     try {
-      const res=await fetch(screenless && driving?'/road/drive':'/road/live',{method:'POST',signal,cache:'no-store'});
+      const res=await fetch(screenless && driving?'/road/drive':'/road/live',{method:'POST',headers:screenless && driving?{'X-Road-Overlay':'1'}:{},signal,cache:'no-store'});
       if (signal.aborted) return;
       if (screenless && !res.ok) {
         const detail=await res.json().catch(()=>null);
@@ -151,8 +165,9 @@
       }
       if (res.status===403) return fallback('Pair this phone in Cruise first');
       if (!res.ok) throw Error();
+      const overlays=new Map(), text=new TextDecoder();
       decoder=new VideoDecoder({
-        output(frame) { try { if (!signal.aborted) image(frame); } finally { frame.close(); } },
+        output(frame) { try { if (!signal.aborted) image(frame,overlays.get(frame.timestamp)); } finally { overlays.delete(frame.timestamp); frame.close(); } },
         error() { if (!signal.aborted) fallback('H.264 playback unavailable · 3D selected'); }
       });
       decoder.configure({codec:'avc1.64001f',optimizeForLatency:true});
@@ -168,7 +183,11 @@
           const size=header.getUint32(0), id=header.getUint32(4), key=header.getUint8(8);
           if (!size || size>1024*1024) throw Error();
           if (buffer.length<9+size) break;
-          if (decoder.decodeQueueSize>4) sync=false;
+          if (key===2) {
+            const data=JSON.parse(text.decode(buffer.subarray(9,9+size)));
+            overlays.set(id,{data,time:performance.now()});
+            if (overlays.size>8) overlays.delete(overlays.keys().next().value);
+          } else if (decoder.decodeQueueSize>4) sync=false;
           else if (key || sync) {
             sync=true;
             decoder.decode(new EncodedVideoChunk({type:key?'key':'delta', timestamp:id,data:buffer.subarray(9,9+size)}));
@@ -302,15 +321,15 @@
       const now=performance.now();
       if (lastSample!==d.road.frame || !target) {
         previous=now-received<600?target:null;
+        previousReceived=received;
         received=now;
         lastSample=d.road.frame;
         target=d;
-        if (!inset.hidden && inset.clientWidth) split.draw(d,0);
         if (!video) note('');
       }
       if (now-received>500) inset.hidden=true;
       if (video) camera();
-      else if (!raf) raf=requestAnimationFrame(animate);
+      if (!raf && (!video || (!inset.hidden && inset.clientWidth))) raf=requestAnimationFrame(animate);
     }
   };
 })();

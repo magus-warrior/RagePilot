@@ -380,6 +380,7 @@ Device *device();
 
 void ui_update_params(UIState *s);
 int get_path_length_idx(const cereal::XYZTData::Reader &line, const float path_height);
+bool calib_frame_to_full_frame(const UIState *s, float in_x, float in_y, float in_z, QPointF *out);
 void update_model(UIState *s,
                   const cereal::ModelDataV2::Reader &model,
                   const cereal::UiPlan::Reader &plan);

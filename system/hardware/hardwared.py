@@ -112,6 +112,7 @@ def hw_state_thread(end_event, hw_queue):
 
   modem_version = None
   modem_nv = None
+  host_modem = TICI and HARDWARE.host_modem
   modem_configured = False
   modem_restarted = False
   modem_missing_count = 0
@@ -122,11 +123,11 @@ def hw_state_thread(end_event, hw_queue):
       try:
         network_type = HARDWARE.get_network_type()
         modem_temps = HARDWARE.get_modem_temperatures()
-        if len(modem_temps) == 0 and prev_hw_state is not None:
+        if not host_modem and len(modem_temps) == 0 and prev_hw_state is not None:
           modem_temps = prev_hw_state.modem_temps
 
         # Log modem version once
-        if AGNOS and ((modem_version is None) or (modem_nv is None)):
+        if AGNOS and not host_modem and ((modem_version is None) or (modem_nv is None)):
           modem_version = HARDWARE.get_modem_version()
           modem_nv = HARDWARE.get_modem_nv()
 
@@ -161,7 +162,7 @@ def hw_state_thread(end_event, hw_queue):
           pass
 
         # TODO: remove this once the config is in AGNOS
-        if not modem_configured and len(HARDWARE.get_sim_info().get('sim_id', '')) > 0:
+        if not host_modem and not modem_configured and len(HARDWARE.get_sim_info().get('sim_id', '')) > 0:
           cloudlog.warning("configuring modem")
           HARDWARE.configure_modem()
           modem_configured = True

@@ -247,6 +247,11 @@ class CarState(CarStateBase):
     self.cruise_increased = self.pcm_acc_status == 9
 
     fp_ret.dashboardSpeedLimit = calculate_speed_limit(cp_cam, frogpilot_toggles)
+    if self.CP.carFingerprint == CAR.TOYOTA_CAMRY_TSS2:
+      # Pass through the camera's sign code and source timestamp for the 3D view.
+      rsa = cp_cam.vl["RSA2"]
+      fp_ret.roadSignType = 0 if rsa.get("TSGNGRY3") else int(rsa.get("TSGN3", 0))
+      fp_ret.roadSignMonoTime = cp_cam.ts_nanos["RSA2"].get("TSGN3", 0)
 
     if not self.CP.flags & ToyotaFlags.SECOC.value:
       fp_ret.ecoGear = cp.vl["GEAR_PACKET"]["ECON_ON"] == 1

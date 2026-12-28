@@ -1,0 +1,31 @@
+<dialog id="nav-dialog" aria-labelledby="nav-title">
+  <div class="nav-title"><h2 id="nav-title">Navigation</h2><button id="nav-close">Done</button></div>
+  <section id="nav-current" hidden>
+    <small>DESTINATION</small>
+    <strong id="nav-dest"></strong>
+    <p id="nav-directions"></p>
+    <button id="nav-stop">End route</button>
+  </section>
+  <form id="nav-search">
+    <label for="nav-query">Where to?</label>
+    <div><input id="nav-query" required maxlength="512" placeholder="Address, coordinates or Waze pin" type="search" autocomplete="off"><button>Search</button></div>
+  </form>
+  <section id="nav-pick" hidden>
+    <strong id="nav-choice"></strong>
+    <button id="nav-start">Start route</button>
+  </section>
+  <p id="nav-note" role="status"></p>
+  <div id="nav-results"></div>
+  <div id="nav-saved"></div>
+  <details id="nav-keys">
+    <summary>Mapbox key <span id="nav-config"></span></summary>
+    <p>Test address search and directions with public sample locations.</p>
+    <button id="nav-test">Test connection</button>
+    <form id="nav-key">
+      <label for="nav-token">Set a public key while offroad</label>
+      <div><input id="nav-token" type="password" placeholder="pk.…" maxlength="2048" required autocomplete="off" spellcheck="false" autocapitalize="off"><button>Save key</button></div>
+    </form>
+    <p id="nav-key-note" role="status"></p>
+  </details>
+  <p>Search uses Mapbox and your last location when available. Starting a route sends the current position and destination to Mapbox. Offline streets use © OpenStreetMap contributors.</p>
+</dialog>

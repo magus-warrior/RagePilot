@@ -1,7 +1,11 @@
-{% extends "layout.html" %}
-{% block title %}Vehicle controls{% endblock %}
-{% block main %}
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vehicle controls</title>
 <style>
+  body {background:#080c16;color:white;font:16px system-ui;margin:0}
+  a {color:#69eaff}
+
   .body-controls {max-width:1000px;margin:24px auto;padding:0 16px;text-align:left}
   .body-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
   .body-card {border:1px solid #52605d;border-radius:16px;padding:20px;background:#17221f;color:#eef8f1}
@@ -11,9 +15,9 @@
   .body-controls .stop {background:#b32f36;color:white;font-size:1.2rem;padding:16px 28px;border:0;border-radius:12px;position:sticky;bottom:12px;z-index:2}
   #body-message {white-space:pre-wrap;min-height:3em;padding:12px 0}
   .body-muted {color:#adc5ba;font-size:.9rem}.body-state{min-height:1.8em}
-</style>
+</style></head><body>
 <div class="body-controls">
-  <h1>Vehicle controls</h1>
+  <a href="/">Back to cockpit</a><h1>Vehicle controls</h1>
   <p id="body-vehicle">Connecting to vehicle…</p>
   <p>Use while stopped in Park. Keep every opening clear: these motor commands bypass factory jam protection.</p>
   <label><input id="body-clear" type="checkbox"> Openings are clear for closing and percentage moves.</label>
@@ -23,17 +27,17 @@
   <div class="body-card" style="margin-top:16px">
     <h2>Window groups</h2>
     <select id="body-group"><option value="all">All four</option><option value="front">Front pair</option><option value="rear">Rear pair</option></select>
-    <button class="move" onclick="bodyCommand(document.getElementById('body-group').value,'down')">Open</button>
-    <button class="move closing" onclick="bodyCommand(document.getElementById('body-group').value,'up')">Close</button>
+    <button disabled class="move" onclick="bodyCommand(document.getElementById('body-group').value,'down')">Open</button>
+    <button disabled class="move closing" onclick="bodyCommand(document.getElementById('body-group').value,'up')">Close</button>
   </div>
   <div class="body-card" style="margin-top:16px">
     <h2>Moonroof</h2><p id="roof-state">Reading roof status…</p>
     <div id="roof-controls">
-      <button class="move closing" onclick="bodyCommand('moonroof','slide_open')">Slide open</button>
-      <button class="move closing" onclick="bodyCommand('moonroof','slide_open',null,.4)">Open step</button>
-      <button class="move closing" onclick="bodyCommand('moonroof','close_slide')">Close slide</button>
-      <button class="move closing" onclick="bodyCommand('moonroof','tilt_up')">Tilt up</button>
-      <button class="move closing" onclick="bodyCommand('moonroof','tilt_down')">Lower tilt</button>
+      <button disabled class="move closing" onclick="bodyCommand('moonroof','slide_open')">Slide open</button>
+      <button disabled class="move closing" onclick="bodyCommand('moonroof','slide_open',null,.4)">Open step</button>
+      <button disabled class="move closing" onclick="bodyCommand('moonroof','close_slide')">Close slide</button>
+      <button disabled class="move closing" onclick="bodyCommand('moonroof','tilt_up')">Tilt up</button>
+      <button disabled class="move closing" onclick="bodyCommand('moonroof','tilt_down')">Lower tilt</button>
     </div>
     <p class="body-muted" id="roof-note">Slide and tilt directions are verified. Close slide after sliding open; Lower tilt after tilting up. Close/lower stops on the closed-state signal. Intermediate roof position is not measured.</p>
   </div>
@@ -49,11 +53,11 @@ const bodyMessage = document.getElementById('body-message');
 for (const [name,label] of Object.entries(bodyWindows)) {
   const card=document.createElement('div');card.className='body-card';
   card.innerHTML=`<h2>${label}</h2><p class="body-state" id="state-${name}">Unknown</p>
-    <button class="move" onclick="bodyCommand('${name}','down')">Open</button>
-    <button class="move closing" onclick="bodyCommand('${name}','up')">Close</button><br>
-    <button class="move" onclick="bodyCommand('${name}','down',null,.35)">↓ Step</button>
-    <button class="move closing" onclick="bodyCommand('${name}','up',null,.35)">↑ Step</button><br>
-    ${[0,25,50,75,100].map(p=>`<button class="move closing" onclick="bodyCommand('${name}','position',${p})">${p}%</button>`).join('')}`;
+    <button disabled class="move" onclick="bodyCommand('${name}','down')">Open</button>
+    <button disabled class="move closing" onclick="bodyCommand('${name}','up')">Close</button><br>
+    <button disabled class="move" onclick="bodyCommand('${name}','down',null,.35)">↓ Step</button>
+    <button disabled class="move closing" onclick="bodyCommand('${name}','up',null,.35)">↑ Step</button><br>
+    ${[0,25,50,75,100].map(p=>`<button disabled class="move closing" onclick="bodyCommand('${name}','position',${p})">${p}%</button>`).join('')}`;
   document.getElementById('body-cards').appendChild(card);
 }
 async function bodyAPI(path,data) {
@@ -71,7 +75,8 @@ function bodyButtons(){
 }
 document.getElementById('body-clear').addEventListener('change',bodyButtons);
 async function bodyCommand(window,action,percent=null,duration=null){
-  if(bodyPending)return;
+  bodyButtons();
+  if(bodyPending || !bodyStatus?.vehicle?.fresh || bodyStatus.vehicle.gear!=='park')return;
   bodyPending=true;bodyButtons();bodyMessage.textContent='Sending command…';
   const command={window,action};if(percent!==null)command.open_percent=percent;if(duration!==null)command.duration_s=duration;
   try{
@@ -105,4 +110,4 @@ async function bodyRefresh(){
 }
 bodyButtons();bodyRefresh();setInterval(bodyRefresh,600);
 </script>
-{% endblock %}
+</body></html>

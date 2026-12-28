@@ -88,6 +88,10 @@ class FrogPilotVCruise:
       self.slc.update(frogpilotCarState.dashboardSpeedLimit if dashboard_limit_valid else 0., controlsState.enabled,
                       frogpilotNavigation.navigationSpeedLimit if navigation_sample_fresh else 0.,
                       v_cruise_cluster, v_ego, frogpilot_toggles, gps_position)
+    else:
+      self.slc.review.clear()
+      self.slc.speed_limit_changed = False
+      self.slc.review_target = self.slc.accepted_limit = None
 
     native = getattr(self.frogpilot_planner, 'starpilot_controls', None)
     if native is not None:
@@ -99,6 +103,7 @@ class FrogPilotVCruise:
       self.override_force_stop_timer = controller.override_force_stop_timer
       self.force_stop_timer = controller.force_stop_timer
       self.slc_target, self.slc_offset = controller.slc_target, controller.slc_offset
+      self.speed_limit_timer = self.speed_limit_timer + DT_MDL if self.slc.speed_limit_changed else 0.
       self.overridden_speed = controller.slc.overridden_speed
       self.override_slc = self.overridden_speed > 0.0
       self.vtsc_target = controller.csc_target
@@ -165,7 +170,10 @@ class FrogPilotVCruise:
       desired_slc_target = self.slc.desired_speed_limit
 
       old_target = self.slc_target
-      if self.slc.source == "None":
+      if self.slc.review_target is not None:
+        self.slc_target = self.slc.review_target[0]
+        self.speed_limit_timer = self.speed_limit_timer + DT_MDL if self.slc.speed_limit_changed else 0.
+      elif self.slc.source == "None":
         self.slc_target = desired_slc_target
         self.speed_limit_timer = 0
       elif self.slc.speed_limit_changed:

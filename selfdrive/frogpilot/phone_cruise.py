@@ -40,11 +40,18 @@ class PhoneCruise:
     current = helper.v_cruise_kph
     # Invalidate the displayed choices on any driver input, new zone or
     # interruption, even if MAX returns to the same number before submission.
-    snapshot = (current, sign, cs.cruiseState.speed)
+    automatic = toyota_sign_controls_max(helper.CP, toggles)
+    stock = cs.cruiseState.speed * CV.MS_TO_KPH
+    manual = (not toggles.speed_limit_controller and helper.CP.carName == 'toyota' and helper.CP.pcmCruise
+              and helper.CP.openpilotLongitudinalControl and current <= stock <= V_CRUISE_MAX
+              and helper.pcm_limit_max_kph is None)
+    if manual:
+      sign = None
+    snapshot = (current, sign, cs.cruiseState.speed, automatic)
     if (not active or not cs.canValid or not cs.cruiseState.available or not cs.cruiseState.enabled
         or cs.cruiseState.standstill or cs.standstill or not math.isfinite(cs.vEgo) or cs.vEgo < 2 or cs.gasPressed or cs.brakePressed
-        or cs.buttonEvents or any(helper.button_timers.values()) or not toyota_sign_controls_max(helper.CP, toggles)
-        or not V_CRUISE_MIN <= current <= V_CRUISE_MAX or helper.pcm_limit_max_kph != current
+        or cs.buttonEvents or any(helper.button_timers.values()) or not (automatic or manual)
+        or not V_CRUISE_MIN <= current <= V_CRUISE_MAX or (automatic and helper.pcm_limit_max_kph != current)
         or snapshot != self.previous):
       self.ticket = 0
       self.ready_at = now + 1.
@@ -60,7 +67,8 @@ class PhoneCruise:
       if now >= self.ready_at:
         step = 5 * CV.MPH_TO_KPH + .1
         low = max(V_CRUISE_MIN, current - step)
-        high = min(V_CRUISE_MAX, current + step, max(current, sign[1]) if sign else current)
+        ceiling = stock if manual else (max(current, sign[1]) if sign else current)
+        high = min(V_CRUISE_MAX, current + step, ceiling)
         if ticket == 0 and target == 0:
           self.ticket = time.monotonic_ns()
           self.expires = now + WINDOW
@@ -68,9 +76,11 @@ class PhoneCruise:
         elif ticket == self.ticket and ticket and now < self.expires and low <= target <= high:
           self.ticket = 0
           self.ready_at = now + 1.
-          # Same state as a completed wheel adjustment. The next wheel
-          # press or accepted sign works normally, without a phone override.
-          helper.v_cruise_kph = helper.v_cruise_cluster_kph = helper.pcm_limit_max_kph = target
+          helper.v_cruise_kph = helper.v_cruise_cluster_kph = target
+          if manual:
+            helper.manual_max_kph = target
+          else:
+            helper.pcm_limit_max_kph = target
           result = (ticket, target, 0., 0.)
       self.channel.sendto(REPLY.pack(*result), peer)
     except (OSError, struct.error):

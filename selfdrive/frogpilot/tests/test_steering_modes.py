@@ -495,3 +495,21 @@ def test_main_off_defers_until_released(monkeypatch, block):
   output.toadPilotHighTorqueTargetCan = -15 if block == 'target' else 0
   c._apply_camry_steering_mode(cs, cc)
   assert c.LaC.mode == 'apex' and c.requested_steering_mode == 'pulse'
+
+
+@pytest.mark.parametrize('side', [-1., 1.])
+def test_apex_rate_feedback_when_filtered_position_lags(side):
+  from types import SimpleNamespace
+  ref = LaneMidpointController()
+  ref.speed, ref.weight, ref.active = 30., 1., True
+  ref.offset, ref.estimate = side*.10, side*.04
+  ref.drift, ref.rate_error = side*.09, side*.035
+  ref.frames.extend((i, SimpleNamespace(confidence=.98, max_line_std=.05), 0.) for i in range(8))
+  rate, trim = ref._motion_correction(0.)
+  assert 0. < side*rate <= .65*abs(ref.rate_error)
+  assert trim == 0.
+  ref.frames[-1][1].confidence = .6
+  assert ref._motion_correction(0.) == (0., 0.)
+  ref.frames[-1][1].confidence = .98
+  ref.drift *= -1.
+  assert ref._motion_correction(0.) == (0., 0.)

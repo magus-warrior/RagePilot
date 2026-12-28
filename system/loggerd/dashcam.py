@@ -36,13 +36,16 @@ def prune(root, entries, incoming=0):
   while entries and (total > limit or shutil.disk_usage(root).free < RESERVE):
     old = entries.pop(0)
     total -= old['frames']
-    for suffix in ('.idx', '.hevc', '.sent'):
+    for suffix in ('.idx', '.hevc', '.sent', '.scene', '.split.mp4', '.stack.mp4'):
       (root/(old['id'] + suffix)).unlink(missing_ok=True)
   return shutil.disk_usage(root).free >= RESERVE
 
 
 class Recorder:
-  def __init__(self, root):
+  def __init__(self, root, read_health=None):
+    self.read_health = read_health
+    self.scene = None
+    self.last_model_frame = None
     self.root = root
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     self.entries = segments(root)
@@ -66,7 +69,43 @@ class Recorder:
     self.info.update(size=self.file.tell(), closed=closed)
     save(self.root/(self.info['id']+'.idx'), self.info)
 
+  def capture_scene(self, idx):
+    # Attach the already-computed cockpit to the matching camera frame.
+    # The two buses can arrive out of order, especially around keyframes.
+    if self.read_health is None or self.info['frames'] % 4:
+      return
+    try:
+      health = json.loads(self.read_health() or b'{}')
+      if not (health.get('recording') and health.get('recording_enabled') and health.get('onroad')
+              and 0 <= time.time() - health['published_at_unix'] <= .5):
+        return
+      data = health['cockpit']
+      frame = data['road']['frame']
+      delta = idx.frameId - frame
+      offset = self.info['frames'] - 1 - delta
+      if abs(delta) > 12 or offset < 0 or (self.last_model_frame is not None and frame <= self.last_model_frame):
+        return
+      data['model'] = health.get('model')
+      data['style'] = health.get('screen_style')
+      line = json.dumps([self.run, offset, data], separators=(',', ':'), allow_nan=False)
+      if len(line) > 8192:
+        return
+      if self.scene is None:
+        path = self.root/(self.info['id']+'.scene')
+        self.scene = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w')
+      self.scene.write(line+'\n')
+      self.last_model_frame = frame
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+      # Missing model data must never interrupt video recording.
+      return
+
   def close(self):
+    if self.scene:
+      try:
+        self.scene.close()
+      except OSError:
+        pass
+      self.scene = None
     if self.file:
       try:
         self.publish(True)
@@ -80,6 +119,7 @@ class Recorder:
     if self.last is not None and idx.encodeId != self.last + 1:
       self.close()
       self.run = secrets.token_hex(6)
+      self.last_model_frame = None
     self.last = idx.encodeId
     key = bool(idx.flags & 8)
     if key:
@@ -102,6 +142,7 @@ class Recorder:
       self.file.write(self.header)
     self.file.write(packet.data)
     s['frames'] += 1
+    self.capture_scene(idx)
     if s['frames'] % FPS == 0:
       self.publish()
 
@@ -111,7 +152,9 @@ def main():
   import msgq
   os.nice(10)
   sock = msgq.sub_sock('roadEncodeData')
-  recorder = Recorder(ROOT)
+  from openpilot.common.params import Params
+  memory = Params('/dev/shm/params')
+  recorder = Recorder(ROOT, lambda: memory.get('ToadPilotHealth'))
   try:
     while True:
       raw = sock.receive()

@@ -5,6 +5,7 @@
   let session=0, timer, unit, proposed;
   const message=text=>{el('state').textContent=text;};
   function show(...ids) {
+    if (ids.length && !ids.includes('manual') && !ids.includes('secure') && !ids.includes('back')) ids.push('back');
     for (const child of dialog.querySelector('.actions').children) child.hidden=!ids.includes(child.id.slice(4));
   }
   function presets(values, choose) {
@@ -21,8 +22,60 @@
       group.append(b);
     }
   }
+  const screenless=document.body.hasAttribute('data-screenless');
+  const actions=dialog.querySelector('.actions');
+  function action(id,label,handler) {
+    const button=document.createElement('button');
+    button.id='max-'+id;
+    button.textContent=label;
+    button.onclick=handler;
+    button.hidden=true;
+    actions.append(button);
+    return button;
+  }
+  action('manual','Set cruise',()=>{proposed=null;run({action:'choices'});});
+  action('back','Back',menu);
+  const controller=action('controller','Speed Limit Controller',()=>controllerState());
+  async function controllerState(change) {
+    const id=++session;
+    clearTimeout(timer);
+    show();
+    message(change===undefined?'Checking Speed Limit Controller…':'Saving preference…');
+    try {
+      const response=await fetch('/ragepilot/controls',{cache:'no-store',redirect:'error',
+        ...(change===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({speed_limit_controller:change})})});
+      const state=await response.json();
+      if (id!==session || !dialog.open) return;
+      if (!response.ok) throw Error(state.error);
+      const saved=state.values.speed_limit_controller, queued=state.queued?.speed_limit_controller;
+      if (typeof saved!=='boolean') throw Error('Preference unavailable.');
+      const next=!(queued??saved);
+      const writable=state.writable || state.staging;
+      const status='Speed Limit Controller is saved '+(saved?'on':'off')+'. ';
+      message(status+(queued!==undefined?'Queued '+(queued?'on':'off')+' for offroad for up to 10 minutes.':
+        writable?(state.writable?'Uses saved speed offsets.':'Changes queue for offroad for up to 10 minutes.'):
+        state.notice || 'Change this setting offroad'+(screenless?' or queue it with cruise MAIN off.':'.')));
+      controller.textContent=queued!==undefined?'Cancel queued change':(state.writable?'Turn ':'Queue ')+(next?'on':'off')+' Speed Limit Controller';
+      controller.onclick=()=>{if (id===session && dialog.open && !document.hidden) controllerState(next);};
+      show(...(writable?['controller']:[]),'back');
+    } catch(e) {
+      if (id!==session) return;
+      message(e.message || 'Could not verify the preference.');
+      show('back');
+    }
+  }
+  function menu() {
+    session++;
+    clearTimeout(timer);
+    proposed=null;
+    controller.textContent='Speed Limit Controller';
+    controller.onclick=()=>controllerState();
+    message('Choose a speed option.');
+    show('controller','manual');
+  }
   async function send(body) {
-    const response=await fetch('/ragepilot/cruise',{method:'POST',cache:'no-store',
+    const response=await fetch('/ragepilot/cruise',{method:'POST',cache:'no-store',redirect:'error',
       headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
     const data=await response.json();
     if (!response.ok) throw Error(data.error);
@@ -38,7 +91,8 @@
     catch (e) {
       if (id!==session) return;
       message(e.message || 'Status unknown. Check MAX on the device.');
-      show('refresh');return;
+      show('refresh');
+      return;
     }
     if (id!==session) return;
     if (data.code || data.waiting) {
@@ -51,8 +105,8 @@
       message('MAX set to '+body.speed+' '+body.unit+'.');
       show('refresh');
     } else if (!data.available) {
-      message('Paired. Speed selection requires active Camry cruise, Speed Limit Controller and steady driving data.');
-      show('refresh','forget');
+      message('Paired. Speed selection requires active Camry cruise and steady driving data.');
+      show('refresh',screenless?'back':'forget');
     } else {
       const factor=unit==='mph'?1.609344:1;
       const current=Math.round(data.current/factor);
@@ -71,7 +125,7 @@
       const options=Array.from(speed.options).slice(1).map(o=>Number(o.value));
       const quick=options.filter(n=>n%5===0 || Math.abs(current-n)===1);
       presets(quick.length?quick:options,n=>{speed.value=String(n);speed.onchange();});
-      show('presets','speed','set','forget');
+      show('presets','speed','set',screenless?'back':'forget');
       const expire=()=>{show('refresh');message('Selection expired. Refresh for current choices.');};
       const remaining=8000-(performance.now()-started);
       if (remaining<=0) return expire();
@@ -82,6 +136,17 @@
       };
     }
   }
+  for (const target of document.querySelectorAll('.readout,.hud-speed')) {
+    target.style.pointerEvents='auto';
+    target.style.cursor='pointer';
+    target.setAttribute('role','button');
+    target.setAttribute('aria-label','Speed controls');
+    target.tabIndex=0;
+    target.onclick=()=>document.getElementById('cruise-tile').click();
+    target.onkeydown=e=>{
+      if (e.key==='Enter' || e.key===' ') {e.preventDefault();target.click();}
+    };
+  }
   dialog.onclose=()=>{session++;clearTimeout(timer);};
   el('close').onclick=()=>dialog.close();
   el('pair').onclick=()=>run({action:'pair'});
@@ -91,20 +156,14 @@
   window.openCruise=(units,requested)=>{
     unit=units;proposed=requested;
     dialog.showModal();
-    if (document.body.hasAttribute('data-screenless')) {
-      const preview=n=>message((n?n+' '+unit+' · ':'')+'Dashcam mode. Cruise unchanged.');
-      presets(unit==='mph'?[35,45,50,55,60,65,70,75]:[30,50,60,80,90,100,110,120],preview);
-      preview(requested);
-      el('help').textContent='Preview only. No speed is sent or saved for later.';
-      el('controls').onclick=()=>{dialog.close();document.getElementById('hal-close')?.click();location.hash='controls';};
-      show('presets','controls');
-      return;
-    }
+    el('title').textContent='Speed controls';
+
     if (location.protocol!=='https:' || location.port!=='8443') {
       message('Open the trusted cockpit, then tap Cruise to pair or set MAX.');
       el('secure').href='https://'+location.hostname+':8443/';
       show('secure');return;
     }
+    if (!requested) return menu();
     run({action:'choices'});
   };
 })();

@@ -48,6 +48,9 @@ class DesireHelper:
 
     # FrogPilot variables
     self.lane_change_completed = False
+    self.repeat_pending = False
+    self.steering_released = 0.
+    self.prev_pressed = False
 
     self.lane_change_wait_timer = 0
 
@@ -62,43 +65,50 @@ class DesireHelper:
       desired_lane = frogpilotPlan.laneWidthLeft if carstate.leftBlinker else frogpilotPlan.laneWidthRight
       lane_available = desired_lane >= frogpilot_toggles.lane_detection_width
 
+    direction = LaneChangeDirection.left if carstate.leftBlinker else LaneChangeDirection.right
+    blindspot = carstate.leftBlindspot if carstate.leftBlinker else carstate.rightBlindspot
+    nudge = carstate.steeringPressed and (carstate.steeringTorque > 0 if carstate.leftBlinker else carstate.steeringTorque < 0)
+    fresh_nudge = nudge and not self.prev_pressed
+    self.prev_pressed = carstate.steeringPressed
+    if not one_blinker or not lateral_active:
+      self.repeat_pending = False
+
     if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
     else:
-      # LaneChangeState.off
-      if self.lane_change_state == LaneChangeState.off and one_blinker and not self.prev_one_blinker and not below_lane_change_speed:
+      # Set the side on the signal edge so a simultaneous nudge isn't lost.
+      new_signal = one_blinker and not self.prev_one_blinker
+      if self.lane_change_state == LaneChangeState.off and new_signal and not below_lane_change_speed:
         self.lane_change_state = LaneChangeState.preLaneChange
+        self.lane_change_direction = direction
         self.lane_change_ll_prob = 1.0
         self.lane_change_wait_timer = 0.0
+        self.repeat_pending = False
 
-      # LaneChangeState.preLaneChange
-      elif self.lane_change_state == LaneChangeState.preLaneChange:
-        self.lane_change_wait_timer += DT_MDL
-
-        # Set lane change direction
-        self.lane_change_direction = LaneChangeDirection.left if \
-          carstate.leftBlinker else LaneChangeDirection.right
-
-        torque_applied = carstate.steeringPressed and \
-                         ((carstate.steeringTorque > 0 and self.lane_change_direction == LaneChangeDirection.left) or
-                          (carstate.steeringTorque < 0 and self.lane_change_direction == LaneChangeDirection.right))
-
-        if torque_applied:
-          self.lane_change_wait_timer = frogpilot_toggles.lane_change_delay
-
-        torque_applied |= frogpilot_toggles.nudgeless and lane_available and self.lane_change_wait_timer >= frogpilot_toggles.lane_change_delay
-
-        blindspot_detected = ((carstate.leftBlindspot and self.lane_change_direction == LaneChangeDirection.left) or
-                              (carstate.rightBlindspot and self.lane_change_direction == LaneChangeDirection.right))
-
-        if not one_blinker or below_lane_change_speed or self.lane_change_completed:
+      if self.lane_change_state == LaneChangeState.preLaneChange:
+        if not one_blinker or below_lane_change_speed or self.lane_change_completed or direction != self.lane_change_direction:
           self.lane_change_state = LaneChangeState.off
           self.lane_change_direction = LaneChangeDirection.none
-        elif torque_applied and not blindspot_detected:
-          self.lane_change_state = LaneChangeState.laneChangeStarting
-          self.lane_change_completed = frogpilot_toggles.one_lane_change
-          self.lane_change_wait_timer = 0.0
+          self.repeat_pending = False
+        else:
+          if not new_signal:
+            self.lane_change_wait_timer += DT_MDL
+          # Never let the previous nudge carry across a blind spot or a lane.
+          # Count neutral time during finishing, but never queue a nudge.
+          if self.repeat_pending:
+            manual = fresh_nudge and self.steering_released >= .15 and lane_available
+            self.steering_released = 0. if carstate.steeringPressed else self.steering_released + DT_MDL
+          else:
+            manual = fresh_nudge
+          automatic = (not self.repeat_pending and not new_signal and frogpilot_toggles.nudgeless and
+                       lane_available and self.lane_change_wait_timer >= frogpilot_toggles.lane_change_delay)
+          if not blindspot and (manual or automatic):
+            self.lane_change_state = LaneChangeState.laneChangeStarting
+            self.lane_change_completed = frogpilot_toggles.one_lane_change
+            self.lane_change_wait_timer = 0.0
+            self.steering_released = 0.
+            self.repeat_pending = False
 
       # LaneChangeState.laneChangeStarting
       elif self.lane_change_state == LaneChangeState.laneChangeStarting:
@@ -111,14 +121,18 @@ class DesireHelper:
 
       # LaneChangeState.laneChangeFinishing
       elif self.lane_change_state == LaneChangeState.laneChangeFinishing:
+        self.steering_released = 0. if carstate.steeringPressed else self.steering_released + DT_MDL
         # fade in laneline over 1s
         self.lane_change_ll_prob = min(self.lane_change_ll_prob + DT_MDL, 1.0)
 
         if self.lane_change_ll_prob > 0.99:
-          self.lane_change_direction = LaneChangeDirection.none
-          if one_blinker:
+          if (one_blinker and not below_lane_change_speed and direction == self.lane_change_direction and
+              not self.lane_change_completed and not frogpilot_toggles.one_lane_change):
             self.lane_change_state = LaneChangeState.preLaneChange
+            self.lane_change_wait_timer = 0.
+            self.repeat_pending = True
           else:
+            self.lane_change_direction = LaneChangeDirection.none
             self.lane_change_state = LaneChangeState.off
 
     if self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange):

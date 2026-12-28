@@ -1,0 +1,42 @@
+--- a/system/camerad/cameras/camera_qcom2.cc
++++ b/system/camerad/cameras/camera_qcom2.cc
+@@ -1,6 +1,7 @@
+ #include "system/camerad/cameras/camera_qcom2.h"
+ 
+ #include <poll.h>
++#include <unistd.h>
+ #include <sys/ioctl.h>
+ 
+ #include <algorithm>
+@@ -488,8 +489,10 @@
+   };
+ 
+   // Try different sensors one by one until it success.
+-  if (!init_sensor_lambda(new AR0231) &&
+-      !init_sensor_lambda(new OX03C10) &&
++  // The Lite road camera is normally OX03C10. Retain all fallback probes.
++  bool lite_road = camera_num == 1 && access("/data/ragepilot-lite", F_OK) == 0;
++  if (!(lite_road ? init_sensor_lambda(new OX03C10) : init_sensor_lambda(new AR0231)) &&
++      !(lite_road ? init_sensor_lambda(new AR0231) : init_sensor_lambda(new OX03C10)) &&
+       !init_sensor_lambda(new OS04C10)) {
+     LOGE("** sensor %d FAILED bringup, disabling", camera_num);
+     enabled = false;
+@@ -508,6 +511,7 @@
+   auto sensor_dev_handle_ = device_acquire(sensor_fd, session_handle, nullptr);
+   assert(sensor_dev_handle_);
+   sensor_dev_handle = *sensor_dev_handle_;
++  sensor_acquired = true;
+   LOGD("acquire sensor dev");
+ 
+   LOG("-- Configuring sensor");
+@@ -699,6 +703,10 @@
+ }
+ 
+ void CameraState::camera_close() {
++  // Skip disabled and unprobed slots. A later I2C failure can clear enabled
++  // on a successfully acquired sensor, which still needs releasing.
++  if (!sensor_acquired) return;
++  sensor_acquired = false;
+   // stop devices
+   LOG("-- Stop devices %d", camera_num);
+ 

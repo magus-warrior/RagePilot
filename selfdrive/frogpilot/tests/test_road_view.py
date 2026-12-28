@@ -189,7 +189,7 @@ def test_live_display_is_independent_of_recording_and_drops_stale_sources():
 
   sm = Messages(modelV2=model, liveCalibration=NS(calStatus='calibrated', rpyCalib=[0,0,0], height=[1.3]),
                 frogpilotCarState=NS(dashboardSpeedLimit=22.35), carControl=NS(latActive=False,longActive=False),
-                controlsState=NS(vCruise=90))
+                controlsState=NS(vCruise=90, experimentalMode=False), liveLocationKalman=NS(gpsOK=True))
   sm.alive = sm.valid = dict.fromkeys(sm, True)
   sm.logMonoTime = dict.fromkeys(sm, 10_000_000_000)
   d = live_cockpit(sm, 10.1, cs)
@@ -249,7 +249,7 @@ def test_approved_phone_cruise_off_settings(tmp_path, monkeypatch):
   fleet = Mock()
   fleet.get_ragepilot_models.side_effect = lambda: dict(models=[dict(id='one', installed=True), dict(id='two', installed=True)],
                                                        randomizer=False, selected='one', environment='private')
-  fleet.cockpit_controls.side_effect = lambda *a: dict(values=dict(speed_limit_controller=False,telemetry=True))
+  fleet.cockpit_controls.side_effect = lambda *a, device=False: dict(values=dict(speed_limit_controller=False,telemetry=True))
   offroad, quiet = False, True
   phone = sc.PhoneSettings(fleet, lambda:offroad, lambda:quiet, tmp_path)
   address = '192.168.4.3'
@@ -270,6 +270,16 @@ def test_approved_phone_cruise_off_settings(tmp_path, monkeypatch):
   claim = post(auth, {})
   assert claim.json['paired'] and 'HttpOnly' in claim.headers['Set-Cookie'] and not phone.grant.exists()
   assert not post(auth, {}, browser=app.test_client()).json['paired']
+  other = app.test_client()
+  def reopen(path):
+    return other.get(path, base_url=base, environ_overrides={'ragepilot.wifi':True,'REMOTE_ADDR':'192.168.4.99'})
+  assert reopen(sc.MODELS).json['recognized'] and not reopen(sc.MODELS).json['model_reboot']
+  assert not reopen(sc.CONTROLS).json['staging']
+  assert post(sc.CONTROLS, {'speed_limit_controller':True}, browser=other).status_code == 403
+  assert post('/ragepilot/cruise', {'action':'choices'}, browser=other).status_code == 403
+  monkeypatch.setattr(sc, 'neighbor', lambda ip: 'bb')
+  assert reopen(sc.MODELS).status_code == 403
+  monkeypatch.setattr(sc, 'neighbor', lambda ip: 'aa')
   assert post(sc.CONTROLS, {'telemetry':False}).status_code == 409
   assert post(sc.CONTROLS, {'speed_limit_controller':1}).status_code == 409
   assert post(sc.MODELS, {'model':'two'}, 'https://other').status_code == 403
@@ -296,4 +306,4 @@ def test_approved_phone_cruise_off_settings(tmp_path, monkeypatch):
   fleet.cockpit_controls.assert_called_with({'speed_limit_controller':True})
   assert phone.pending is None
   assert post(sc.CONTROLS, {'telemetry':False}).status_code == 200
-  fleet.cockpit_controls.assert_called_with({'telemetry':False})
+  fleet.cockpit_controls.assert_called_with({'telemetry':False}, device=True)

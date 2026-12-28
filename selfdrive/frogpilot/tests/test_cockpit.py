@@ -78,3 +78,44 @@ def test_posted_speed_offsets():
     saved.values.update(IsOffroad=False, IsOnroad=True)
     assert save('offset_km/h_1', 2).status_code == 400
     assert update.call_count == 2
+
+
+def test_apex_requires_live_lane_reference():
+  status = dict(mode='apex', reference='midpoint', confirmed=True, age_s=.15, lane_reference=dict(active=True))
+  def active(lat=True, **changes):
+    return cockpit_snapshot(dict(lat_active=lat, recovery={**status, **changes}))['apex_active']
+  assert active()
+  assert not active(False)
+  assert not active(mode='pulse')
+  assert not active(reference='model')
+  assert not active(confirmed=False)
+  assert not active(lane_reference={'active': False})
+  assert not active(lane_reference=None)
+  for age in (None, -.01, .5, float('nan')):
+    assert not active(age_s=age)
+
+
+def test_phone_uses_current_steering_and_expires_cached_health():
+  import json
+  from openpilot.selfdrive.frogpilot.diagnostics import HEALTH_KEY
+  health = dict(published_at_unix=100., onroad=True, cockpit=dict(lateral=True, apex_active=False))
+  steering = dict(published_at_unix=100.1, path_recovery_state='tracking', centering_mode='apex',
+                  centering_reference='midpoint', path_recovery_confirmed=True, lane_reference_active=True,
+                  lane_reference_weight=.05, path_recovery_curvature_delta=.0001)
+  mem = MemoryParams({HEALTH_KEY: json.dumps(health)})
+  with patch.object(helpers, 'params_memory', mem), patch('time.time', return_value=100.2) as clock:
+    client = app.test_client()
+    def read():
+      mem.values['ToadPilotSteeringStatus'] = json.dumps(steering)
+      return client.get('/ragepilot/health').json['cockpit']
+    assert read()['apex_weight'] == .05
+    steering.update(lane_reference_active=False)
+    assert not read()['apex_active']
+    steering.update(lane_reference_active=True, lane_reference_weight=1.)
+    assert read()['apex_active']
+    clock.return_value = 100.51
+    assert read() is None
+    health['published_at_unix'] = 100.6
+    mem.values[HEALTH_KEY] = json.dumps(health)
+    clock.return_value = 100.7
+    assert not read()['apex_active']

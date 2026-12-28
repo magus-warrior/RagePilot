@@ -43,7 +43,7 @@ def test_park_start_stop_with_real_process_predicates():
                       persist_ragepilot_torque_last_route=Mock(), persist_ragepilot_stop_go_last_route=Mock()), \
        patch.multiple(manager.messaging, SubMaster=Mock(return_value=sm), PubMaster=Mock()), \
        patch.object(screenless, "prepare", return_value=settings), patch.object(screenless, "wait_for_preview") as preview:
-    manager.manager_thread(observer=True)
+    manager.manager_thread(screenless_mode=True)
   assert seen == [set(), set(), set(), {'card','controlsd','camerad','torqued','toad_modeld'}, set()]
   preview.assert_called_once()
   assert [c.args[1] for c in params.put_bool.call_args_list if c.args[0] == "IsOnroad"] == [False, True, False]

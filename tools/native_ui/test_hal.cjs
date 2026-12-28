@@ -181,6 +181,9 @@ async function interruptions() {
   await wait(5);
   assert.equal(status,4);
   const partial=transcript=>active.onresult({results:[{isFinal:false,0:{transcript}}]});
+  assert.equal(active.interimResults,true);
+  partial('check my');
+  assert.equal(el('heard').textContent,'check my');
   partial('Hey Hal open settings');
   assert.ok(![...tasks.values()].some(task=>task.ms===950));
   partial('Hey Hal check memory');
@@ -209,7 +212,7 @@ async function interruptions() {
   say('open settings');
   assert.equal(el('pending').hidden,true);
   assert.match(el('heard').textContent,/open settings/);
-  assert.match(el('reply').textContent,/Hey Hal/);
+  assert.match(el('reply').textContent,/set cruise/);
   say('set cruise to 50');
   assert.equal(status,10);
   el('wake').click();
@@ -287,7 +290,45 @@ async function repeatCommands() {
   assert.equal(active,null);
   dom.window.close();
 }
+async function cockpitVoice(transcript) {
+  const panel=fs.readFileSync(root+'templates/hal_overlay.html','utf8');
+  const {window:w}=new JSDOM('<body data-cruise-units="mph"><button id="hal"></button><aside id="hal-panel" hidden><button id="hal-close"></button>'+panel+'</aside>',
+    {url:'https://phone.test:8443/',runScripts:'outside-only',pretendToBeVisual:true});
+  const el=id=>w.document.getElementById(id);
+  let mic;
+  const requests=[], spoken=[];
+  w.isSecureContext=true;
+  w.Audio=class {pause(){}};
+  w.SpeechRecognition=class {
+    start(){mic=this;this.onstart();this.onaudiostart();}
+    abort(){mic=null;}
+  };
+  w.SpeechRecognition.prototype.processLocally=false;
+  w.SpeechSynthesisUtterance=class {constructor(text){this.text=text;}};
+  w.speechSynthesis={getVoices:()=>[{localService:true,lang:'en-US'}],speak:s=>{spoken.push(s.text);s.onend();}};
+  w.openCruise=(...args)=>requests.push(args);
+  w.eval(js);
+  assert.equal(el('wake-voice').checked,true);
+  el('hal').click();
+  assert.match(el('state').textContent,/Listening/);
+  el('hal').click();
+  assert.equal(mic,null);
+  el('hal').click();
+  const say=isFinal=>mic.onresult({results:[{isFinal,0:{transcript}}]});
+  say(false);
+  assert.equal(el("heard").textContent,transcript);
+  assert.deepEqual(requests,[]);
+  say(true);
+  assert.deepEqual(requests,[['mph',50]]);
+  assert.match(spoken[0],/50 mph.*Set/);
+  assert.equal(mic,null);
+  assert.equal(el('hal-panel').hidden,true);
+  await wait(300);
+  assert.equal(mic,null);
+  w.close();
+}
 async function run() {
+  for (const phrase of ['set cruise to fifty','set speed to 50','set MAX to fifty']) await cockpitVoice(phrase);
   await repeatCommands();
   await interruptions();
   await phoneSpeech(false);
@@ -332,7 +373,12 @@ async function run() {
   await wait(300);
   assert.match(el('reply').textContent,/50 mph.*unchanged/);
   assert.equal(el('pending').hidden,true);
+  const reviews=[];
+  w.openCruise=(...args)=>reviews.push(args);
   say('Hey Hal, set cruise to fifty.');
+  assert.deepEqual(reviews,[['mph',50]]);
+  assert.match(el('reply').textContent,/HTTPS cockpit/);
+  delete w.openCruise;
   assert.match(el('reply').textContent,/50 mph.*unchanged/);
   await wait(300);
   say('Hey Hal set cruise to fifty-five kilometers per hour');

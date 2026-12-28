@@ -873,10 +873,8 @@ def get_ragepilot_state():
 
 
 def get_ragepilot_models():
-  from openpilot.selfdrive.frogpilot.frogpilot_variables import DEFAULT_CLASSIC_MODEL, DEFAULT_CLASSIC_MODEL_NAME, MODELS_PATH
   from openpilot.selfdrive.toad_modeld.artifact import MODELS, installed
-  models = [dict(id=DEFAULT_CLASSIC_MODEL, name=DEFAULT_CLASSIC_MODEL_NAME,
-                 installed=(MODELS_PATH / f'{DEFAULT_CLASSIC_MODEL}.thneed').is_file(), generation='legacy')]
+  models = []
   models.extend(dict(id=key, name=spec['name'].replace(' (ToadPilot)', ''), installed=installed(key),
                      generation=spec['version']) for key, spec in MODELS.items())
   return dict(selected=params.get('Model', encoding='utf-8'), models=models,
@@ -927,7 +925,8 @@ def cockpit_offsets():
           for i, (lower, upper) in enumerate(zip((-1,) + bounds, bounds), 1)}
 
 
-def cockpit_controls(change=None):
+def cockpit_controls(change=None, *, device=False):
+  from openpilot.selfdrive.frogpilot.fleetmanager import device_settings
   # Serialize against the existing settings editor. Never accept a whole
   # browser-side config snapshot that could overwrite unrelated changes.
   with _ragepilot_config_lock:
@@ -951,6 +950,15 @@ def cockpit_controls(change=None):
           raise ValueError('Units changed. Refresh controls.')
         params.put(band['param'], str(value))
         update_frogpilot_toggles()
+      elif device and key in ('takeoff_style', 'pickup'):
+        updated = normalize_ragepilot_config(_driving_fields(change), base=config, partial=True)
+        _require_ragepilot_offroad()
+        write_ragepilot_config(updated, params)
+        update_frogpilot_toggles()
+      elif device and key in device_settings.options(params):
+        _require_ragepilot_offroad()
+        device_settings.write(params, key, value)
+        update_frogpilot_toggles()
       elif key in COCKPIT_FIELDS:
         updated = normalize_ragepilot_config(change, base=config, partial=True)
         _require_ragepilot_offroad()
@@ -962,7 +970,12 @@ def cockpit_controls(change=None):
     values["speed_limit_controller"] = params.get_bool("SpeedLimitController")
     for key, band in offsets.items():
       values[key] = int(float(params.get(band['param']) or 0))
-    return {"values": values, "offsets": offsets, "writable": _get_ragepilot_road_state()["offroad_confirmed"]}
+    if device:
+      values.update(device_settings.read(params), takeoff_style=config.takeoff_style,
+                    pickup=config.pickup_strength if config.modern_longitudinal and config.accel_boost else 'off')
+    return dict(values=values, offsets=offsets, writable=_get_ragepilot_road_state()["offroad_confirmed"],
+                totals=device_settings.totals(), metric=params.get_bool('IsMetric'),
+                boost=parse_start_accel_ramp(params.get(START_ACCEL_RAMP_PARAM)))
 
 
 def tools_driving_settings():
@@ -977,7 +990,7 @@ def update_tools_driving_setting(key, value):
     config[key] = value == "on"
     _save_ragepilot_config(config)
 
-def set_driving_preferences(preferences):
+def _driving_fields(preferences):
   if not preferences or set(preferences) - {"pickup", "matched_lead_prediction", "takeoff_style"}:
     raise ValueError("Choose a driving preference.")
   fields = {}
@@ -991,6 +1004,11 @@ def set_driving_preferences(preferences):
   for key in ("matched_lead_prediction", "takeoff_style"):
     if key in preferences:
       fields[key] = preferences[key]
+  return fields
+
+
+def set_driving_preferences(preferences):
+  fields = _driving_fields(preferences)
   with _ragepilot_config_lock:
     _require_ragepilot_offroad()
     config = normalize_ragepilot_config(fields, base=read_ragepilot_config(params), partial=True)

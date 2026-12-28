@@ -624,7 +624,12 @@ class Controls:
     plan_age = (time.monotonic_ns() - self.sm.logMonoTime['frogpilotPlan']) * 1e-9
     fresh_plan = self.sm.valid['frogpilotPlan'] and self.sm.alive['frogpilotPlan'] and 0 <= plan_age <= 0.5
     posted_target = posted_cruise_target(plan, self.is_metric) if fresh_plan else None
-    self.v_cruise_helper.update_v_cruise(CS, self.enabled, self.is_metric, fresh_plan and plan.speedLimitChanged,
+    # The 25 mph review uses explicit display or spoken responses. Do not
+    # consume the driver's speed buttons while waiting for one.
+    review_25 = (fresh_plan and plan.speedLimitChanged and self.CP.carFingerprint == RAGEPILOT_FINGERPRINT
+                 and self.frogpilot_toggles.speed_limit_controller
+                 and 24.5 < plan.unconfirmedSlcSpeedLimit * CV.MS_TO_MPH < 25.5)
+    self.v_cruise_helper.update_v_cruise(CS, self.enabled, self.is_metric, fresh_plan and plan.speedLimitChanged and not review_25,
                                          self.frogpilot_toggles, posted_target)
 
     # decrement the soft disable timer at every step, as it's reset on
@@ -836,8 +841,11 @@ class Controls:
     cue = lane_status.get('wide_lane_cue')
     # Refresh live side prompts and report changes to the lane tile between
     # heartbeats. Coalesce fast feedback transitions to the display cadence.
-    lane_state = (lane_status.get('centering_condition'), lane_status.get('path_recovery_state'))
-    lane_due = (cue or lane_state != getattr(self, 'last_lane_status', None)) and (
+    # Keep the phone's lane indicator fresh while tracking, and publish the
+    # transition back to model steering even if recovery state is unchanged.
+    tracking = lane_status.get('lane_reference_active') is True
+    lane_state = (lane_status.get('centering_condition'), lane_status.get('path_recovery_state'), tracking)
+    lane_due = (cue or tracking or lane_state != getattr(self, 'last_lane_status', None)) and (
       now_monotonic - self.ragepilot_steering_last_publish_monotonic >= .20)
     if cue != getattr(self, 'last_wide_lane_cue', None):
       self.last_wide_lane_cue = cue
@@ -1143,8 +1151,6 @@ class Controls:
         )
         self._publish_ragepilot_stop_go_status(CS, long_plan.aTarget, actuators.accel, inactive_reason)
 
-      self._publish_ragepilot_steering_status(CS)
-
       if len(long_plan.speeds):
         actuators.speed = long_plan.speeds[-1]
 
@@ -1241,6 +1247,8 @@ class Controls:
                                                                                experimental_mode=self.experimental_mode,
                                                                                ragepilot_longitudinal_stopping=bool(long_plan.shouldStop or self.sm['frogpilotPlan'].forcingStop),
                                                                                ragepilot_centering_status=ragepilot_centering_status)
+      # Publish the lane decision from this control tick.
+      self._publish_ragepilot_steering_status(CS)
     else:
       lac_log = log.ControlsState.LateralDebugState.new_message()
       if self.sm.recv_frame['testJoystick'] > 0:

@@ -42,6 +42,7 @@
   const canStage=(state,h)=>state?.staging && h?.cruise_off && h?.fresh;
   const canSave=(state,h)=>state?.writable && h?.fresh && h.onroad===false;
   const queuedNote='Queued for offroad for up to 10 minutes. Rebooting first cancels.';
+  $('controls-display').onclick=()=>$('road-options').click();
   $('controls-model').onclick=()=>$('model-tile').click();
   $('controls-max').onclick=$('road-max').onclick=$('cruise-tile').onclick=()=>window.openCruise(metric()?'km/h':'mph');
   const plots = [
@@ -73,12 +74,37 @@
       card.querySelector('path').setAttribute('d',points.map((n,j)=>(j?'L':'M')+(300-5*(points.length-j))+' '+(68-66*Math.min(1,Math.max(0,n/limit)))).join(' '));
     });
   }
+  function renderMaxSource(h) {
+    // A transcript or a difference between stock and MAX does not establish ownership.
+    const voice=Boolean(h?.fresh && h.onroad && h.manager && h.started && h.cockpit?.longitudinal &&
+      h.cruise_targets?.source==='voice' && Number.isFinite(h.cruise_targets.max_kph) &&
+      Math.abs(h.cruise_targets.max_kph-h.cockpit.cruise*3.6)<.15);
+    for (const id of ['road-max','cruise-tile']) {
+      const button=$(id);
+      button.classList.toggle('voice-max',voice);
+      if (voice) button.setAttribute('aria-description','Temporary voice MAX');
+      else button.removeAttribute('aria-description');
+    }
+  }
+  let apexExpiry, apexUntil=0;
   function render(h) {
+    renderMaxSource(h);
+    window.showLimitReview?.(h?.fresh && h.onroad && h.manager && h.started && !document.hidden ? h.limit_review : null);
     const ok=!!h?.fresh, d=ok && h.onroad ? h.cockpit : null;
-    const steering = ['apex','pulse','solo'].includes(d?.mode) ? d.mode[0].toUpperCase()+d.mode.slice(1) : 'Lateral';
+    clearTimeout(apexExpiry);
+    const remaining=apexUntil-performance.now();
+    const tracking=d?.lateral && d.mode==='apex' && d.apex_active===true && remaining>0;
+    const acquiring=tracking && Number.isFinite(d.apex_weight) && d.apex_weight<1;
+    const steering=tracking?'Apex':['pulse','solo'].includes(d?.mode)?d.mode[0].toUpperCase()+d.mode.slice(1):'Lateral';
+    const scene=$('road').closest('.scene');
+    scene.dataset.apex=acquiring?'acquiring':tracking?'active':'off';
+    if (tracking) apexExpiry=setTimeout(()=>{
+      scene.dataset.apex='off';
+      if ($('road').textContent.startsWith('Apex ')) set('road','Steering status stale');
+    },remaining);
     $('link').dataset.ok=String(ok);
     set('link',ok?'Connected':h?'Stale data':'Offline');
-    set('road',!ok?'No live data':h.observer?(!h.manager || h.ignition==null?'Waiting for Panda':h.started?'Dashcam · Controls off':h.ignition?'Ignition · Waiting':'Offroad · Web'):h.screenless?'Offroad · Web':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral?steering+' active':'Manual steering');
+    set('road',!ok?'No live data':h.observer?(!h.manager || h.ignition==null?'Waiting for Panda':h.started?'Dashcam · Controls off':h.ignition?'Ignition · Waiting':'Offroad · Web'):h.screenless && !h.manager?'Offroad · Web':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral && d.apex_active===true && remaining<=0?'Steering status stale':acquiring?'Apex '+Math.floor(d.apex_weight*100)+'%':d.lateral?steering+' active':'Manual steering');
     document.body.dataset.cruiseUnits=metric()?'km/h':'mph';
     const parked=ok && h.onroad===false && (!h.observer || (h.manager && h.ignition===false && h.started===false));
     const active=ok && h.onroad && (!h.observer || (h.manager && h.ignition===true && h.started===true));
@@ -94,8 +120,8 @@
     set('accel',fmt(d?.accel,' m/s²',1));
     updateModel(); recommend(); set('temp',ok?fmt(h.max_cpu_temp_c,'°C'):'—');
     set('memory',ok?pct(h.memory_percent):'—'); storage(h);
-    set('record',!ok?'No live data':h.screenless && !h.observer?'Recorder off':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
-    set('assist',!ok?'Waiting for fresh device readings.':h.observer?(h.stopped?.length?'Stopped · '+h.stopped.join(', '):h.alert || (h.started?'Passive · Manual driving':'Passive · Ignition monitor')):h.screenless?'AGNOS '+h.agnos+' · Screenless · Vehicle controls off':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
+    set('record',!ok?'No live data':h.screenless && !h.manager?'Recorder off':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
+    set('assist',!ok?'Waiting for fresh device readings.':h.observer?(h.stopped?.length?'Stopped · '+h.stopped.join(', '):h.alert || (h.started?'Passive · Manual driving':'Passive · Ignition monitor')):h.screenless && !h.manager?'AGNOS '+h.agnos+' · Screenless · Vehicle controls off':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
     graph(ok?h:null);
     if (settings) set('lock',canSave(settings,h)?'Offroad · editable':canStage(settings,h)?'Cruise off · next start':'Read only');
     for (const b of $('switches').querySelectorAll('button')) b.disabled=writing || !(canSave(settings,h) || (canStage(settings,h) && b.dataset.key==='speed_limit_controller'));
@@ -121,6 +147,140 @@
       return read(api+path);
     }
   }
+  // Mirror CarControl.HUDControl.AudibleAlert only while receiving live telemetry.
+  function alertAudio(button) {
+    if (!button) return () => {};
+    let context, previous=0, next=0;
+    const playing=new Set();
+    function stop() {
+      previous=0;
+      for (const tone of playing) tone.stop();
+      playing.clear();
+    }
+    const speaker=$('speaker'), volume=$('alert-volume');
+    const key='ragepilot.alerts.v1';
+    let wanted=false, linked=false, lossTimer;
+    try {
+      const saved=JSON.parse(localStorage.getItem(key));
+      wanted=saved?.enabled===true;
+      if (Number.isInteger(saved?.level)) volume.value=saved.level;
+    } catch {}
+    function save() {
+      try { localStorage.setItem(key,JSON.stringify({enabled:wanted,level:Number(volume.value)})); } catch {}
+    }
+    function status() {
+      const active=context?.state==='running';
+      speaker.textContent=active?'🔊':wanted?'🔈':'🔇';
+      speaker.setAttribute('aria-label',active?'Alert sounds on':wanted?'Tap to resume alert sounds':'Alert sounds off');
+      button.textContent=active?'Mute':wanted?'Resume & test':'Enable & test';
+      button.setAttribute('aria-pressed',String(active));
+      set('audio-status',active?'On · One low chime if live data drops.':wanted?'Audio paused · Tap the speaker to resume.':'Off · Uses this device’s media volume.');
+      set('volume-value',volume.value+'%');
+    }
+    volume.oninput=()=>{save();status();};
+    volume.onchange=()=>{if (context?.state==='running') tone(660,0);};
+    function reset() {
+      clearTimeout(lossTimer);
+      linked=false;
+      stop();
+    }
+    function close() {
+      reset();
+      const old=context;
+      context=null;
+      if (old) {
+        old.onstatechange=null;
+        old.close().catch(()=>{});
+      }
+      status();
+    }
+    function tone(hz, delay) {
+      const start=context.currentTime+delay;
+      const wave=context.createOscillator(), gain=context.createGain();
+      wave.frequency.value=hz;
+      gain.gain.setValueAtTime(0,start);
+      gain.gain.linearRampToValueAtTime(.2*Number(volume.value)/100,start+.008);
+      gain.gain.exponentialRampToValueAtTime(.0001,start+.15);
+      wave.connect(gain).connect(context.destination);
+      wave.onended=()=>playing.delete(wave);
+      playing.add(wave);
+      wave.start(start);
+      wave.stop(start+.16);
+    }
+    function enable(test) {
+      wanted=true;
+      save();
+      try {
+        if (!context || context.state==='closed') {
+          const Audio=window.AudioContext || window.webkitAudioContext;
+          context=new Audio();
+          context.onstatechange=()=>{if (context.state!=='running') reset(); status();};
+        }
+        const current=context;
+        status();
+        current.resume().then(()=>{
+          if (context!==current) return;
+          status();
+          if (test && current.state==='running') tone(660,0);
+        }).catch(()=>{if (context===current) close();});
+      } catch { close(); }
+    }
+    button.onclick=()=>{
+      if (context?.state!=='running') return enable(true);
+      wanted=false;
+      save();
+      close();
+    };
+    speaker.onclick=()=>{
+      if (wanted && context?.state!=='running') return enable(true);
+      $('display-options').showModal();
+    };
+    document.addEventListener('visibilitychange',()=>{
+      if (document.hidden) reset();
+      else if (wanted) enable(false);
+    });
+    window.addEventListener('online',()=>{if (wanted && !document.hidden) enable(false);});
+    status();
+    if (wanted) enable(false);
+    return h=>{
+      if (context?.state!=='running' || document.hidden) return;
+      try {
+        if (h?.fresh) {
+          linked=true;
+          clearTimeout(lossTimer);
+          lossTimer=setTimeout(()=>{
+            if (!linked || document.hidden || context?.state!=='running') return;
+            reset();
+            tone(380,0);
+            tone(250,.19);
+          },4000);
+        }
+        const code=!document.hidden && h?.fresh && h.onroad && h.started && h.manager ? h.sound : 0;
+        if (!code) { if (previous) stop(); return; }
+        const repeat=code===5 ? .45 : code===4 || code===7 ? 1 : 0;
+        if (previous===code && (!repeat || context.currentTime<next)) return;
+        stop();
+        previous=code;
+        next=context.currentTime+repeat;
+        const pattern=({1:[520,780],2:[780,520],3:[330,330],4:[880,660],5:[1175,1175,1175],
+                        6:[740],7:[740,740],8:[990,740]})[code] || [660];
+        pattern.forEach((hz,i)=>tone(hz,i*.13));
+      } catch { close(); }
+    };
+  }
+  window.readCruiseTargets=()=>{
+    const t=last?.cruise_targets;
+    if (!last?.fresh || !last.onroad || !last.manager || !last.started || !t ||
+        ![t.stock_kph,t.max_kph].every(n=>Number.isFinite(n) && n>0 && n<=145.01)) return null;
+    const factor=metric()?1:1.609344;
+    return {stock:Math.round(t.stock_kph/factor), max:Math.round(t.max_kph/factor), unit:metric()?'km/h':'mph'};
+  };
+  window.readCruiseTarget=()=>{
+    const speed=last?.cockpit?.cruise;
+    if (!last?.fresh || !last.onroad || !Number.isFinite(speed) || speed<=0) return null;
+    return metric()?Math.round(speed*3.6)+' kilometers per hour':Math.round(speed*2.236936)+' miles per hour';
+  };
+  const playAlert=alertAudio($('alert-audio'));
   async function poll() {
     clearTimeout(timer);
     if (document.hidden || busy) return;
@@ -131,17 +291,22 @@
       last=await get('/health');
       if (last.onroad && performance.now()-sent>650) last=null;
     } catch {last=null;}
+    const age=last?.cockpit?.apex_age_s;
+    apexUntil=Number.isFinite(age) && age>=0 ? sent+500-age*1000 : 0;
     if (metric()!==wasMetric) scale();
-    if (wifi && view==='controls' && last?.fresh && settings && !writing) {
-      const next=last.onroad?'onroad-'+last.cruise_off:'offroad-'+last.ignition;
-      if (settingsPhase && next!==settingsPhase) loadSettings();
-      settingsPhase=next;
-    }
     clearTimeout(expiry);
-    if (last?.onroad) expiry=setTimeout(()=>{last=null;render(null);},850);
+    if (last?.onroad) expiry=setTimeout(()=>{last=null;render(null);refreshView();},850);
+    playAlert(last);
     render(last);
     busy=false;
-    timer=setTimeout(poll,last?.fresh && last.onroad ? (view==='drive'?180:450) : 1000);
+    refreshView();
+    const interval=last?.fresh && last.onroad ? (view==='drive'?180:450) : 1000;
+    // Refresh before the status expires. Include the last request's latency
+    // in the budget and keep the original 500 ms freshness cutoff.
+    const now=performance.now();
+    const delay=last?.cockpit?.apex_active===true && view==='drive'
+      ? Math.min(interval,Math.max(100,apexUntil-now-(now-sent)-25)) : interval;
+    timer=setTimeout(poll,delay);
   }
   // Clear frozen gauges even if an in-flight request has not timed out yet.
   let expiry;
@@ -210,6 +375,7 @@
   const picker=$('picker'), rebootPath='/ragepilot/model-reboot';
   let catalog, choice, pending=false, checking=false, retry;
   function updateModel() {
+    set('controls-model',last?.fresh?'Model · '+modelName(last.model):'Driving model');
     set('model',pending?'Pending…':modelName(last?.model));
     $('reboot').disabled=checking || !last?.fresh || (!!catalog?.screenless && !catalog.model_reboot && !!last.onroad);
     if (choice) set('gate',last?.fresh && last.reboot_hint || (last?.cruise_off?'Cruise MAIN off':'Waiting for confirmed cruise MAIN off'));
@@ -235,6 +401,7 @@
         button.disabled=!catalog.randomizer;
         tag.textContent='Selected';
       } else tag.textContent=item.generation;
+      if (catalog.recognized && !catalog.writable) button.disabled=true;
       button.append(tag);
       button.onclick=()=>{
         choice=item.id;
@@ -325,100 +492,117 @@
       }
     } catch {set('history-state','Trip history unavailable. Open Diagnostics to retry.');}
   }
-  const fields=[
-    ['speed_limit_controller','Speed Limit Controller','Use detected limits for the cruise target.'],
-    ['automatic_traffic_mode','Automatic Traffic Mode','Switch to traffic behavior at low speeds.'],
-    ['traffic_mode_entry_time','Traffic entry delay','Time before entering traffic mode.',.5,30,.5,'s'],
-    ['traffic_mode_max_speed_mph','Traffic speed threshold','Upper speed for automatic traffic mode.',5,60,1,'mph'],
-    ['improved_stop_and_go','Stop and go','Use the enhanced stop and go behavior.'],
-    ['responsive_takeoff','Responsive takeoff','Respond to a moving lead from a stop.'],
-    ['matched_lead_prediction','Lead prediction','Match the lead vehicle across sensors.'],
-    ['smart_saturation_warning','Steering warning','Warn when steering reaches its limit.'],
-    ['live_steering_delay','Steering delay learning','Estimate steering response during drives.'],
-    ['telemetry','Drive recording','Save local driving traces and cockpit readings.']
-  ];
-  function paintSettings() {
-    $('switches').replaceChildren();
-    set('lock', settings.writable && last?.fresh && !last.onroad?'Offroad · editable':'Read only');
-    const offsets=Object.entries(settings.offsets || {}).map(([key,b])=>[
-      key,'Offset · '+b.lower+'–'+b.upper+' '+b.unit,'Added to the posted limit.',-b.limit,b.limit,1,b.unit
-    ]);
-    for (const [key,name,desc,min,max,step,unit] of [fields[0],...offsets,...fields.slice(1)]) {
-      const val=settings.queued?.[key] ?? settings.values[key];
-      const row=document.createElement('article'), text=document.createElement('div'), title=document.createElement('b'), note=document.createElement('small');
-      title.textContent=name; note.textContent=settings.queued?.[key]!==undefined?'Queued · currently '+(settings.values[key]?'on':'off'):desc;
-      text.append(title,note); row.append(text);
-      function action(label,v) {
-        const b=document.createElement('button');
-        b.dataset.key=key; b.textContent=label;
-        b.setAttribute('aria-label',name+(unit?' '+label:''));
-        b.onclick=()=>save(key,v,name);
-        return b;
+  const devicePanel=window.cockpitSettings(save);
+  const library=$('library')?window.driveLibrary(metric):null;
+  let reading=false, generation=0, lastRead=-Infinity, stats, unlocked;
+  function refreshView() {
+    if (!['trips','controls'].includes(view) || document.hidden) return;
+    if (view==='trips' && library) {
+      const available=last?.fresh && last.onroad===false && (!wifi || (last.manager && last.ignition===false && last.started===false));
+      if (!!available!==unlocked) {
+        unlocked=!!available;
+        if (available) library.open();
+        else {
+          library.close();
+          set('library-note',last?.fresh?'Recordings are available offroad.':'Waiting for fresh device status.');
+        }
       }
-      if (val==null) {
-        row.append('Unavailable');
-      } else if (unit) {
-        const controls=document.createElement('div');
-        controls.className='stepper';
-        const n=document.createElement('b'); n.textContent=(key.startsWith('offset_') && val>0?'+':'')+val+' '+unit;
-        controls.append(action('−',Math.max(min,val-step)),n,action('+',Math.min(max,val+step))); row.append(controls);
-      } else {
-        const b=action(val?'On':'Off',!val);
-        b.setAttribute('role','switch'); b.setAttribute('aria-checked',String(val)); row.append(b);
-      }
-      $('switches').append(row);
+      $('refresh-drives').disabled=!available;
     }
+    if (stats) devicePanel.totals(view==='trips'?'drive-totals':'settings-totals',stats,last,metric());
+    if (!reading && !writing && performance.now()-lastRead>=900) loadSettings();
+  }
+  // A health poll can be out of phase with navigation. Schedule the next
+  // settings read from the previous read, not the last health response.
+  let settingsTimer;
+  function showSettings(result) {
+    stats=result.totals;
+    if (view==='trips') {
+      if (stats) devicePanel.totals('drive-totals',stats,last,metric());
+      return;
+    }
+    const same=settings && JSON.stringify(settings)===JSON.stringify(result);
+    settings=result;
+    if (same) return;
+    if (stats) devicePanel.totals('settings-totals',stats,last,metric());
+    set('saved',settings.notice || (settings.queued?.speed_limit_controller!==undefined?queuedNote:settings.staging?
+      'Cruise MAIN is off. Queue Speed Limit Controller for offroad.':settings.writable?
+      'Saved device settings · Refreshing every second':'Read only · Edit offroad.'));
+    devicePanel.paint(settings);
     render(last);
   }
-  let settingsPhase='';
   async function loadSettings() {
-    if (writing) return;
-    settings=null;
-    render(last);
+    if (writing || reading) return;
+    reading=true;
+    lastRead=performance.now();
+    clearTimeout(settingsTimer);
+    settingsTimer=setTimeout(refreshView,1000);
+    const token=generation;
     try {
       await authorize;
-      settings=await read('/ragepilot/controls');
-      set('saved',settings.notice || (settings.queued?.speed_limit_controller!==undefined?queuedNote:settings.staging?'Cruise MAIN is off. Queue Speed Limit Controller for offroad.':wifi && !settings.writable?'Turn cruise MAIN off to queue Speed Limit Controller. Other changes require offroad mode.':'Saved preferences · changes require offroad mode.'));
+      const result=await read('/ragepilot/controls');
+      if (token===generation && !writing) showSettings(result);
     } catch(e) {
-      if (e.code===403) {
-        $('switches').replaceChildren(); set('lock','Display only');set('saved',e.message);return;
-      }
-      if (e.code===404) {
-        try {
-          const [state,hal]=await Promise.all([get(''),read('/hal/status')]);
-          settings={values:{...state.config,speed_limit_controller:hal.speed_limit},writable:false};
-          set('saved','Restart RagePilot to enable the new controls. Existing settings are available in Tools.');
-        } catch { settings=null; }
-      } else settings=null;
+      if (token!==generation) return;
+      stats=null;
+      $('settings-totals').replaceChildren();
+      $('drive-totals')?.replaceChildren();
+      settings=null;
+      $('switches').replaceChildren();
+      $('shortcuts').replaceChildren();
+      set('lock',e.code===403?'Display only':'Offline');
+      set('saved',e.code===403?e.message:'Could not read settings. Retrying…');
+    } finally {
+      reading=false;
+      if (token!==generation && !writing) refreshView();
     }
-    if (settings) paintSettings();
-    else { $('switches').replaceChildren(); set('lock','Offline'); set('saved','Could not read settings. Reopen Controls to retry.'); }
   }
   async function save(key,value,name) {
     if (writing || !(canSave(settings,last) || (key==='speed_limit_controller' && canStage(settings,last)))) return;
-    writing=true; render(last); set('saved','Saving '+name+'…');
+    const token=++generation;
+    writing=true;
+    render(last);
+    set('saved','Saving '+name+'…');
     try {
-      settings=await read('/ragepilot/controls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[key]:value})});
-      set('saved',settings.queued?.[key]!==undefined?queuedNote:settings.values[key]===value?name+' saved.':'Value did not match. Check the device.');
-    } catch (e) {set('saved',name+' could not be verified. Reopen Controls to refresh.');settings.writable=false;}
-    finally { writing=false; paintSettings(); }
+      const result=await read('/ragepilot/controls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[key]:value})});
+      if (token!==generation) return;
+      showSettings(result);
+      set('saved',result.queued?.[key]!==undefined?queuedNote:result.values[key]===value?name+' saved.':'Value did not match. Check the device.');
+    } catch(e) {
+      if (token===generation) {
+        set('saved',name+' could not be verified. Refreshing…');
+        settings=null;
+        set('lock','Read only');
+      }
+    } finally {writing=false;render(last);}
   }
+  $('controls-drives').onclick=()=>{location.hash='trips';};
+  if ($('secure-drives')) $('secure-drives').href='https://'+address+':8443/#trips';
   function navigate() {
     view=location.hash.slice(1);
-    if (wifi && view==='trips') view='drive';
+
     if (!['drive','telemetry','trips','controls','tools'].includes(view)) view='drive';
     document.querySelectorAll('.view').forEach(v=>v.hidden=v.id!==view);
     document.querySelectorAll('nav a').forEach(a=>{
       if(a.hash==='#'+view) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
     });
-    if (view==='trips') trips();
+    generation++;
+    unlocked=undefined;
+    if (view!=='trips') library?.close();
+    if (view!=='controls' && view!=='trips') clearTimeout(settingsTimer);
+    if (view==='trips' && $('history')) trips();
+    if (view==='controls' || view==='trips') {
+      lastRead=-Infinity;
+      if (view==='controls') {settings=null;render(last);}
+      Promise.resolve(authorize).then(refreshView);
+    }
     window.roadView?.navigate(view);
-    if (view==='controls') {settingsPhase='';loadSettings();}
   }
   window.addEventListener('hashchange',navigate);
   document.addEventListener('visibilitychange',()=>{
     clearTimeout(timer);
-    if (!document.hidden) {last=null;render(null);poll();navigate();}
+    if (document.hidden) {generation++;library?.close();}
+    else {last=null;render(null);poll();navigate();}
   });
   scale(); navigate(); poll();
 })();

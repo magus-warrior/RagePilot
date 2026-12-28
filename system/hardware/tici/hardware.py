@@ -96,7 +96,29 @@ def get_device_type():
     model = f.read().strip('\x00')
   return model.split('comma ')[-1]
 
+MODEM_STATE = Path("/dev/shm/modem")
+
+
 class Tici(HardwareBase):
+  @cached_property
+  def host_modem(self):
+    # The compatibility runtime bind-mounts the host VERSION and /dev/shm.
+    # Select the backend even while modem.service is still starting.
+    return Path("/AGNOS").exists() and self.get_os_version() == "20.8"
+
+  def get_modem_state(self):
+    try:
+      state = json.loads(MODEM_STATE.read_text())
+      if not isinstance(state, dict):
+        return {}
+      # An absent USB modem may stay INITIALIZING indefinitely. Only trust
+      # connected reports while modem.service is still refreshing them.
+      if state.get("connected") and not 0 <= time.monotonic() - state["seconds_since_boot"] <= 30:
+        return {}
+      return state
+    except (OSError, ValueError, TypeError, KeyError):
+      return {}
+
   @cached_property
   def bus(self):
     import dbus
@@ -155,7 +177,7 @@ class Tici(HardwareBase):
         for conn in active_connections:
           c = self.bus.get_object(NM, conn)
           tp = c.Get(NM_CON_ACT, 'Type', dbus_interface=DBUS_PROPS, timeout=TIMEOUT)
-          if tp == 'gsm':
+          if tp == 'gsm' and not self.host_modem:
             modem = self.get_modem()
             access_t = modem.Get(MM_MODEM, 'AccessTechnologies', dbus_interface=DBUS_PROPS, timeout=TIMEOUT)
             if access_t >= MM_MODEM_ACCESS_TECHNOLOGY_LTE:
@@ -167,6 +189,11 @@ class Tici(HardwareBase):
     except Exception:
       pass
 
+    if self.host_modem:
+      state = self.get_modem_state()
+      if state.get("connected") is True:
+        return {"gsm": NetworkType.cell2G, "utran": NetworkType.cell3G, "umts": NetworkType.cell3G,
+                "lte": NetworkType.cell4G, "nr": NetworkType.cell5G}.get(state.get("network_type"), NetworkType.none)
     return NetworkType.none
 
   def get_modem(self):
@@ -183,6 +210,11 @@ class Tici(HardwareBase):
     return self.bus.get_object(NM, wwan_path)
 
   def get_sim_info(self):
+    if self.host_modem:
+      state = self.get_modem_state()
+      sim_id = state.get("iccid", "")
+      return dict(sim_id=sim_id, mcc_mnc=state.get("mcc_mnc") or None, network_type=["Unknown"],
+                  sim_state=["READY" if sim_id else "ABSENT"], data_connected=state.get("connected") is True)
     modem = self.get_modem()
     sim_path = modem.Get(MM_MODEM, 'Sim', dbus_interface=DBUS_PROPS, timeout=TIMEOUT)
 
@@ -208,9 +240,19 @@ class Tici(HardwareBase):
     if slot != 0:
       return ""
 
+    if self.host_modem:
+      return self.get_modem_state().get("imei", "")
     return str(self.get_modem().Get(MM_MODEM, 'EquipmentIdentifier', dbus_interface=DBUS_PROPS, timeout=TIMEOUT))
 
   def get_network_info(self):
+    if self.host_modem:
+      state = self.get_modem_state()
+      if not state or state.get("state") == "INITIALIZING":
+        return None
+      channel = state.get("channel", 0)
+      return dict(technology=str(state.get("network_type", "")).upper(), operator=str(state.get("operator", "")),
+                  band=str(state.get("band", "")), channel=channel if type(channel) is int and 0 <= channel <= 65535 else 0,
+                  extra=str(state.get("extra", "")), state=str(state.get("state", "UNKNOWN")))
     try:
       modem = self.get_modem()
       info = modem.Command("AT+QNWINFO", math.ceil(TIMEOUT), dbus_interface=MM_MODEM, timeout=TIMEOUT)
@@ -263,6 +305,11 @@ class Tici(HardwareBase):
           active_ap = self.bus.get_object(NM, active_ap_path)
           strength = int(active_ap.Get(NM_AP, 'Strength', dbus_interface=DBUS_PROPS, timeout=TIMEOUT))
           network_strength = self.parse_strength(strength)
+      elif self.host_modem:
+        if network_type != NetworkType.ethernet:
+          quality = self.get_modem_state().get("signal_quality")
+          if type(quality) is int and 0 <= quality <= 100:
+            network_strength = self.parse_strength(quality)
       else:  # Cellular
         modem = self.get_modem()
         strength = int(modem.Get(MM_MODEM, 'SignalQuality', dbus_interface=DBUS_PROPS, timeout=TIMEOUT)[0])
@@ -294,6 +341,8 @@ class Tici(HardwareBase):
     return super().get_network_metered(network_type)
 
   def get_modem_version(self):
+    if self.host_modem:
+      return self.get_modem_state().get("modem_version") or None
     try:
       modem = self.get_modem()
       return modem.Get(MM_MODEM, 'Revision', dbus_interface=DBUS_PROPS, timeout=TIMEOUT)
@@ -301,6 +350,8 @@ class Tici(HardwareBase):
       return None
 
   def get_modem_nv(self):
+    if self.host_modem:
+      return None
     timeout = 0.2  # Default timeout is too short
     files = (
       '/nv/item_files/modem/mmode/ue_usage_setting',
@@ -314,6 +365,9 @@ class Tici(HardwareBase):
       return None
 
   def get_modem_temperatures(self):
+    if self.host_modem:
+      temps = self.get_modem_state().get("temperatures")
+      return [t for t in temps if type(t) is int and -128 <= t <= 127] if isinstance(temps, list) else []
     timeout = 0.2  # Default timeout is too short
     try:
       modem = self.get_modem()
@@ -323,6 +377,8 @@ class Tici(HardwareBase):
       return []
 
   def get_nvme_temperatures(self):
+    if not Path("/dev/nvme0").exists():
+      return []
     ret = []
     try:
       out = subprocess.check_output("sudo smartctl -aj /dev/nvme0", shell=True)
@@ -462,6 +518,8 @@ class Tici(HardwareBase):
       print(str(e))
 
   def configure_modem(self):
+    if self.host_modem:
+      return
     sim_id = self.get_sim_info().get('sim_id', '')
 
     modem = self.get_modem()
@@ -543,6 +601,10 @@ class Tici(HardwareBase):
     return r
 
   def get_modem_data_usage(self):
+    if self.host_modem:
+      state = self.get_modem_state()
+      tx, rx = state.get("tx_bytes"), state.get("rx_bytes")
+      return (tx, rx) if all(type(v) is int and 0 <= v < 2**63 for v in (tx, rx)) else (-1, -1)
     try:
       wwan = self.get_wwan()
 

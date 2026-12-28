@@ -23,11 +23,31 @@ def neighbor(address):
 class PhoneSettings:
   def __init__(self, fleet, offroad, cruise_off, directory=Path('/data/ragepilot-hal')):
     self.fleet, self.offroad, self.cruise_off = fleet, offroad, cruise_off
+    self.devices = directory / 'remembered-phones.json'
     self.grant = directory / 'settings-once.json'
     self.key = directory / 'settings-phone.json'
     self.lock = threading.Lock()
     self.pending = None
     self.error = ''
+
+  def remember(self, mac):
+    # Called only for an approved enrollment, under the pairing lock.
+    digest = hashlib.sha256(mac.lower().encode()).hexdigest()
+    devices = set(json.loads(self.devices.read_text())) if self.devices.exists() else set()
+    devices.add(digest)
+    tmp = self.devices.with_suffix('.tmp')
+    tmp.write_text(json.dumps(sorted(devices)))
+    tmp.chmod(0o600)
+    tmp.replace(self.devices)
+
+  def recognized(self, address):
+    try:
+      mac = neighbor(address)
+      if not mac or mac == '00:00:00:00:00:00':
+        return False
+      return hashlib.sha256(mac.lower().encode()).hexdigest() in json.loads(self.devices.read_text())
+    except (OSError, ValueError, TypeError):
+      return False
 
   def paired(self, token):
     if not token or len(token) != 64 or not token.isascii():
@@ -47,6 +67,7 @@ class PhoneSettings:
         if not (grant['address'] == address and grant['boot'] == BOOT.read_text().strip() and
                 0 < grant['until'] - time.monotonic() <= 900 and grant['mac'] and grant['mac'] == neighbor(address)):
           return None
+        self.remember(grant['mac'])
         self.grant.unlink()
         token = secrets.token_hex(32)
         tmp = self.key.with_suffix('.tmp')
@@ -80,14 +101,14 @@ class PhoneSettings:
           return jsonify(error='Use the model reboot confirmation.'), 403
         data = self.fleet.get_ragepilot_models()
         return jsonify(screenless=True, model_reboot=True, **{k:data[k] for k in ('models','selected','randomizer')})
-      state = self.fleet.cockpit_controls()
+      state = self.fleet.cockpit_controls(device=True)
       key = 'speed_limit_controller'
       if change is not None:
         if len(change) != 1 or not set(change) <= state['values'].keys():
           return jsonify(error='Choose one setting.'), 400
         if self.offroad():
           try:
-            state = self.fleet.cockpit_controls(change)
+            state = self.fleet.cockpit_controls(change, device=True)
           except ValueError as e:
             return jsonify(error=str(e)), 400
           if key in change:

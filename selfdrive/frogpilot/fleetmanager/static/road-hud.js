@@ -75,7 +75,51 @@
     if ($(id).textContent!==value) $(id).textContent=value;
   }
   const num=(v,k=1,unit='')=>Number.isFinite(v)?Math.round(v*k)+unit:'—';
+  // Match the native status colors without inferring Experimental from a saved setting.
+  function mode(d) {
+    if (d?.experimental === true) return ['Experimental','#da6f25','#ffba81'];
+    if (d?.lateral && d.longitudinal === false) return ['Lateral','#0abab5','#64f3eb'];
+    if (d?.lateral) return ['Steering','#178644','#62f798'];
+    if (d?.longitudinal) return ['Cruise','#178644','#62f798'];
+    return ['', '#173349','#b0c3dd'];
+  }
+  // Each boundary has its own measured confidence. A solid stripe is
+  // strong evidence, a broken stripe is marginal, a dotted stripe is weak.
+  const grade=(p,floor)=>!Number.isFinite(p)?'unknown':p<(floor??.6)?'weak':p<.8?'fair':'strong';
+  const confidence=(p,floor)=>({unknown:'#a5b3c9',weak:'#ff967e',fair:'#ffcd67',strong:'#62f798'})[grade(p,floor)];
+  const reason={geometry:'Geometry',width:'Width',changing_width:'Width shift',confirming:'Acquiring',
+    low_speed_confirming:'Checking lanes',low_speed_confidence:'Low signal',low_speed_turn:'Turn',
+    confirming_width:'Checking width',pending_step:'Steering feedback',sustained_limit:'Steering limit',
+    confidence:'Low signal',path_bias:'Path bias',excluded:'Paused'};
+  const laneSource=document.createElement('span');
+  laneSource.id='lane-source';
+  $('hud-offset').after(laneSource);
   function display(d) {
+    const [label,edge,ink]=mode(d);
+    scene.style.setProperty('--mode-edge',edge);
+    scene.style.setProperty('--mode-ink',ink);
+    scene.dataset.assist=label;
+    const status=[label,d?.gps_ok===false?'GPS lost':d?.gps_ok===true?'GPS ✓':''].filter(Boolean);
+    $('hud-unit').dataset.status=status.join(' · ');
+    for (const side of ['left','right']) {
+      const color=confidence(d?.[side],d?.lane_floor);
+      const level=grade(d?.[side],d?.lane_floor);
+      $('hud-'+side).dataset.level=$(side).dataset.level=level;
+      $('hud-'+side).setAttribute('aria-label',side+' lane '+level+' '+num(d?.[side],100,'%'));
+      $('hud-'+side).style.color=$(side).style.color=color;
+    }
+    const changing=d?.lane_change && d.lane_change!=='off';
+    const side=d?.lane_direction==='left'?0:d?.lane_direction==='right'?1:-1;
+    const laneStatus=d?.lane_change==='preLaneChange'?(d.blindspots?.[side]?'Blind spot':'Waiting'):
+      d?.lane_change==='laneChangeFinishing'?'Settling':'Changing';
+    const floor=d?.lane_floor??.6;
+    const weak=['left','right'].filter(k=>grade(d?.[k],floor)==='weak');
+    const fallback=weak.length===2?'Weak lanes':weak.length?(weak[0]==='left'?'Weak L':'Weak R'):reason[d?.lane_reason];
+    laneSource.textContent=!d?.lateral?'Manual':d.mode==='apex'?(fallback || 'Lateral'):'Lateral';
+    const offset=!changing && d?.left>=floor && d?.right>=floor && Number.isFinite(d.offset)?d.offset:null;
+    const meter=$('hud-offset');
+    meter.classList.toggle('tracked',offset!==null);
+    meter.style.setProperty('--position',Math.max(3,Math.min(97,50-(offset||0)*100))+'%');
     last=d;
     const scale=metric?3.6:2.236936;
     text('hud-speed',num(d?.speed,scale));
@@ -86,10 +130,11 @@
     $('hud-gap').parentElement.hidden=!(options.lead && d?.gap>0);
     text('hud-gap',num(d?.gap,metric?1:3.28084,metric?' m':' ft'));
     text('hud-time',d?.speed>1 && d.gap>0?(d.gap/d.speed).toFixed(1)+' s':'');
-    $('hud-lanes').hidden=!options.stats || !d?.road;
+    $('hud-lanes').hidden=!options.stats || demo || !(d?.road || Number.isFinite(d?.left) || Number.isFinite(d?.right));
     text('hud-left','L '+num(d?.left,100,'%'));
     text('hud-right','R '+num(d?.right,100,'%'));
-    text('hud-offset',Number.isFinite(d?.offset)?num(Math.abs(d.offset),100,' cm')+(Math.abs(d.offset)<.005?'':d.offset>0?' left':' right'):'—');
+    text('hud-offset',changing?laneStatus:offset===null?'—':Math.abs(offset)<.005?'Centered':
+      num(Math.abs(offset),100,' cm')+(offset>0?' left':' right'));
     $('indicators').hidden=!(d?.blinkers?.some(Boolean) || d?.blindspots?.some(Boolean));
     ['turn-left','turn-right'].forEach((id,i)=>{
       const blind=d?.blindspots?.[i];
@@ -115,7 +160,7 @@
     if (message && dialog.open) dialog.close();
     display(d);
   }
-  window.roadHud={options,focus,orientation,update,display,
+  window.roadHud={mode,confidence,options,focus,orientation,update,display,
     path:()=>options.style==='auto'?deviceStyle.path || 'classic':options.style,
     width:()=>deviceStyle.width || .9};
 })();

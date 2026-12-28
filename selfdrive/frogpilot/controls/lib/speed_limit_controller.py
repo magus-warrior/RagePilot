@@ -7,6 +7,7 @@ import time
 
 from openpilot.common.conversions import Conversions as CV
 
+from openpilot.selfdrive.frogpilot.controls.lib.limit_review import LIMIT, LimitReview
 from openpilot.selfdrive.frogpilot.frogpilot_utilities import calculate_distance_to_point
 from openpilot.selfdrive.frogpilot.frogpilot_variables import TO_RADIANS, params, params_memory
 
@@ -33,6 +34,8 @@ class SpeedLimitController:
 
     self.source = "None"
     self.accepted_limit = None
+    self.review = LimitReview()
+    self.review_target = None
 
     self.previous_speed_limit = params.get_float("PreviousSpeedLimit")
 
@@ -43,7 +46,32 @@ class SpeedLimitController:
 
     self.speed_limit = self.get_speed_limit(dashboard_speed_limit, max_speed_limit, navigation_speed_limit, frogpilot_toggles)
     self.desired_speed_limit = self.speed_limit
+    self.review_target = None
+    camry = (getattr(frogpilot_toggles, 'car_model', None) == 'TOYOTA_CAMRY_TSS2' and
+             getattr(frogpilot_toggles, 'speed_limit_controller', False))
+    candidate = self.source != "None" and round(self.speed_limit * CV.MS_TO_MPH) == 25
+    offset = self.get_offset(LIMIT, frogpilot_toggles) if camry and candidate else 0.
+    was_reviewing = self.review.mode is not None
+    decision = self.review.update(self.speed_limit, self.source, offset, camry, params_memory)
+    if decision:
+      self.experimental_mode = False
+      self.speed_limit_changed = decision == 'pending'
+      if decision in ('pending', 'no'):
+        self.review_target = self.accepted_limit or (0., 0.)
+        return
+      self.review_target = (LIMIT, offset if decision == 'offset' else 0.)
+      self.accepted_limit = self.review_target
+      if self.previous_speed_limit != LIMIT:
+        self.previous_speed_limit = LIMIT
+        params.put_float_nonblocking("PreviousSpeedLimit", LIMIT)
+      return
+    if was_reviewing:
+      self.speed_limit_changed = False
     if self.source == "None":
+      # Never reconstruct 25 plus an offset from a stale fallback.
+      if camry and (was_reviewing or (frogpilot_toggles.slc_fallback_previous_speed_limit and
+                                     round(self.speed_limit * CV.MS_TO_MPH) == 25)):
+        self.review_target = self.accepted_limit or (0., 0.)
       self.speed_limit_changed = False
     elif previous_source == "None" or abs(self.speed_limit - self.previous_speed_limit) > 0.1:
       self.speed_limit_changed = True
@@ -90,6 +118,8 @@ class SpeedLimitController:
     return 0.
 
   def resolve_accepted_limit(self, target, toggles, engaged):
+    if self.review_target is not None:
+      return self.review_target
     sign_owns_max = (getattr(toggles, "car_model", None) == "TOYOTA_CAMRY_TSS2" and
                      getattr(toggles, "speed_limit_controller", False))
     if not (engaged or sign_owns_max):

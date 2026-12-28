@@ -1,0 +1,35 @@
+'use strict';
+(() => {
+  const button=document.getElementById('device-reboot');
+  const status=document.getElementById('power-note');
+  async function send(body) {
+    const response=await fetch('/ragepilot/device-reboot',{
+      method:'POST', cache:'no-store', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)
+    });
+    const state=await response.json();
+    if (!response.ok) throw new Error(state.error || 'Reboot unavailable.');
+    return state;
+  }
+  button.onclick=async()=>{
+    let restarting=false;
+    button.disabled=true;
+    status.textContent='';
+    try {
+      const {ticket}=await send({action:'review'});
+      if (!ticket || !window.confirm('Reboot this comma now? Turn cruise MAIN off and disengage steering and acceleration. The app will disconnect briefly.')) return;
+      status.textContent='Checking cruise MAIN is off and controls are disengaged…';
+      const result=await send({confirm:ticket});
+      status.textContent=result.message || 'Reboot requested.';
+      if (result.state==='rebooting') {
+        restarting=true;
+        status.textContent='Rebooting… The app will reconnect when the device is ready.';
+        return;
+      }
+    } catch (e) {
+      status.textContent=e instanceof TypeError?'Connection lost. Check the device before retrying.':e.message;
+    } finally {
+      if (restarting) setTimeout(()=>{button.disabled=false;status.textContent='';},30000);
+      else button.disabled=false;
+    }
+  };
+})();

@@ -1,4 +1,4 @@
-"""Use normal hardwared and manager transitions for passive, screenless road telemetry."""
+"""Use normal hardwared and manager transitions for screenless operation."""
 import os
 import signal
 import sys
@@ -9,7 +9,8 @@ from pathlib import Path
 # Keep background updates, phone commands, the panel and remote services out of
 # the maintenance image. The normal launcher and its hardware profile are separate.
 PROCESSES = frozenset("""
-  pandad hardwared toad_diagnostics cockpit camerad encoderd road_dashcam
+  pandad hardwared toad_diagnostics cockpit window_service camerad encoderd road_dashcam
+  pigeond ubloxd
   sensord locationd calibrationd paramsd torqued card controlsd plannerd radard
   frogpilot_process modeld classic_modeld tinygrad_modeld toad_modeld
   navmodeld toad_lagd
@@ -79,16 +80,17 @@ def main():
   from openpilot.system.manager.process import NativeProcess
   from openpilot.system.manager.process_config import managed_processes, always_run
 
-  if os.environ.get('RAGEPILOT_OBSERVER') != '1' or not Path('/data/ragepilot-lite').is_file():
-    raise RuntimeError('Use the Lite observation launcher')
+  if not Path('/data/ragepilot-lite').is_file():
+    raise RuntimeError('Missing /data/ragepilot-lite')
   check = sys.argv[1:] == ['--check']
   serial = checked_serial(require_bench=check)
   settings = prepare()
-  print('Screenless manager: passive observation, model', settings.model, flush=True)
+  print('Screenless manager: observer=%s, model' % (os.getenv('RAGEPILOT_OBSERVER') == '1'), settings.model, flush=True)
   if os.getenv("NOBOARD") is not None or os.getenv("BLOCK"):
-    raise RuntimeError("Refusing a partial observation stack")
+    raise RuntimeError("Refusing a partial screenless stack")
   managed_processes['pandad'] = NativeProcess('pandad', 'selfdrive/pandad', ['./pandad', serial], always_run)
   managed_processes['cockpit'] = NativeProcess('cockpit', '.', ['python3', '-u', '-m', 'openpilot.system.manager.headless', 'serve'], always_run)
+  managed_processes['window_service'] = NativeProcess('window_service', '.', ['python3', '-u', '-m', 'openpilot.selfdrive.frogpilot.window_control.server'], always_run)
   if check:
     print('Panda firmware, protocol and model configuration OK')
     return
@@ -97,12 +99,13 @@ def main():
   params.clear_all(ParamKeyType.CLEAR_ON_ONROAD_TRANSITION)
   params.clear_all(ParamKeyType.CLEAR_ON_OFFROAD_TRANSITION)
   manager.params_memory.put_bool('IsOnroad', False)
+  os.environ['RAGEPILOT_DISPLAY_ROUTE'] = '1'
   for name in PROCESSES:
     if managed_processes[name].enabled:
       managed_processes[name].prepare()
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
   try:
-    manager.manager_thread(observer=True)
+    manager.manager_thread(screenless_mode=True)
   finally:
     manager.manager_cleanup()
   # Signal the host only after a normal manager exit and completed cleanup.

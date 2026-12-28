@@ -77,6 +77,7 @@ class VCruiseHelper:
     self.v_cruise_kph_last = 0
     self.last_posted_target = None
     self.pcm_limit_max_kph = None
+    self.manual_max_kph = None
     self.pcm_cluster_correction_kph = 0.
     self.button_timers = {ButtonType.decelCruise: 0, ButtonType.accelCruise: 0}
     self.button_change_states = {btn: {"standstill": False, "enabled": False} for btn in self.button_timers}
@@ -87,6 +88,22 @@ class VCruiseHelper:
 
   def update_v_cruise(self, CS, enabled, is_metric, speed_limit_changed, frogpilot_toggles, posted_target=None):
     self.v_cruise_kph_last = self.v_cruise_kph
+    # A manual ceiling belongs to this engagement only. It never raises the
+    # target above the Toyota set speed when sign control is disabled.
+    if self.manual_max_kph is not None:
+      if frogpilot_toggles.speed_limit_controller or not (enabled and CS.cruiseState.available and CS.cruiseState.enabled):
+        self.manual_max_kph = None
+      else:
+        stock = CS.cruiseState.speed * CV.MS_TO_KPH
+        if not CS.canValid or not 0 < stock < V_CRUISE_UNSET:
+          self.update_button_timers(CS, False)
+          return
+        self.v_cruise_kph = self.manual_max_kph
+        self._update_v_cruise_buttons(CS, True, is_metric, False, frogpilot_toggles)
+        self.update_button_timers(CS, True)
+        self.manual_max_kph = min(stock, self.v_cruise_kph)
+        self.v_cruise_kph = self.v_cruise_cluster_kph = self.manual_max_kph
+        return
     if toyota_sign_controls_max(self.CP, frogpilot_toggles):
       self._update_toyota_sign_max(CS, enabled, is_metric, speed_limit_changed, frogpilot_toggles, posted_target)
       return

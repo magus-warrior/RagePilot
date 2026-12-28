@@ -24,14 +24,14 @@ from statistics import mean
 from types import SimpleNamespace as NS
 
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature
-from openpilot.selfdrive.controls.lib.ragepilot_camry import LaneMidpointController, SteadyLaneReference
+from openpilot.selfdrive.controls.lib.ragepilot_camry import LowSpeedApex, SteadyLaneReference
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
 from openpilot.tools.ragepilot_offline.steady_centering import SteadyPathRecovery
 
 DT = .01
 # Keep the historical "current" benchmark name as an alias for Pulse.
-LANES = dict(v21=None, v59=lambda: CamryLaneReference(bend_entry=True), pulse=SteadyLaneReference, apex=LaneMidpointController)
+LANES = dict(v21=None, v59=lambda: CamryLaneReference(bend_entry=True), pulse=SteadyLaneReference, apex=LowSpeedApex)
 XS = [192. * (i / 32.)**2 for i in range(33)]
 OFF = NS(laneChangeState='off', turnDirection='none')
 

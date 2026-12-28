@@ -48,7 +48,7 @@ def endpoint(url):
   return u
 
 
-def export(parts, start, end, output):
+def export(parts, start, end, output, *, faststart=False):
   """Read only published bytes, including from an open segment."""
   if not 0 <= start < end <= sum(p['frames'] for p in parts) or end-start > 300*FPS:
     raise ValueError('Select up to five minutes of available footage.')
@@ -71,8 +71,13 @@ def export(parts, start, end, output):
           f.seek(pos)
           spans.append((f, stop-pos))
         base += p['frames']
-      cmd = ['nice','-n','5','ffmpeg','-nostdin','-loglevel','error','-y','-threads','1','-r',str(FPS),
-             '-f','hevc','-i','pipe:0','-frames:v',str(end-actual),'-c:v','copy','-tag:v','hvc1','-f','mp4',str(temp)]
+      # The screenless service doesn't inherit the interactive venv PATH.
+      ffmpeg = shutil.which('ffmpeg') or '/usr/local/venv/bin/ffmpeg'
+      cmd = ['nice','-n','5',ffmpeg,'-nostdin','-loglevel','error','-y','-threads','1','-r',str(FPS),
+             '-f','hevc','-i','pipe:0','-frames:v',str(end-actual),'-c:v','copy','-tag:v','hvc1']
+      if faststart:
+        cmd += ['-movflags', '+faststart']
+      cmd += ['-f','mp4',str(temp)]
       with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
         try:
           for f, left in spans:

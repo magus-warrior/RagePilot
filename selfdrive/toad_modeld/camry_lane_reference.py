@@ -53,6 +53,8 @@ def _preview(model, speed, geometry):
 class CamryLaneReference:
   """Keep camera history separate from the per-tick permission to steer."""
   BALANCED_LINES = False
+  MIN_SPEED = 10.
+  MAX_BOUNDARY_CURVATURE = .003
   MAX_SPEED = 25.
   CEILING = .85  # maximum selected lateral acceleration, m/s²
 
@@ -103,7 +105,7 @@ class CamryLaneReference:
     if not (g.valid and not (g.wide and g.wide.opening) and 2.7 <= g.min_width_m <= g.max_width_m <= 3.85
             and g.max_width_m-g.min_width_m <= .15 and abs(g.lane_slope) <= .025 and abs(g.lane_offset) < .50
             and min(map(abs, g.near_lines)) >= 1. and abs(g.lane_curvature)*speed**2 <= .85
-            and max(map(abs, g.boundary_curvatures)) <= .003):
+            and max(map(abs, g.boundary_curvatures)) <= self.MAX_BOUNDARY_CURVATURE):
       self._reset()
       return 'geometry'
     h = self.frames
@@ -150,8 +152,21 @@ class CamryLaneReference:
     uncertainty = max(stds[1], stds[2])
     spread = g.max_width_m-g.min_width_m
     width_span = max(widths)-min(widths)
-    if width_span > .18 or abs(width_change) > .15:
+    if abs(width_change) > .15:
       return 'width'
+    if width_span > .18:
+      # Apex can see opposite width excursions around a stable midpoint.
+      # Require a reversal, strong parallel lines and an existing track.
+      offsets = [frame.lane_offset for _, frame, _ in h]
+      jitter = (self.BALANCED_LINES and self.active and width_span <= .22 and abs(width_change) <= .12
+                and max(offsets)-min(offsets) <= .03
+                and min(widths)+.04 <= median(widths) <= max(widths)-.04
+                and any(b-a >= .04 for a, b in zip(widths, widths[1:]))
+                and any(a-b >= .04 for a, b in zip(widths, widths[1:]))
+                and all(frame.confidence >= .90 and frame.max_line_std <= .12
+                        and frame.max_width_m-frame.min_width_m <= .05 for _, frame, _ in h))
+      if not jitter:
+        return 'width'
     if abs(width_change) > .12:
       if spread > .05 or g.confidence < .80 or uncertainty > .20:
         return 'width'
@@ -163,9 +178,12 @@ class CamryLaneReference:
       # Two equally precise markings can both miss the strong-line threshold.
       # Require eight consecutive clear fits. An uncertain frame can leave
       # old fits in the deque, but resets the consecutive count.
+      # Keep an established Apex track through small changes in fit
+      # uncertainty. Entry still needs eight frames at 8 cm or better.
+      precision_limit = .09 if self.active and speed >= 10. else .08
       self.precise_pair = (self.BALANCED_LINES and not strong_line and self.good >= len(h)
                            and median_confidence >= .75 and width_span <= .12
-                           and all(frame.confidence >= .70 and frame.max_line_std <= .08
+                           and all(frame.confidence >= .70 and frame.max_line_std <= precision_limit
                                    and frame.max_width_m <= 3.6 and frame.max_width_m-frame.min_width_m <= .08
                                    for _, frame, _ in h))
       if self.precise_pair:
@@ -361,7 +379,7 @@ class CamryLaneReference:
     self.hysteresis = None
     self.precise_pair = False
     wide = recovery.wide
-    self.ready = (ready and 10. <= speed < self.MAX_SPEED and 0. <= now-stamp <= .10 and isfinite(previous) and isfinite(measured)
+    self.ready = (ready and self.MIN_SPEED <= speed < self.MAX_SPEED and 0. <= now-stamp <= .10 and isfinite(previous) and isfinite(measured)
                   and not (wide.side or wide.direction or recovery.wide_target or wide.opened is not None or wide.selected))
     if self.ready:
       self.reason = self._target(model, speed, stamp, now, recovery, paired, blocked, measured)

@@ -12,15 +12,30 @@
 <title>RagePilot · Abrasax</title>
 <link rel="icon" href="/static/abrasax.svg">
 <link rel="stylesheet" href="/static/cockpit.css?v=replay1">
-<link rel="stylesheet" href="/static/road-hud.css?v=1">
-<script src="/static/road-hud.js?v=1" defer></script>
-<script src="/static/road-renderer.js?v=1" defer></script>
-<script src="/static/road-view.js?v=drive1" defer></script>
-<script src="/static/cockpit.js?v=drive1" defer></script>
+<link rel="stylesheet" href="/static/road-hud.css?v=lane67">
+<script src="/static/road-hud.js?v=lane67" defer></script>
+<script src="/static/road-renderer.js?v=streets1" defer></script>
+<script src="/static/road-view.js?v=surround1" defer></script>
+{% if config.RAGEPILOT_SCREENLESS %}<script src="/static/limit-review.js?v=1" defer></script>{% endif %}
+<link rel="stylesheet" href="/static/overview.css?v=stage1">
+<script src="/static/drive-stage.js?v=streets1" defer></script>
+<script src="/static/drives.js?v=stage1" defer></script>
+<script src="/static/settings.js?v=drives1" defer></script>
+<script src="/static/cockpit.js?v=drives1" defer></script>
 {% if config.RAGEPILOT_SCREENLESS %}
 <style>
+  #limit-review:not([hidden]){position:fixed;z-index:120;left:50%;transform:translateX(-50%);top:max(8px,env(safe-area-inset-top));width:max-content;max-width:96vw;display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;padding:9px 12px;background:#101b30;color:white;border:2px solid #ffcb78;border-radius:18px;box-shadow:0 4px 22px #0008}
+  #limit-review button{min-height:46px;padding:8px 14px;font:600 16px system-ui;background:#253856;border-radius:12px;color:white}
+  #limit-review button[data-choice=yes]{background:#8debd8;color:#071927}
+  #limit-review[data-mode=yes]:not([hidden]){top:auto;bottom:76px;border-color:#507392;font-size:13px}
+  #road-max.voice-max > span:first-child, #cruise-tile.voice-max {
+    outline:3px solid #cd9bff; outline-offset:2px; box-shadow:0 0 16px #9e54ff99;
+  }
+  #road-max.voice-max > span:first-child::after, #cruise-tile.voice-max::after {
+    content:"VOICE"; display:block; color:#dfbdff; font:700 10px/1.25 system-ui; letter-spacing:.08em;
+  }
   {% if request.environ.get('ragepilot.wifi') %}
-  nav a[href="#trips"], .tools a, #model-tile span:before {display:none!important}
+  .tools a, #model-tile span:before {display:none!important}
   {% endif %}
   {% if not request.is_secure %}#hal, {% endif %}#standby-setting, #install-tools, #replay-link, #trust,
   .tools a[href="/vehicle-controls"], .tools a[href="/addr_input"],
@@ -31,14 +46,25 @@
   .scene[data-preview=true] #video-view {background:#ffcb9c}
 </style>
 {% endif %}
+{% if request.is_secure %}
+<link rel="stylesheet" href="/static/navigation.css?v=streets1">
+<script src="/static/navigation.js?v=streets1" defer></script>
+{% endif %}
 </head>
 <body {% if request.environ.get("ragepilot.wifi") %}data-wifi{% endif %} {% if config.RAGEPILOT_SCREENLESS %}data-screenless{% endif %} data-cruise-units="{{ cruise_units }}">
+{% if config.RAGEPILOT_SCREENLESS %}
+<section id="limit-review" role="group" aria-label="Speed limit confirmation" hidden>
+  <strong aria-live="polite"></strong>
+  <button data-choice="no">No</button><button data-choice="yes">Yes · 25</button><button data-choice="offset"></button>
+</section>
+{% endif %}
 <header>
   <a href="#drive" class="brand" aria-label="RagePilot home">
     <svg viewBox="0 0 80 42" aria-hidden="true"><defs><linearGradient id="prism"><stop stop-color="#aa81ff"/><stop offset=".27" stop-color="#58eaff"/><stop offset=".53" stop-color="#9fffc4"/><stop offset=".76" stop-color="#ffd06f"/><stop offset="1" stop-color="#ff679f"/></linearGradient></defs>
     <path d="M3 36 40 4 77 36H58L40 20 22 36Z" fill="none" stroke="url(#prism)" stroke-width="3.5" stroke-linejoin="round"/><path d="m31 36 9-8 9 8-9 4Z" fill="#6de6ff"/></svg>
     <span>RAGE<b>PILOT</b><small>ABRASAX</small></span>
   </a>
+  {% if request.is_secure %}<button id="nav-open" aria-label="Navigation" aria-haspopup="dialog"><svg><use href="#nav"/></svg><span>Navigate</span></button>{% endif %}
   <span class="link" id="link" role="status">Connecting</span>
   <button id="install" hidden>Install app</button>
   <time id="clock"></time>
@@ -76,9 +102,11 @@
         <button id="graphics" aria-pressed="true">3D</button>
         <button id="video-view" aria-pressed="false">Camera</button>
         {% if request.is_secure %}<button id="road-voice" aria-label="Hey Hal"><svg><use href="#mic"/></svg></button>{% endif %}
+        {% if config.RAGEPILOT_SCREENLESS %}<button id="speaker" aria-label="Alert sounds off" aria-haspopup="dialog">🔇</button>{% endif %}
         <button id="road-options" aria-label="Display options" aria-haspopup="dialog"><svg><use href="#sliders"/></svg></button>
         <button id="focus-road" aria-label="Expand road view" aria-pressed="false"><svg><use href="#full"/></svg></button>
       </div>
+      {% if request.is_secure %}<button id="nav-cue" hidden aria-haspopup="dialog"></button>{% endif %}
       <small id="view-note" role="status"></small>
       <div class="lane"><div>Left line <b id="left">—</b></div><div>Offset <b id="offset">—</b></div><div>Right line <b id="right">—</b></div></div>
     </article>
@@ -101,12 +129,25 @@
   <p id="assist"></p>
 </section>
 <section id="trips" class="view" hidden>
-  <div class="title"><h1>Trip history</h1><a href="/diagnostics">Diagnostics ↗</a></div>
+  {% if request.is_secure %}{% include "drives.html" %}{% else %}
+  <div class="title"><h1>Drives</h1><a href="/diagnostics">Diagnostics ↗</a></div>
+  <p><a id="secure-drives">Open recorded drives over HTTPS ›</a></p>
+  <div id="drive-totals" class="totals"></div>
+  {% endif %}
+  {% if not request.environ.get("ragepilot.wifi") %}
   <p id="history-state" role="status"></p><div id="history"></div>
+  {% endif %}
 </section>
 <section id="controls" class="view" hidden>
-  <div class="title"><h1>Driving controls</h1><span id="lock"></span></div>
-  <div class="quick-actions"><button id="controls-model">Driving model</button><button id="controls-max">Cruise MAX</button></div>
+  <div class="title"><h1>Settings</h1><span id="lock"></span></div>
+  <div class="quick-actions"><button id="controls-model">Driving model</button><button id="controls-max">Cruise MAX</button><button id="controls-display">Phone display</button><button id="controls-drives">Drives</button></div>
+  {% if request.is_secure %}
+  <button id="nav-settings" aria-haspopup="dialog">Navigation &amp; Mapbox key</button>
+  <div id="device-power"><button id="device-reboot">Reboot device</button><span id="power-note" role="status"></span></div>
+  <script src="/static/device-reboot.js?v=cruise-main-3" defer></script>
+  {% endif %}
+  <div id="settings-totals" class="totals"></div>
+  <div id="shortcuts" class="shortcuts"></div>
   <p id="saved" role="status">Reading saved settings…</p>
   <article id="standby-setting"><div><b>Comma screen standby</b><small id="standby-note">Pair in the HTTPS cockpit to change standby.</small></div><button id="standby" disabled>—</button></article>
   <div id="switches"></div>
@@ -137,14 +178,20 @@
 <dialog id="display-options" aria-labelledby="display-title">
   <form method="dialog">
     <div class="title"><h2 id="display-title">Road display</h2><button value="close">Done</button></div>
-    <p>Saved on this device. These settings only change the display.</p>
+    {% if config.RAGEPILOT_SCREENLESS %}
+    <label>Alert sounds<button id="alert-audio" type="button" aria-pressed="false">Enable &amp; test</button></label>
+    <label>Alert volume <output id="volume-value" for="alert-volume">70%</output><input type="range" id="alert-volume" min="1" max="100" value="70" style="width:40%"></label>
+    <small id="audio-status" role="status">Off · Uses this device’s media volume.</small>
+    <p>Keep this page visible. Browser audio can lag or miss alerts. Use it only as a supplement.</p>
+    {% endif %}
+    <p>Display preferences are saved on this device.</p>
     <label>Path style<select id="path-style">
       <option value="auto">Match comma</option><option value="classic">Classic</option>
       <option value="rainbow">Rainbow</option><option value="rage">Rage</option><option value="off">Hidden</option>
     </select></label>
     <label>Lane lines<input type="checkbox" id="show-lanes"></label>
     <label>Outer lanes and road edges<input type="checkbox" id="show-edges"></label>
-    <label>Lead vehicle and gap<input type="checkbox" id="show-lead"></label>
+    <label>Traffic and lead gap<input type="checkbox" id="show-lead"></label>
     <label>Lane confidence and offset<input type="checkbox" id="show-stats"></label>
     <label>3D below camera in portrait<input type="checkbox" id="dual-view"></label>
     <label>Open full display on ignition<input type="checkbox" id="auto-focus"></label>
@@ -178,11 +225,12 @@
   </div>
   <button id="dismiss">Don’t suggest again</button>
 </dialog>
+{% if request.is_secure %}{% include "navigation.html" %}{% endif %}
 <nav aria-label="Workspace">
-<a href="#drive" aria-current="page"><svg><use href="#dial"/></svg>Drive</a>
+<a href="#drive" aria-current="page"><svg><use href="#dial"/></svg>Live</a>
 <a href="#telemetry"><svg><use href="#pulse"/></svg>Telemetry</a>
-<a href="#trips"><svg><use href="#trips-icon"/></svg>Trips</a>
-<a href="#controls"><svg><use href="#sliders"/></svg>Controls</a>
+<a href="#trips"><svg><use href="#trips-icon"/></svg>Drives</a>
+<a href="#controls"><svg><use href="#sliders"/></svg>Settings</a>
 <a href="#tools"><svg><use href="#tools-icon"/></svg>Tools</a>
 <a id="hal" href="/hal"><svg><use href="#mic"/></svg>Hey Hal</a>
 </nav>
@@ -215,6 +263,6 @@
   {% include 'hal_overlay.html' %}
 </aside>
 <link rel="stylesheet" href="/static/hal-panel.css">
-<script src="/static/hal.js?v=inline1"></script>
+<script src="/static/hal.js?v=dec28speed1"></script>
 {% endif %}
 </body></html>

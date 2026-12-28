@@ -5,7 +5,7 @@ During a straight slowdown, account for wheel movement that has already
 happened before building more torque close to the measured midpoint.
 """
 from collections import deque
-from math import copysign, isfinite, radians
+from math import copysign, isfinite, radians, sqrt
 from statistics import median
 
 import numpy as np
@@ -487,7 +487,11 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
   def __init__(self):
     super().__init__()
     self.bend_entry = False
-    self.widths = deque(maxlen=41)
+    self.widths = deque()
+    self.before_widths = deque(maxlen=5)
+    self.last_opening = None
+    self.width_clear = None
+    self.was_opening = False
     self.disagreement = self.lane_goal = None
     self.opening = False
     self.holding = False
@@ -504,6 +508,15 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     gap = side*(self.offset-self.estimate)
     # A given angle error appears as a larger drift at higher speeds.
     mismatch = abs(self.rate_error)/max(1., self.speed/20.)
+    # At a crossing the filtered position can still be near zero while
+    # both boundaries and the drift estimate already show departure.
+    # Restore part of the existing rate feedback without trimming the arc.
+    if (self.active and self.weight == 1. and self.hysteresis is None and self.speed >= 10.
+        and gap > .02 and side*self.offset > .03 and side*self.drift > .04
+        and len(self.frames) == 8 and all(g.confidence >= .90 and g.max_line_std <= .12
+                                         for _, g, _ in list(self.frames)[-3:])):
+      support = min(1., (gap-.02)/.04, (side*self.offset-.03)/.05, (side*self.drift-.04)/.04)
+      share = max(share, .65*support)
     if self.hysteresis is not None or gap <= .02 or mismatch <= .05 or self.weight < 1.:
       return super()._motion_correction(share)
     # Require the fitted bend to oppose the observed motion. Do not
@@ -529,8 +542,38 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
   def _reset(self):
     super()._reset()
     self.widths.clear()
+    self.before_widths.clear()
+    self.last_opening = self.width_clear = None
+    self.was_opening = False
     self.opening = False
     self._clear_tracking()
+
+  def _width_unsettled(self, stamp, eligible):
+    if self.opening:
+      if self.last_opening is not None and not self.was_opening and 0. < stamp-self.last_opening <= 1.5:
+        self.width_clear = 0
+      self.last_opening = stamp
+      self.was_opening = True
+      if self.width_clear is not None:
+        self.width_clear = 0
+      return True
+    self.was_opening = False
+    if self.width_clear is None:
+      return False
+    if not eligible:
+      self.width_clear = 0
+      return False
+    # Count consecutive camera frames, never repeated control ticks.
+    if self.width_clear and self.clear_stamp == stamp:
+      return True
+    if self.width_clear and not 0. < stamp-self.clear_stamp <= .075:
+      self.width_clear = 0
+    self.clear_stamp = stamp
+    self.width_clear += 1
+    if self.width_clear < 8:
+      return True
+    self.width_clear = None
+    return False
 
   def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
     reason = super()._target(model, speed, stamp, now, recovery, paired, blocked, measured)
@@ -545,19 +588,45 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     # window at a fork. Compare the observed span over two seconds too.
     if not self.widths or self.widths[-1][0] != stamp:
       self.widths.append((stamp, g.lane_width, g.lane_offset))
-      while stamp-self.widths[0][0] > 2.:
-        self.widths.popleft()
+      while len(self.widths) > 41 or stamp-self.widths[0][0] > 2.:
+        self.before_widths.append(self.widths.popleft())
       if len(self.widths) >= 10:
         # Only veto a sustained widening with one nearly stationary edge.
         # Narrowing and common motion of both lines are not a split.
-        old, new = list(self.widths)[:5], list(self.widths)[-5:]
+        history = list(self.widths)
+        old, new = history[:5], history[-5:]
         growth = median(row[1] for row in new) - median(row[1] for row in old)
         shift = median(row[2] for row in new) - median(row[2] for row in old)
         self.opening = growth > .12 and abs(abs(shift) - .5*growth) < .06
+        if self.opening:
+          # The five-frame median can still describe a split after both
+          # boundaries have returned. Require two fresh matching pairs.
+          width = median(row[1] for row in old)
+          center = median(row[2] for row in old)
+          returned = all(abs(y-center) + .5*abs(w-width) <= .04 for _, w, y in new[-2:])
+          # A short dip two seconds ago can look like a fork as it
+          # leaves the window. Only discount a dip bracketed by matching
+          # widths during continuous, precise, full-weight tracking.
+          dip = False
+          if (self.active and self.weight == 1. and len(self.before_widths) == 5
+              and len(history) >= 15 and stamp-self.before_widths[0][0] <= 2.30
+              and growth <= .16 and g.confidence >= .95 and g.max_line_std <= .12
+              and g.max_width_m-g.min_width_m <= .03):
+            before = median(row[1] for row in self.before_widths)
+            after = median(row[1] for row in history[5:10])
+            dip = (abs(before-after) <= .03 and min(before, after)-width >= .035
+                   and max(row[1] for row in new)-min(before, after) <= .10)
+          if dip:
+            self.opening = False
+          if returned and g.confidence >= .90 and g.max_line_std <= .12 and g.max_width_m-g.min_width_m <= .05:
+            self.opening = False
       else:
         self.opening = False
-    if self.opening:
-      return 'changing_width'
+    # A moving fork boundary can clear the two-second check for just
+    # one camera frame. After a second opening, require a complete clean
+    # observation window before starting another acquisition ramp.
+    if self._width_unsettled(stamp, reason == 'lane'):
+      return 'changing_width' if self.opening else 'width_confirming'
     if reason != 'lane':
       return reason
 
@@ -574,6 +643,8 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     else:
       self.disputed_at = None
 
+    # The existing eight-frame width check already qualified this window.
+    # Resume the normal blend as soon as steering feedback also qualifies.
     if self.ramped != stamp:
       if self.ramped is None and abs(self.lane_goal-model_accel) > 1e-6:
         # If a brief feedback interruption left a reachable lane request,
@@ -586,6 +657,9 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     if self.weight < 1.:
       self.goal = _bound(model_accel + self.weight * (self.lane_goal-model_accel), self.CEILING)
     return 'lane'
+
+  def _lane_weight(self, speed):
+    return self.weight
 
   def choose(self, model, speed, stamp, now, recovery, **kwargs):
     self.disagreement = self.lane_goal = None
@@ -615,7 +689,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       self._clear_tracking()
       self.disputed_at = disputed_at
     recovery.status.update(
-      lane_reference_weight=self.weight if self.active else 0., lane_reference_holding=self.holding,
+      lane_reference_weight=self._lane_weight(speed) if self.active else 0., lane_reference_holding=self.holding,
       lane_reference_disagreement_mps2=self.disagreement,
       lane_reference_rate_error_mps=self.rate_error if self.active else None,
       lane_reference_arc_trim_mps2=self.arc_trim if self.active else None,
@@ -628,6 +702,163 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       lane_reference_near_mps2=self.near_arc if self.active else None,
       lane_reference_feedforward_mps2=self.feedforward if self.active else None)
     return selected
+
+
+class LowSpeedApex(LaneMidpointController):
+  """Apex with low-speed qualification and full lane weighting at 12 mph."""
+  MIN_SPEED = 5.
+  FULL_SPEED = 12. * .44704
+  MAX_BOUNDARY_CURVATURE = .004
+
+  def _observe(self, model, speed, stamp, floor):
+    issue = super()._observe(model, speed, stamp, floor)
+    if issue:
+      return issue
+    _, g, preview = self.frames[-1]
+    left, right = g.boundary_curvatures
+    if max(abs(left), abs(right)) <= CamryLaneReference.MAX_BOUNDARY_CURVATURE:
+      return None
+    # A moderate bend can exceed the near-field threshold well below
+    # the lateral acceleration cap. Require the preview, both lines,
+    # the current wheel response and the model to corroborate the bend.
+    k = g.lane_curvature
+    wheel = self.wheel/speed**2
+    # Once tracking, a correction toward the midpoint can move the
+    # wheel off the road arc. Require it to follow the previous request.
+    correcting = (self.active and (wheel-k)*g.lane_offset > 0. and (self.prior-k)*g.lane_offset > 0.
+                  and abs(wheel-self.prior) <= .00045 and abs(wheel-k) <= .0009)
+    if (speed >= 10. and g.confidence >= .90 and g.max_line_std <= .15
+        and g.max_width_m-g.min_width_m <= .10 and abs(left-right) <= .0004
+        and abs(preview-k) <= .00025 and abs(model.action.desiredCurvature-k) <= .00045
+        and (abs(wheel-k) <= .00045 or correcting)):
+      return None
+    # One noisy near boundary can exceed the bend limit even when the
+    # midpoint and the longer preview still agree. Keep the current fit
+    # only across a short interruption of an established gentle arc.
+    if self._brief_boundary_noise(g, preview, speed, wheel, model.action.desiredCurvature):
+      self.hysteresis = 'curvature'
+      return None
+    self._reset()
+    return 'geometry'
+
+  def _brief_boundary_noise(self, g, preview, speed, wheel, path):
+    limit = CamryLaneReference.MAX_BOUNDARY_CURVATURE
+    k = g.lane_curvature
+    left, right = g.boundary_curvatures
+    if not (speed >= 10. and self.good >= 4 and g.confidence >= .85 and g.max_line_std <= .15
+            and g.max_width_m-g.min_width_m <= .08 and left*right > 0.
+            and abs(k) <= limit and abs(preview) <= limit and abs(preview-k) <= .00025
+            and wheel*k > 0. and path*k > 0. and abs(path-preview) <= .001
+            and abs(wheel-preview) <= min(.0015, .25/speed**2) and abs(wheel-path) <= .001):
+      return False
+    # Compare the current arc with three recent camera observations.
+    # A run of marginal frames cannot supply its own trusted baseline.
+    recent = list(self.frames)[-4:-1]
+    return (any(0. < self.stamp-t <= .20 and max(map(abs, prior.boundary_curvatures)) <= limit for t, prior, _ in recent)
+            and abs(median(arc for _, _, arc in recent)-preview) <= .0006
+            and all(abs(prior.lane_width-g.lane_width) <= .10 for _, prior, _ in recent))
+
+  def __init__(self):
+    super().__init__()
+    self._clear_low_speed()
+
+  def _reset(self):
+    super()._reset()
+    self._clear_low_speed()
+
+  def _clear_low_speed(self):
+    self.qualified = 0
+    self.last_qualified = None
+    self.settled = False
+    self.softness = 0.
+    self.soft_frame = None
+    self.persistent = 0.
+
+  def _position_gain(self, forward, arriving):
+    # Count each camera observation once. Enter near 3 cm, leave at 5.5 cm
+    # or sooner if heading and wheel motion predict an outward crossing.
+    if self.soft_frame != self.frame:
+      self.soft_frame = self.frame
+      # A sustained offset on the same side regains full feedback, even
+      # inside the quiet region. Do not count repeated control ticks.
+      if forward*self.persistent > 0.:
+        self.persistent = max(-12, min(12, self.persistent + (1 if forward > 0. else -1)))
+      else:
+        self.persistent = 1 if forward > 0. else -1 if forward < 0. else 0
+      reach = max(abs(self.offset), abs(forward), abs(forward + .5*arriving))
+      self.settled = reach < (.055 if self.settled else .03)
+      self.softness = min(1., self.softness + .2) if self.settled else 0.
+    # Retain signed position feedback even at 1 mm. Do not soften the
+    # heading, wheel damping, road curvature or the response to departure.
+    quiet = min(1., max(0., (.055-abs(forward))/.025), max(0., (.06-abs(arriving))/.04))
+    transient = min(1., (12-abs(self.persistent))/8.)
+    return 1. - .70*self.softness*quiet*transient
+
+  def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
+    reason = super()._target(model, speed, stamp, now, recovery, paired, blocked, measured)
+    if reason != 'lane' or speed >= 10.:
+      self._clear_low_speed()
+      return reason
+
+    # Check the complete observation window. Then require three sequential
+    # accepted frames, since the existing confidence check can alternate.
+    if speed <= self.MIN_SPEED:
+      reason = 'low_speed_floor'
+    elif self.good < 8 or self.hysteresis or any(g.confidence < .80 or g.max_line_std > .20 for _, g, _ in self.frames):
+      reason = 'low_speed_confidence'
+    elif abs(measured) > .004 or abs(model.action.desiredCurvature) > .004:
+      reason = 'low_speed_turn'
+    if reason != 'lane':
+      self._clear_low_speed()
+      return reason
+    if self.last_qualified != model.frameId:
+      self.qualified = self.qualified + 1 if self.last_qualified == model.frameId - 1 else 1
+      self.last_qualified = model.frameId
+    if self.qualified < 3 and not self.active:
+      return 'low_speed_confirming'
+
+    # Only taper at the speed boundary. At the floor Apex is inactive.
+    if speed < self.FULL_SPEED:
+      path = model.action.desiredCurvature * speed**2
+      self.goal = path + self._speed_share(speed)*(self.goal-path)
+    return reason
+
+  def _speed_share(self, speed):
+    # Zero slope at 12 mph keeps small speed fluctuations from bringing
+    # the model target back abruptly. Keep the acquisition ramp independent.
+    u = min(1., max(0., (speed-self.MIN_SPEED)/(self.FULL_SPEED-self.MIN_SPEED)))
+    return u*(2.-u)
+
+  def _lane_weight(self, speed):
+    return self.weight*self._speed_share(speed)
+
+  def _low_speed_offset(self):
+    # A small lateral measurement error produces more curvature at low
+    # speed. Align the eight confirmed offsets to the time of the usual
+    # three-frame median so averaging does not delay a moving midpoint.
+    if self.speed >= 7. or len(self.frames) != 8:
+      return self.offset
+    at = self.frames[-2][0]
+    aligned = sum(g.lane_offset + self.heading_speed*(at-t) for t, g, _ in self.frames)/len(self.frames)
+    # Preserve the measured offset for all safety and confidence checks.
+    return self.offset + min(1., 7.-self.speed)*(aligned-self.offset)
+
+  def _goal(self, wheel):
+    regular = super()._goal(wheel)
+    if self.speed >= 10.:
+      return regular
+    # Ease position feedback at slow speeds while retaining damping.
+    # Preserve the lane's curved reference and use the measured tangent
+    # to anticipate crossing the midpoint during the steering delay.
+    ratio = self.speed/10.
+    relative = _bound(wheel-self.near_arc, .20)
+    arriving = self.heading_speed - self.LAG*relative
+    forward = self._low_speed_offset() + self.LAG*self.heading_speed - .5*self.LAG**2*relative
+    rate = self.RESPONSE*sqrt(ratio)
+    gain = self._position_gain(forward, arriving)
+    feedback = _bound(gain*rate**2*forward + 2.*rate*arriving, self.LIMIT*ratio**2)
+    low = _bound(self.feedforward + feedback, self.CEILING)
+    return regular + min(1., (10.-self.speed)/2.)*(low-regular)
 
 
 class RagePilotController(FrogPilotCamryTorque):
@@ -650,8 +881,8 @@ class RagePilotController(FrogPilotCamryTorque):
     if mode == 'carrot':
       from openpilot.selfdrive.controls.lib.carrot_camry import CarrotCamry
       self.carrot = CarrotCamry(self.carrot_tune, self.camry_ci, self.carrot_stock)
-    self.recovery = ModelPathRecovery(ordinary_corrections=mode == 'pulse')
-    self.lane = LaneMidpointController() if mode == 'apex' else SteadyLaneReference()
+    self.recovery = ModelPathRecovery(ordinary_corrections=mode == 'pulse', partial_clearance=mode == 'apex')
+    self.lane = LowSpeedApex() if mode == 'apex' else SteadyLaneReference()
     self.mode = mode
 
   def _reset_history(self):

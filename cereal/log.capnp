@@ -962,6 +962,14 @@ struct ModelDataV2 {
   # e2e lateral planner
   lateralPlannerSolutionDEPRECATED @25: LateralPlannerSolution;
   action @26: Action;
+  steeringPreview @27 :SteeringPreview;  # display only, absent on plan-only models
+
+  struct SteeringPreview {
+    x @0 :Float32;  # forward metres
+    y @1 :Float32;  # right metres
+    z @2 :Float32;  # down metres relative to the predicted path origin
+    curvature @3 :Float32;
+  }
 
   struct LeadDataV2 {
     prob @0 :Float32; # probability that car is your lead at time t

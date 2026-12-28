@@ -1,5 +1,6 @@
 """Road H.264 for paired phones and an on-demand local offroad preview."""
 from contextlib import contextmanager
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -80,6 +81,29 @@ def preview_ready(parked):
           isinstance(temp, (int, float)) and temp < OFFROAD_DANGER_TEMP)
 
 
+def synchronized_packets(video):
+  """Send a type-2 overlay packet before its video packet, without delaying video for a model."""
+  import cereal.messaging as messaging
+  from openpilot.selfdrive.frogpilot.diagnostics import cockpit_snapshot, lane_position, radar_leads
+
+  sm = messaging.SubMaster(["modelV2", "liveCalibration", "radarState"], frequency=20)
+  for packet in video:
+    sm.update(0)
+    now = time.monotonic()
+    def fresh(name, age):
+      return sm.valid[name] and 0 <= now - sm.logMonoTime[name] * 1e-9 <= age
+
+    frame = struct.unpack_from("!I", packet, 4)[0]
+    model = sm["modelV2"]
+    if fresh("modelV2", .25) and abs(frame - model.frameId) <= 5:
+      calibration = sm["liveCalibration"] if fresh("liveCalibration", 1.) else None
+      data = cockpit_snapshot(dict(lane=lane_position(model), radar_leads=radar_leads(sm, now)), model, calibration)
+      payload = json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
+      yield struct.pack("!IIB", len(payload), frame, 2) + payload + packet
+    else:
+      yield packet
+
+
 def register_preview(app, parked, onroad_camera):
   """Only registered on the loopback server with its same-origin request guard."""
   def response(stream):
@@ -104,9 +128,12 @@ def register_preview(app, parked, onroad_camera):
     if not onroad_camera():
       return jsonify(error="Onroad camera unavailable."), 409
 
+    overlay = request.headers.get("X-Road-Overlay") == "1"
+
     def stream():
-      yield from packets(msgq.sub_sock("qRoadEncodeData", timeout=300), onroad_camera,
+      video = packets(msgq.sub_sock("qRoadEncodeData", timeout=300), onroad_camera,
                          startup_timeout=4, check_interval=.1)
+      yield from synchronized_packets(video) if overlay else video
     return response(stream)
 
   @app.post("/road/live")

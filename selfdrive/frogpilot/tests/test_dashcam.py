@@ -128,3 +128,32 @@ def test_custom_stream(root):
       return SimpleNamespace(status=204,close=lambda:None)
     pool.return_value.__enter__.return_value.urlopen.side_effect=receive
     web.upload(path,'road.mp4',cfg,'custom',True)
+
+
+def test_model_frames_are_local_gated_and_pruned_with_video(root):
+  import json
+  health = dict(onroad=True, recording=True, recording_enabled=True, published_at_unix=cam.time.time(),
+                cockpit=dict(road=dict(frame=102, path=[], lines=[[], []])))
+  rec = cam.Recorder(root, lambda: json.dumps(health))
+  for i in range(24):
+    if i == 8:
+      health['recording_enabled'] = False
+      health['cockpit']['road']['frame'] = 110
+    if i == 12:
+      health.update(recording_enabled=True, published_at_unix=0)
+    if i == 16:
+      health.update(published_at_unix=cam.time.time(), cockpit=None)
+    if i == 20:
+      health['cockpit'] = dict(road=dict(frame=40))
+    pkt = packet(i, i == 0)
+    pkt.idx.frameId = 100+i
+    rec.push(pkt)
+  rec.close()
+  part, = cam.segments(root)
+  assert part['frames'] == 24
+  path = root/(part['id']+'.scene')
+  assert path.stat().st_mode & 0o077 == 0
+  (run, frame, data), = [json.loads(line) for line in path.read_text().splitlines()]
+  assert (run, frame, data['road']['frame']) == (part['run'], 2, 102)
+  assert cam.prune(root, [part], 60*60*20)
+  assert not path.exists()

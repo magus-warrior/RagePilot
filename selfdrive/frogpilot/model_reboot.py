@@ -179,11 +179,8 @@ def coordinator():
   with _instance_lock:
     if _instance is None:
       from openpilot.common.params import Params
-      from openpilot.selfdrive.frogpilot.frogpilot_variables import DEFAULT_CLASSIC_MODEL, MODELS_PATH
       from openpilot.selfdrive.toad_modeld.artifact import installed, MODELS
       def available(model):
-        if model == DEFAULT_CLASSIC_MODEL:
-          return (MODELS_PATH / f'{model}.thneed').is_file()
         return model in MODELS and installed(model)
       _instance = ModelReboot(Params(), available)
     return _instance

@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 
 from openpilot.selfdrive.toad_modeld.bootstrap import configure_runtime
-from openpilot.selfdrive.toad_modeld.action import action_from_outputs
+from openpilot.selfdrive.toad_modeld.action import action_from_outputs, update_steering_preview
 from openpilot.selfdrive.toad_modeld.artifact import MODEL_ID, MODELS
 from openpilot.selfdrive.toad_modeld.install import require_offroad
 
@@ -30,6 +30,7 @@ def main():
   state = PublishState()
   previous = log.ModelDataV2.Action(longitudinalValid=True)
   timings = []
+  preview = 0.
   for frame in range(args.frames):
     require_offroad()
     started = time.perf_counter()
@@ -41,6 +42,7 @@ def main():
     extended = messaging.new_message('modelV2')
     pose = messaging.new_message('cameraOdometry')
     fill_model_msg(base, extended, outputs, action, state, frame, frame, frame, 0, 1234, latency, True)
+    preview = update_steering_preview(extended.modelV2, outputs, 15, preview)
     fill_pose_msg(pose, outputs, frame, 0, 1234, True)
     for message in (base, extended, pose):
       with log.Event.from_bytes(message.to_bytes()) as decoded:

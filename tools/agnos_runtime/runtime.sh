@@ -7,6 +7,19 @@ expected=1badfe72851628d6cf9200a53a6151bb4e797b49c717141409fc57138eae388a
 script=$(realpath "${BASH_SOURCE[0]}")
 repo=$(realpath "$(dirname "$script")/../..")
 cd "$repo"
+# Do not require a mounted legacy OS for the compact screenless installation.
+if [[ ${1:-} == observe && -x /data/ragepilot-port/native/bin/python3 && -f /data/ragepilot-port/compact_screenless.sh ]]; then
+  [[ $(id -u) == 0 && -f /AGNOS && -f /TICI && -f /data/ragepilot-lite ]]
+  [[ $(< /VERSION) == 20.8 && $(< "$base/bench") == 20.8 && $(abctl --boot_slot) == _b && -s .ragepilot-commit ]]
+  result=0
+  /usr/bin/setpriv --reuid=comma --regid=comma --init-groups /usr/bin/bash /data/ragepilot-port/compact_screenless.sh || result=$?
+  if [[ $result == 85 && -f /data/params/d/DoReboot && $(< /data/params/d/DoReboot) == 1 ]]; then
+    systemctl reboot
+  else
+    exit "$result"
+  fi
+  exit 0
+fi
 case "${1:-check}" in
   check)
     exec bash tools/agnos_runtime/probe.sh

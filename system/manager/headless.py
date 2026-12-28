@@ -25,12 +25,24 @@ def offroad(params, shared):
           not params.get_bool("IsEngaged") and not shared.get_bool("IsOnroad"))
 
 
+def cruise_readback(cs, cc, controls, fresh):
+  import math
+  if not (fresh and cs.canValid and cs._has('cruiseState') and cs.cruiseState.available and
+          cs.cruiseState.enabled and controls.enabled and cc.longActive):
+    return None
+  stock, maximum = cs.cruiseState.speed * 3.6, controls.vCruise
+  if not all(math.isfinite(x) and 0 < x <= 145.01 for x in (stock, maximum)):
+    return None
+  return dict(stock_kph=round(stock, 2), max_kph=round(maximum, 2))
+
+
 def camera_ready(state, now):
   return (state.get("manager") is True and state.get("ignition") is True and state.get("started") is True and
           state.get("encoding") is True and 0 <= now - state.get("checked", -2) < 1)
 
 
 def configure(app, parked, status=None, phone=None):
+  from openpilot.selfdrive.frogpilot.controls.lib import limit_review
   from openpilot.system.manager.screenless_controls import COOKIE, MODELS, CONTROLS
   from flask import jsonify, request
   from openpilot.system.manager.screenless_wifi import DISPLAY_KEYS
@@ -43,15 +55,38 @@ def configure(app, parked, status=None, phone=None):
     return status is not None and status().get("camera") is True
 
   register_preview(app, parked, onroad_camera)
+  if phone:
+    from openpilot.selfdrive.frogpilot.window_control.voice import register as register_windows
+    register_windows(app, lambda: phone.paired(request.cookies.get(COOKIE)))
+    from openpilot.selfdrive.frogpilot.fleetmanager import drive_library, device_reboot
+    device_reboot.register(app, lambda: status is not None and status().get('observer') is False
+                           and phone.paired(request.cookies.get(COOKIE)))
+    drive_library.register(app, lambda: phone.paired(request.cookies.get(COOKIE)), parked)
+    from openpilot.selfdrive.frogpilot.fleetmanager import navigation
+    navigation.register(app, lambda: phone.paired(request.cookies.get(COOKIE)), parked)
 
   @app.before_request
   def check_request():
     if request.environ.get('ragepilot.wifi'):
+      if request.endpoint == 'cockpit_navigation':
+        return None  # Paired HTTPS only, with same-origin validation on every write.
+      if request.endpoint == 'device_reboot' and request.method == 'POST':
+        return None  # This endpoint checks pairing, origin and one-time confirmation.
+      if request.path in ('/hal/windows', '/vehicle-controls') or request.path.startswith('/api/vehicle/'):
+        if not phone or not status or status().get('observer') or not phone.paired(request.cookies.get(COOKIE)):
+          return jsonify(error='Use the paired phone.'), 403
+        if request.method == 'POST' and request.headers.get('Origin') != request.host_url.rstrip('/'):
+          return jsonify(error='Same origin required.'), 403
+        return None
+      # Only these registered, read-only endpoints. Each checks pairing and
+      # fresh ignition-off status before accessing a recording.
+      if request.method in ('GET', 'HEAD') and request.endpoint in ('drive_list', 'drive_trace', 'drive_video'):
+        return None
       read = request.method in ('GET', 'HEAD') and (request.path in ('/', '/ragepilot/health') or request.path.startswith('/static/'))
       camera = request.method == 'POST' and request.path in ('/road/live', '/road/drive')
       if phone and request.method in ('GET', 'HEAD') and request.path == '/hal/status':
         return None
-      if phone and request.path in (MODELS, CONTROLS, '/ragepilot/phone', '/ragepilot/model-reboot'):
+      if phone and request.path in (MODELS, CONTROLS, '/ragepilot/phone', '/ragepilot/model-reboot', '/ragepilot/limit-review', '/ragepilot/cruise'):
         if request.method == 'POST':
           if (request.headers.get('Origin') != request.host_url.rstrip('/') or not request.is_json or
               not request.content_length or request.content_length > 512):
@@ -67,8 +102,39 @@ def configure(app, parked, status=None, phone=None):
           if token:
             response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite='Strict', max_age=30*86400)
           return response
+        # Recognize returning devices across browser profiles and DHCP changes.
+        # Keep changes and vehicle commands behind the existing pairing check.
+        if not paired and request.method == 'GET' and request.path in (MODELS, CONTROLS) and phone.recognized(request.remote_addr):
+          data = phone.handle(request.path).get_json()
+          data.update(recognized=True, writable=False, staging=False, model_reboot=False,
+                      notice='Recognized phone · Open your paired browser to make changes.')
+          return jsonify(data)
         if not paired or request.path == '/ragepilot/phone':
           return jsonify(error='This browser is display only. Open the paired phone.'), 403
+        if request.path == '/ragepilot/cruise':
+          if status and status().get('observer'):
+            return jsonify(error='Display only.'), 403
+          from openpilot.selfdrive.frogpilot.fleetmanager.cruise import max_request
+          data = request.get_json(silent=True) if request.method == 'POST' else None
+          if not isinstance(data, dict) or (data != {'action':'choices'} and set(data) != {'ticket','unit','speed'}):
+            return jsonify(error='Invalid MAX request.'), 400
+          with phone.lock:
+            live = status() if status else {}
+            if live.get('observer') or not (live.get('started') and live.get('ignition') and live.get('manager') and live.get('cruise_targets')):
+              return jsonify(error='MAX requires active Camry cruise and fresh driving data.'), 409
+            try:
+              return max_request(data)
+            except (OSError, ValueError):
+              return jsonify(error='MAX unavailable. Check the device.'), 503
+        if request.path == '/ragepilot/limit-review':
+          data = request.get_json(silent=True) if request.method == 'POST' else None
+          if not isinstance(data, dict) or set(data) != {'id', 'choice'}:
+            return jsonify(error='Choose a current sign.'), 400
+          live = status() if status else {}
+          if not (live.get('started') and live.get('ignition') and live.get('manager') and
+                  limit_review.respond(data['id'], data['choice'])):
+            return jsonify(error='Sign expired or already answered.'), 409
+          return jsonify(received=True)
         if request.path == '/ragepilot/model-reboot':
           if request.method == 'POST':
             data = request.get_json(silent=True)
@@ -118,6 +184,9 @@ def configure(app, parked, status=None, phone=None):
       data.update(screenless=True, agnos=os.environ["AGNOS_VERSION"])
       if status is not None:
         data.update(status())
+        if (wifi and phone and request.path == '/ragepilot/health' and data.get('fresh') and data.get('started')
+            and data.get('ignition') and data.get('manager') and phone.paired(request.cookies.get(COOKIE))):
+          data['limit_review'] = limit_review.current()
         if wifi or not parked():
           data["writable"] = False
       response.set_data(app.json.dumps(data))
@@ -163,7 +232,9 @@ def main():
     quiet = (fresh('carState', .35) and fresh('carControl', .35) and fresh('controlsState', .35) and cs.canValid and
              cs._has('cruiseState') and not cs.cruiseState.enabled and not cs.cruiseState.available and
              not (cc.enabled or cc.latActive or cc.longActive or controls.enabled))
-    latest.update(quiet=quiet, missing=missing, ignition=ignition, started=device, checked=now, alert=alert,
+    targets = cruise_readback(cs, cc, controls, fresh('carState', .25) and fresh('carControl', .25) and fresh('controlsState', .25))
+    latest.update(cruise_targets=targets, quiet=quiet, missing=missing, ignition=ignition, started=device, checked=now, alert=alert,
+                  sound=controls.alertSound.raw if fresh("controlsState", .35) else 0,
                   manager=fresh("managerState", 2), encoding=encoding)
 
     phone.tick()
@@ -173,7 +244,9 @@ def main():
             latest.get('ignition') is True and 0 <= time.monotonic() - latest['checked'] < .4)
 
   def status():
-    return dict(observer=True, cruise_off=cruise_off(), camera=camera_ready(latest, time.monotonic()), stopped=latest.get("missing", []), ignition=latest.get("ignition"), started=latest.get("started"),
+    return dict(observer=os.getenv("RAGEPILOT_OBSERVER") == "1", cruise_off=cruise_off(), camera=camera_ready(latest, time.monotonic()), stopped=latest.get("missing", []), ignition=latest.get("ignition"), started=latest.get("started"),
+                cruise_targets=latest.get('cruise_targets') if 0 <= time.monotonic() - latest.get('checked', 0) < .3 else None,
+                sound=latest.get("sound", 0) if 0 <= time.monotonic() - latest.get("checked", 0) < .4 else 0,
                 manager=latest.get("manager", False), alert=latest.get("alert", ""))
 
   def parked():

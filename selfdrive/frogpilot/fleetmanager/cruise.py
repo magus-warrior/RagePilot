@@ -79,20 +79,25 @@ def register(app, address, store):
           response = jsonify(paired=False)
           response.delete_cookie(COOKIE, secure=True, httponly=True, samesite='Strict')
           return response
-        if data == {'action':'choices'}:
-          try:
-            state = exchange()
-          except OSError:
-            return jsonify(paired=True, available=False)
-          return jsonify(paired=True, available=state['ticket'] != '0', **state)
-        if (set(data) != {'ticket','speed','unit'} or type(data['speed']) is not int or not 0 < data['speed'] <= 145
-            or data['unit'] not in ('mph','km/h') or not isinstance(data['ticket'], str) or not data['ticket'].isascii()
-            or not data['ticket'].isdigit() or not 0 < int(data['ticket']) < 2**64):
-          return jsonify(error='Invalid cruise request.'), 400
-        target = round(data['speed'] * (1.609344 if data['unit']=='mph' else 1.), 1)
-        result = exchange(int(data['ticket']), target)
-        if result['ticket'] != data['ticket']:
-          return jsonify(error='MAX unchanged. Check the current speed and reopen Cruise.'), 409
-        return jsonify(paired=True, applied=True, current=result['current'])
+        return max_request(data)
       except (OSError, ValueError):
         return jsonify(error='Could not verify the request. Check the device.'), 503
+
+
+def max_request(data):
+  """Validate an already authorized request under the caller’s lock."""
+  if data == {'action':'choices'}:
+    try:
+      state = exchange()
+    except OSError:
+      return jsonify(paired=True, available=False)
+    return jsonify(paired=True, available=state['ticket'] != '0', **state)
+  if (set(data) != {'ticket','speed','unit'} or type(data['speed']) is not int or not 0 < data['speed'] <= 145
+      or data['unit'] not in ('mph','km/h') or not isinstance(data['ticket'], str) or not data['ticket'].isascii()
+      or not data['ticket'].isdigit() or not 0 < int(data['ticket']) < 2**64):
+    return jsonify(error='Invalid cruise request.'), 400
+  target = round(data['speed'] * (1.609344 if data['unit']=='mph' else 1.), 1)
+  result = exchange(int(data['ticket']), target)
+  if result['ticket'] != data['ticket']:
+    return jsonify(error='MAX unchanged. Check the current speed and reopen Cruise.'), 409
+  return jsonify(paired=True, applied=True, current=result['current'])

@@ -45,6 +45,9 @@
   wakeVoice.type = 'checkbox';
   wakeVoice.autocomplete = 'off';
   wakeVoice.id = 'wake-voice';
+  if (document.body.hasAttribute('data-screenless')) {
+    try { wakeVoice.checked=localStorage.getItem('ragepilot.hal.spoken')==='on'; } catch {}
+  }
   const voiceChoice = document.createElement('label');
   voiceChoice.className = 'switch';
   voiceChoice.textContent = 'Speak hands-free replies (pauses mic)';
@@ -65,9 +68,10 @@
     counts.textContent = mode==='wake' ? 'Mic sessions '+sessions+' · Phrases '+phrases+' · Commands '+commands : '';
   }
   const player = new Audio();
-  let partialTimer, audioDeadline, listenDeadline, followTimer, followUntil = 0, retries = 0;
+  let partialTimer, audioWatch, audioDeadline, listenDeadline, followTimer, followUntil = 0, retries = 0;
   function listeningLabel() {
-    return pending ? 'Say confirm or cancel' : mode !== 'wake' ? 'Listening…'
+    if (pending?.ticket) return 'Tap if clear or say cancel';
+    return pending?.drive ? 'Say yes or no' : pending ? 'Say confirm or cancel' : mode !== 'wake' ? 'Listening…'
       : performance.now() < followUntil ? 'Go ahead · Listening for your question' : 'Listening for “Hey Hal”'+(wakeVoice.checked ? '' : ' · Continuous');
   }
   function clearFollow() {
@@ -75,6 +79,7 @@
     followUntil = 0;
   }
   function silence() {
+    clearTimeout(audioWatch);
     clearTimeout(audioDeadline);
     player.onended = player.onerror = null;
     player.pause();
@@ -142,6 +147,7 @@
     } catch { /* The phone still has its own confirm and cancel buttons. */ }
   }
   function clearQuestion() {
+    if (pending?.ticket) el('yes').textContent='Confirm';
     if (pending?.id) {
       clearTimeout(pending.poll);
       mirror(pending,{clear:true}).catch(()=>{});
@@ -191,6 +197,7 @@
     let done = false;
     const finish = () => {
       if (done || sequence !== id) return;
+      clearTimeout(audioWatch);
       clearTimeout(audioDeadline);
       done = true;
       speaking = false;
@@ -208,10 +215,23 @@
       finish();
       silence();
     }, Math.min(45000, 6000 + text.length * 90));
+    // A phone can lose playback focus without emitting ended/error.
+    // Ignore callbacks belonging to an earlier reply or a stopped session.
+    function watchPlayback(playing) {
+      if (mode!=='wake' || done || sequence!==id) return;
+      clearTimeout(audioWatch);
+      const check=()=>{
+        if (done || sequence!==id) return;
+        if (playing()) audioWatch=setTimeout(check,250);
+        else { finish(); silence(); }
+      };
+      audioWatch=setTimeout(check,1200);
+    }
     let attempted = false;
     const localVoice = () => {
       if (sequence !== id || done || attempted) return;
       attempted = true;
+      clearTimeout(audioWatch);
       try {
         const voice = synth?.getVoices().find(v => v.localService && /^en/i.test(v.lang));
         if (!voice) return finish();
@@ -220,6 +240,7 @@
         speech.lang = voice.lang;
         speech.onend = speech.onerror = finish;
         synth.speak(speech);
+        if (!done && typeof synth.speaking==='boolean') watchPlayback(()=>synth.speaking && !synth.paused);
       } catch { finish(); }
     };
     const clip = recordings.get(text);
@@ -227,32 +248,219 @@
     player.src = '/static/hal/'+clip+'.mp3';
     player.onended = finish;
     player.onerror = localVoice;
+    let position=-1, advanced=performance.now();
+    watchPlayback(()=>{
+      if (player.currentTime!==position) {position=player.currentTime;advanced=performance.now();}
+      return !player.ended && !player.paused && performance.now()-advanced<1200;
+    });
     try { player.play()?.catch(localVoice); } catch { localVoice(); }
   }
-  function confirm(yes) {
+  async function windowAPI(data) {
+    const response=await fetch('/hal/windows',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(data),cache:'no-store',signal:AbortSignal.timeout(4500)});
+    const result=await response.json();
+    if (!response.ok) throw Error(result.error || 'Window request failed.');
+    return result;
+  }
+  let windowRun=0;
+  function stopButton() {
+    let button=el('window-stop');
+    if (!button) {
+      button=document.createElement('button');
+      button.id='window-stop';
+      button.textContent='STOP WINDOWS';
+      button.style.cssText='position:fixed;bottom:12px;left:12px;background:#a31225;color:white;padding:16px;z-index:2147483647';
+      button.onclick=stopWindows;
+      document.body.appendChild(button);
+    }
+    return button;
+  }
+  async function stopWindows() {
+    clearQuestion();
+    ++sequence;
+    ++windowRun;
+    try {
+      const result=await windowAPI({stop:true});
+      stopButton().hidden=true;
+      reply(result.active_job?'Stop requested.':'No active window job.');
+    } catch { reply('Stop unconfirmed. Check the windows.'); }
+  }
+  async function moveWindows(ticket) {
+    const run=++windowRun;
+    stopButton().hidden=false;
+    el('reply').textContent='Sending window request…';
+    try {
+      const {job}=await windowAPI({clear:ticket});
+      if (run!==windowRun) return stopWindows();
+      for (let i=0; i<180 && run===windowRun; i++) {
+        const state=await windowAPI({job});
+        if (run!==windowRun) return;
+        if (['completed','failed','cancelled'].includes(state.status)) {
+          stopButton().hidden=true;
+          el('reply').textContent=state.error || 'Window job '+state.status+'.';
+          return;
+        }
+        await new Promise(resolve=>setTimeout(resolve,550));
+      }
+    } catch (error) {
+      if (run===windowRun) el('reply').textContent=error.message+' Check the windows.';
+    }
+  }
+  async function previewWindows(phrase,id) {
+    try {
+      const result=await windowAPI({phrase});
+      if (id!==sequence || document.hidden) return;
+      const question=result.label+' No jam protection. Tap only if all openings are clear.';
+      const action=pending={ticket:result.ticket,ready:false};
+      el('question').textContent=question;
+      el('yes').textContent='Clear · Run';
+      el('yes').disabled=true;
+      el('pending').hidden=false;
+      const expire=()=>{clearQuestion(); reply('Window request expired.');};
+      timer=setTimeout(expire,20000);
+      reply(question,()=>{
+        if (pending!==action) return;
+        clearTimeout(timer);
+        action.ready=true;
+        action.expires=performance.now()+8000;
+        el('yes').disabled=false;
+        timer=setTimeout(expire,8000);
+      });
+    } catch (error) { if (id===sequence) reply(error.message); }
+  }
+  function confirm(yes, tapped=false) {
+    if (pending?.ticket && yes && !tapped) return;
     const action = pending;
     clearQuestion();
     if (!action || !action.ready || performance.now() >= action.expires || document.hidden)
       return reply('No request is awaiting confirmation.');
     if (!yes) return reply('Cancelled.');
+    if (action.ticket) return moveWindows(action.ticket);
+    if (action.drive) return applyPreview(action.drive);
     stop();
     location.assign(action.path);
   }
-  function propose(label, path) {
-    const question = 'Open '+label+' on this phone?';
-    const action = pending = {path, ready:false};
+  // The offline demo owns this state. Never infer a vehicle write from a preview.
+  const demo=el('drive-simulation');
+  const simulated={limiter:false,profile:'Standard',speed:'48 mph',stock:48,source:'Car',controller:'50 mph'};
+  const park=el('demo-park'), roof=el('demo-roof');
+  const windows=['front left','front right','rear left','rear right'];
+  const positions=new Map(windows.map(name=>[name,'down']));
+  let roofPosition='closed';
+  function bodyRequest(q) {
+    const text=q.replace(/\b(?:sun|moon) roof\b/g,'sunroof').replace(/\bmoonroof\b/g,'sunroof');
+    if (!/\b(?:windows?|sunroof)\b/.test(text)) return false;
+    if (!demo || !park?.checked) {
+      reply(demo?'Select simulated Park first.':'Body controls unavailable by voice.');
+      return true;
+    }
+    const normalized=text.replace(/^(open|close|raise|lower|tilt) (?:the )?(.+)$/,'$2 $1')
+      .replace(/^roll (up|down) (?:the )?(.+)$/,'$2 $1').replace(/^(?:roll )?(?:the )?/,'');
+    const match=normalized.match(/^(.+) (up|down|open|close|raise|lower|tilt|tilt up|tilt down)$/);
+    if (!match) { reply('Name one window, all windows, or the sunroof and an action.'); return true; }
+    const [,target,action]=match;
+    if (target==='sunroof') {
+      const position=({open:'open',close:'closed',tilt:'tilted','tilt up':'tilted','tilt down':'closed'})[action];
+      if (!roof.checked || !position) reply('Sunroof or action unavailable.');
+      else propose(null,null,{body:{roof:position},question:'Sunroof '+position+'. Clear all hands from the sunroof. Are you ready?'});
+      return true;
+    }
+    const name=target.replace(/ window$/,'');
+    const alias=({'driver':'front left','driver s':'front left','left front':'front left','right front':'front right',
+      'passenger':'front right','front passenger':'front right','right passenger':'front right',
+      'right rear':'rear right','left rear':'rear left','back right':'rear right','back left':'rear left'})[name] || name;
+    const targets=target==='all windows'?windows:target.endsWith(' window') && windows.includes(alias)?[alias]:[];
+    if (!targets.length || action.startsWith('tilt')) {reply('Specify front or rear and left or right.');return true;}
+    const direction=['up','close','raise'].includes(action)?'up':'down';
+    const label=targets.length===4?'all four windows':alias+' window';
+    const opening=targets.length===4?'all four windows':'the '+label;
+    const question='Roll '+opening+' '+direction+'. Clear all hands from '+opening+'. Are you ready?';
+    propose(null,null,{body:{targets,direction},question});
+    return true;
+  }
+  function showDemo() {
+    el('demo-max').hidden=park.checked;
+    el('demo-max').dataset.source=simulated.source;
+    el('demo-source').textContent=simulated.source;
+    el('demo-value').textContent=simulated.speed;
+    el('stock-value').textContent='Car '+simulated.stock+' mph';
+    el('wheel-up').disabled=el('wheel-down').disabled=park.checked || simulated.limiter;
+    if (park?.checked) {
+      demo.textContent='Park · '+[...positions].map(([name,value])=>name+' '+value).join(' · ')+
+        (roof.checked?' · Sunroof '+roofPosition:' · No sunroof');
+      return;
+    }
+    demo.textContent='Assist on · MAX '+simulated.speed+' · Limiter '+(simulated.limiter?'on':'off')+' · '+simulated.profile;
+  }
+  if (demo) {
+    showDemo();
+    for (const [id,delta] of [['wheel-up',1],['wheel-down',-1]]) el(id).onclick=()=>{
+      clearQuestion();
+      simulated.stock=Math.max(5,Math.min(90,simulated.stock+delta));
+      simulated.speed=simulated.stock+' mph';
+      simulated.source='Car';
+      showDemo();
+      reply('Steering wheel · '+simulated.speed);
+    };
+    for (const input of [park,roof]) input.onchange=()=>{
+      clearQuestion();
+      if (park.checked && !simulated.limiter) {
+        simulated.source='Car';
+        simulated.speed=simulated.stock+' mph';
+      }
+      showDemo();
+      reply('Simulation updated.');
+    };
+  }
+  function preview(command) {
+    if (!demo) return reply('Voice changes are unavailable in this cockpit. No change made.');
+    if (park.checked) return reply('Select simulated Drive for driving commands.');
+    if (command.speed && simulated.limiter)
+      return propose(null,null,{limiter:false,next:command,question:'Speed Limit Controller is on. Turn it off first?'});
+    const question=command.speed?'Set cruise to '+command.speed+'?':command.profile?'Set driving to '+command.profile+'?':
+      command.limiter?'Turn on Speed Limit Controller with saved offsets?':'Turn off Speed Limit Controller?';
+    return propose(null,null,{...command,question});
+  }
+  function applyPreview(command) {
+    if (!demo || (command.speed && simulated.limiter)) return reply('No change made.');
+    if (command.body) {
+      if (!park.checked || (command.body.roof && !roof.checked)) return reply('Cancelled.');
+      if (command.body.roof) roofPosition=command.body.roof;
+      else for (const target of command.body.targets) positions.set(target,command.body.direction);
+      showDemo();
+      return reply('Simulation updated.');
+    }
+    if (park.checked) return reply('Cancelled.');
+    if (command.speed) {
+      simulated.speed=command.speed;
+      simulated.source='Voice';
+    } else if (command.profile) simulated.profile=command.profile;
+    else if (simulated.limiter!==command.limiter) {
+      simulated.limiter=command.limiter;
+      simulated.source=command.limiter?'Controller':'Hold';
+      if (command.limiter) simulated.speed=simulated.controller;
+    }
+    showDemo();
+    if (command.next) return preview(command.next);
+    reply('Simulation · '+demo.textContent);
+  }
+  function propose(label, path, drive) {
+    const question = drive?.question || 'Open '+label+' on this phone?';
+    const action = pending = {path, drive, ready:false};
+    el('yes').textContent=drive?'Yes':'Confirm';
+    el('no').textContent=drive?'No':'Cancel';
     el('question').textContent = question;
     el('pending').hidden = false;
     el('yes').disabled = true;
     timer = setTimeout(() => { clearQuestion(); reply('Request expired.'); }, 20000);
-    reply(question+' Confirm or cancel.', () => {
+    reply(question+(drive?' Yes or no?':' Confirm or cancel.'), () => {
       if (pending !== action) return;
       clearTimeout(timer);
       action.ready = true;
       action.expires = performance.now()+8000;
       el('yes').disabled = false;
       // getRandomValues also works on the device's LAN HTTP address.
-      if (window.crypto?.getRandomValues) {
+      if (!drive && window.crypto?.getRandomValues) {
         const bytes = window.crypto.getRandomValues(new Uint8Array(16));
         action.id = Array.from(bytes, b => b.toString(16).padStart(2,'0')).join('');
         watch(action);
@@ -265,25 +473,33 @@
     const phrase = raw.toLowerCase().trim().replace(/\s+/g,' ').replace(/^hey hall?[, ]+/, '').replace(/[.!?]$/, '').trim();
     const match = phrase.match(/^set (?:the )?(?:cruise(?: control)?(?: speed)?|speed|max)(?: to| at)? (.+)$/);
     if (!match) return null;
-    const parts = match[1].match(/^(.+?)(?: *(mph|miles per hour|km\/h|kph|kilometers per hour))?$/);
+    const parts = match[1].match(/^(.+?)(?: *(mph|miles per hour|km\/h|kmh|kph|kilomet(?:er|re)s per hour))?$/);
     const unit = parts[2] ? (/^m/.test(parts[2]) ? 'mph' : 'km/h') : document.body.dataset.cruiseUnits;
     const number = parts[1].trim();
     const small = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
     const tens = 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
-    const words = number.split(/[ -]/);
-    let speed = /^\d{1,3}$/.test(number) ? Number(number) : small.indexOf(number);
-    if (words.length <= 2 && tens.indexOf(words[0]) >= 2) {
-      const ones = words.length === 1 ? 0 : small.indexOf(words[1]);
-      if (ones >= 0 && ones < 10) speed = 10*tens.indexOf(words[0]) + ones;
+    function belowHundred(text) {
+      if (small.includes(text)) return small.indexOf(text);
+      const [first,last,...extra]=text.split(/[ -]/);
+      const ten=tens.indexOf(first), one=last===undefined?0:small.indexOf(last);
+      if (ten<2 || extra.length || one<0 || one>9 || (last!==undefined && !one)) return -1;
+      return ten*10+one;
+    }
+    const hundred=number.match(/^one hundred(?: (?:and )?(.+))?$/);
+    let speed=/^\d{1,3}$/.test(number)?Number(number):belowHundred(number);
+    if (hundred) {
+      const rest=hundred[1] ? belowHundred(hundred[1]) : 0;
+      speed=rest<0?-1:100+rest;
     }
     if (speed < 0) return 'Say one whole cruise speed and its units. No change made.';
     if (!['mph','km/h'].includes(unit)) return 'Specify miles per hour or kilometers per hour. No change made.';
     const kph = unit==='mph' ? speed*1.609344 : speed;
     if (kph<8 || kph>145) return 'That speed is outside the cruise range. No change made.';
+    if (demo) return {speed:speed+' '+unit};
     if (location.protocol==='https:' && location.port==='8443' && window.openCruise) {
       if (el('max-dialog')?.open) return 'Close the current cruise review first.';
+      if (el('hal-panel')) el('hal-close').click();
       window.openCruise(unit,speed);
-      if (document.body.hasAttribute('data-screenless')) return 'I heard '+speed+' '+unit+'. Dashcam mode. Cruise unchanged.';
       return 'I heard '+speed+' '+unit+'. Review cruise MAX and tap Set to confirm.';
     }
     return 'I heard '+speed+' '+unit+'. Cruise is unchanged. Use the steering wheel controls.';
@@ -293,6 +509,8 @@
     let words=text.toLowerCase().replace(/[^a-z]+/g,' ').trim();
     if (!el('hal-orb') && !/^hey hall? /.test(words)) return;
     words=words.replace(/^(?:(?:hey|hi|okay) (?:hall?|how|al|hell|hail)|hall?) /,'').replace(/^please | please$/g,'');
+    if (/^(?:what is |what s |check |tell me )?(?:the |my )?cruise(?: control)? (?:speed|target|max|set to)$/.test(words)) return 'cruise target';
+    if (/\b(limiter|limit controller|offsets?)\b/.test(words)) return;
     if (/\b(open|set|change|confirm|cancel|cruise|steer|brake|stop|start|reboot)\b/.test(words)) return;
     if (words==='how hot is it') return 'temperature';
     if (words==='are you recording' || words==='is it recording') return 'recording';
@@ -303,19 +521,32 @@
   function missed(text) {
     if (!el('hal-orb')) return;
     el('heard').textContent='Heard “'+text.slice(0,100)+'”';
-    el('reply').textContent=pending ? 'Say confirm or cancel.' :
+    el('reply').textContent=pending?.drive ? 'Say yes or no.' : pending ? 'Say confirm or cancel.' :
       'Try “check memory” or “what model is selected?” For actions, say “Hey Hal” first.';
   }
+  window.halLimitPrompt=(question,ready)=>{
+    if (mode!=='wake' || pending || speaking || document.hidden) return false;
+    reply(question,ready);
+    return true;
+  };
   async function ask(raw, voice=false) {
     let q = raw.toLowerCase().replace(/[^a-z0-9 ]/g,' ').replace(/ +/g,' ').trim();
+    if (!pending && !speaking && window.answerLimitReview?.(q)) {
+      el('heard').textContent=raw;
+      el('reply').textContent='Checking speed limit response…';
+      if (mode==='wake') resume();
+      return;
+    }
     const wake = /^hey hall?(?: |$)/;
     if (voice && mode==='wake' && !pending && el('hal-orb')) {
       const topic=reading(raw);
       if (topic) q='hey hal '+topic;
     }
+    if (pending?.drive && /^(?:hey hall? )?(yes|no)$/.test(q)) q=q.endsWith('yes')?'confirm':'cancel';
     if (voice && mode==='wake' && pending && !wake.test(q) && !['confirm','cancel','stop listening'].includes(q)) return missed(raw);
     if (voice && mode==='wake' && !pending) {
-      if (!wake.test(q) && performance.now() >= followUntil) {
+      const direct=el('hal-panel') && /^set (?:the )?(?:cruise|speed|max)\b/.test(q);
+      if (!direct && !wake.test(q) && performance.now() >= followUntil) {
         el('state').textContent='Speech received · No matching command';
         missed(raw);
         return;
@@ -344,13 +575,33 @@
     if (voice && mode==='once') { mode=''; idle(); }
     el('heard').textContent = raw;
     if (q==='stop listening') return stop();
+    if (!demo && /^stop (?:all )?windows?$/.test(q)) return stopWindows();
     if (pending && q==='cancel') { clearQuestion(); return reply('Cancelled.'); }
     if (pending && q==='confirm') return confirm(true);
     clearQuestion();
     const id = ++sequence;
     if (speaking) { speaking=false; silence(); audioMode(mode ? 'ambient' : null); }
+    if (!demo && /^(?:lower|raise|roll)\b|\bwindows?\b|^(?:open|close) (?:the )?(?:passenger|driver|front|rear)\b/.test(q))
+      return previewWindows(raw,id);
+    if (/^(?:(?:what is|what s|check|tell me) )?(?:the |my )?cruise(?: control)? (?:speed|target|max|set to)$/.test(q)) {
+      const targets=!demo && window.readCruiseTargets?.();
+      if (targets) return reply('Car set speed '+targets.stock+' '+targets.unit+'. Openpilot MAX '+targets.max+' '+targets.unit+'.');
+      const target=demo?simulated.speed:window.readCruiseTarget?.();
+      return reply(target ? 'Displayed cruise target '+target+'.' : 'No fresh cruise target available.');
+    }
+    if (bodyRequest(q)) return;
+    const profile=q.match(/^set (?:the )?(?:driving|drive)(?: mode| profile| personality)? (?:to )?(standard|relax|relaxed|aggressive)$/);
+    if (profile) return preview({profile:({standard:'Standard',relax:'Relaxed',relaxed:'Relaxed',aggressive:'Aggressive'})[profile[1]]});
+    const change=q.match(/^(?:turn|switch) (on|off) (?:the )?speed (?:limiter|limit controller)( with (?:my |the |saved |existing )?offsets?)?$/) ||
+      q.match(/^(?:the )?speed (?:limiter|limit controller) (on|off)( with (?:my |the |saved |existing )?offsets?)?$/);
+    if (change && !(change[1]==='off' && change[2])) return preview({limiter:change[1]==='on'});
+    if (/^(?:is (?:the )?speed (?:limiter|limit controller) (?:on|enabled)|speed (?:limiter|limit controller) status)$/.test(q) && demo)
+      return reply('Simulated speed controller is '+(simulated.limiter?'on.':'off.'));
+    if (/\b(limiter|offsets?)\b/.test(q)) return reply('Say Hey Hal, turn on speed limiter with offset. No change made.');
     const cruise = cruiseRequest(raw);
-    if (cruise) return reply(cruise);
+    if (cruise) return typeof cruise==='string'?reply(cruise):preview(cruise);
+    if (demo) return reply('Try setting cruise, the speed limiter or the driving profile.');
+    if (q==='speed limiter status' || q==='is speed limiter on') q='speed controller status';
     if (document.body.hasAttribute('data-wifi') && /^(open|show) /.test(q)) {
       if (/^(open|show) (the )?(driving )?(controls|settings|model|models)$/.test(q)) {
         el('hal-close').click();
@@ -399,8 +650,9 @@
         r.processLocally=true;
         if (r.processLocally!==true) throw Error();
       }
-      r.interimResults=Boolean(el('hal-orb'));
-      r.continuous=mode==='wake' && !wakeVoice.checked;
+      r.interimResults=true;
+      // Some phones stop producing results after the first continuous phrase.
+      r.continuous=mode==='wake' && !wakeVoice.checked && !document.body.hasAttribute('data-screenless');
     } catch { stop(); el('state').textContent='Cannot initialize speech recognition in this browser.'; return; }
     const started = performance.now();
     // Recognition can start without reacquiring the microphone after playback.
@@ -449,15 +701,19 @@
     };
     r.onspeechstart = () => {
       if (mic!==r || audioEnded) return;
+      // A new utterance may repeat a query even when the previous final never arrived.
+      clearTimeout(partialTimer);
+      answered=null;
       captured();
       el('state').textContent='Speech detected…';
+      if (mode==='wake') deadline(5000);
     };
     r.onstart = () => {
       if (mic!==r || audioEnded || capturing) return;
       if (!reportsCapture) {
         if (!el('hal-panel')) return captured();
         el('state').textContent='Speech service ready · Waiting for sound';
-        deadline(90000);
+        deadline(5000);
         return;
       }
       el('state').textContent = 'Waiting for microphone audio…';
@@ -467,7 +723,7 @@
     // Only synthesize a canonical read-only query, never an arbitrary command.
     let answered;
     r.onspeechend = () => {
-      if (mic===r && r.continuous && !audioEnded && !speaking) deadline(5000);
+      if (mic===r && mode==='wake' && !audioEnded && !speaking) deadline(5000);
     };
     r.onresult = e => {
       if (mic!==r) return;
@@ -484,11 +740,12 @@
       if (!final.length) {
         const text=interim.join(' ').trim();
         el('state').textContent='Speech detected…';
-        if (mode!=='wake' || pending || !text) return;
-        if (el('hal-orb') || /^hey hall?\b/i.test(text)) el('heard').textContent=text.slice(0,100);
-        if (r.continuous && !audioEnded) deadline(5000);
+        if (text) el('heard').textContent=text.slice(0,100);
+        if (mode!=='wake') return;
+        if (!audioEnded) deadline(5000);
+        if (pending || !text) return;
         const query=reading(text);
-        if (query && query!==answered?.query) partialTimer=setTimeout(()=>{
+        if (query && (query!==answered?.query || answered.index!==(e.resultIndex || 0))) partialTimer=setTimeout(()=>{
           if (mic!==r || pending || speaking || document.hidden) return;
           answered={query,index:e.resultIndex || 0};
           phrases++;
@@ -513,6 +770,12 @@
         else r.onaudioend();
       }
       ask(final.join(' '),true);
+      // A final transcript needs no further wait for audioend or end.
+      if (mode==='wake' && mic===r && !r.continuous && !speaking && document.body.hasAttribute('data-screenless')) {
+        clearTimeout(listenDeadline);
+        pause();
+        resume();
+      }
     };
     // Some phones release audio capture without ever delivering onend.
     // Allow time for a final transcript before replacing that session.
@@ -608,6 +871,7 @@
   }
   el('talk').onclick=()=>supported() ? start('once') : keyboard();
   wakeVoice.onchange=()=>{
+    try { localStorage.setItem('ragepilot.hal.spoken',wakeVoice.checked?'on':'off'); } catch {}
     if (mode!=='wake' || speaking || !mic) return;
     pause();
     resume();
@@ -620,7 +884,7 @@
     }
     start('wake');
   };
-  el('yes').onclick=()=>confirm(true);
+  el('yes').onclick=()=>confirm(true,true);
   el('no').onclick=()=>{ clearQuestion(); reply('Cancelled.'); };
   el('ask').onsubmit=e=>{ e.preventDefault(); ask(el('words').value); el('words').value=''; };
   document.querySelectorAll('[data-ask]').forEach(b=>b.onclick=()=>ask(b.dataset.ask));
@@ -710,7 +974,7 @@
       panel.hidden=false;
       panel.scrollTop=0;
       el('heard').textContent='';
-      el('reply').textContent='Try “Hey Hal, set cruise to 55 mph” or “check memory”.';
+      el('reply').textContent='Try “set cruise to 50” or “what is my cruise target?”.';
       trigger.setAttribute('aria-expanded','true');
       begin();
     };
