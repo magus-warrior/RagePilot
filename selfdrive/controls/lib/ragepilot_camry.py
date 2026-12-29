@@ -782,6 +782,15 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
         self.weight = min(1., max(0., (self.prior*speed**2-model_accel)/(self.lane_goal-model_accel)))
       dt = min(.10, stamp-self.ramped) if self.ramped is not None else .05
       self.ramped = stamp
+      # Use the remaining reachable step for a verified two-line
+      # correction before an outward drift grows. Keep the original blend
+      # for returning motion, disagreement, turns and uncertain paint.
+      if (self.road_fit and speed >= 10. and self.weight < 1. and self.good >= 8
+          and self.paired_since is not None and stamp-self.paired_since >= .10
+          and self.hysteresis is None and abs(self.offset) >= .10 and self.offset*self.rate > 0.
+          and self.offset*(self.lane_goal-model_accel) > 0. and self.disagreement <= .25
+          and abs(self.arc) <= .25 and all(g.confidence >= .85 and g.max_line_std <= .15 for _, g, _ in self.frames)):
+        dt += min(dt, .008 / max(self.disagreement, .008))
       self.weight = min(1., self.weight + dt)
     if self.weight < 1.:
       self.goal = _bound(model_accel + self.weight * (self.lane_goal-model_accel), self.CEILING)
