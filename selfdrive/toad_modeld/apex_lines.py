@@ -45,34 +45,46 @@ class ApexLines:
     self.frame = self.stamp = self.measurement = None
     self.source = self.reason = None
     self.side = 0
-    self.width = self.learned = None
+    self.width = self.learned = self.remembered = None
 
   def _select(self, model, speed, stamp, lane, g, floor):
     probs, stds = model.laneLineProbs, model.laneLineStds
     if not all(0. <= probs[i] <= 1. and 0. <= stds[i] < float('inf') for i in (1, 2)):
       return None
     self.strength.append(tuple(probs[i]-stds[i] for i in (1, 2)))
-    single = min(probs[1], probs[2]) <= .50
+    # A fading marking can lose pair eligibility before its probability
+    # falls to 50%. Use the minimum pair floor and the existing asymmetric
+    # uncertainty limit. Raising the user floor cannot create a new single.
+    weak = 1 if probs[1] < probs[2] else 2
+    single = probs[weak] < .60 or (probs[weak] < .85 and stds[weak] > .27)
     if not self.side:
-      # Only use a width measured from a full second of real pairs.
-      # Keep the section preceding a widening, not its moving edge.
-      if len(lane.widths) < 20 or len(self.strength) < 5 or lane.weight < 1.:
+      if len(self.strength) < 5 or lane.weight < 1.:
         return None
-      history = list(lane.widths)
-      base = [w for _, w, _ in history[:20]]
-      if not (2.7 <= min(base) <= max(base) <= 3.60 and max(base)-min(base) <= .15
-              and all(.01 <= b[0]-a[0] <= .10 for a, b in zip(history, history[1:]))):
-        return None
-      width = median(base)
-      recent_width = median([w for _, w, _ in history[-2:]] + [g.lane_width])
-      if not single and (not g.valid or g.lane_width-width <= .12 or recent_width-width <= .12):
-        return None
-      # Use the same evidence before substituting one edge for the pair.
-      if not single:
-        new = history[-4:] + [(stamp, g.lane_width, g.lane_offset)]
-        if parallel_spread(lane, history[:5], new, model, speed, g):
+      if len(lane.widths) < 20:
+        # Eight good pairs restore the midpoint before another full width
+        # history is available. Reuse the same side and original timestamp
+        # only while every returning pair agrees with that measured width.
+        if self.remembered is None or not single or self.remembered[0] != 3-weak:
           return None
-      self.width, self.learned = width, history[19][0]
+        _, self.width, self.learned = self.remembered
+      else:
+        # Keep the measured section preceding a widening, not its moving edge.
+        self.remembered = None
+        history = list(lane.widths)
+        base = [w for _, w, _ in history[:20]]
+        if not (2.7 <= min(base) <= max(base) <= 3.60 and max(base)-min(base) <= .15
+                and all(.01 <= b[0]-a[0] <= .10 for a, b in zip(history, history[1:]))):
+          return None
+        width = median(base)
+        recent_width = median([w for _, w, _ in history[-2:]] + [g.lane_width])
+        if not single and (not g.valid or g.lane_width-width <= .12 or recent_width-width <= .12):
+          return None
+        # Keep both measured markings on a precise parallel expansion.
+        if not single:
+          new = history[-4:] + [(stamp, g.lane_width, g.lane_offset)]
+          if parallel_spread(lane, history[:5], new, model, speed, g):
+            return None
+        self.width, self.learned = width, history[19][0]
     if not 0. <= stamp-self.learned <= 10.:
       self.reason = 'width_expired'
       return None
@@ -96,7 +108,7 @@ class ApexLines:
     if self.side:
       side = self.side
     elif single:
-      side = 1 if probs[1] > probs[2] else 2
+      side = 3-weak
     else:
       quality = median(a-b for a, b in self.strength)
       closer = 1 if errors[0] < errors[1] else 2
@@ -148,6 +160,10 @@ class ApexLines:
     self.frame, self.stamp = model.frameId, stamp
     self.measurement = self.reason = None
     try:
+      if self.remembered is not None and not self.side:
+        _, width, learned = self.remembered
+        if stamp-learned > 10. or (g.valid and max(abs(g.min_width_m-width), abs(g.max_width_m-width)) > .05):
+          self.remembered = None
       if self.side:
         # Rebuild the ordinary history solely from fresh real pairs.
         pair = lane_geometry(model, speed, confidence_floor=floor, lane_only=True, road_fit=True)
@@ -167,7 +183,11 @@ class ApexLines:
           lane.frames.clear()
           lane.frames.extend(list(self.pairs)[:-1])
           lane.good = len(lane.frames)
-          self.reset()
+          if self.source == 'single':
+            self.remembered = self.side, self.width, self.learned
+          self.pairs.clear()
+          self.side = 0
+          self.source = self.width = self.learned = None
           return None
       self.measurement = self._select(model, speed, stamp, lane, g, floor)
     except (IndexError, TypeError, ValueError, AttributeError, OverflowError):

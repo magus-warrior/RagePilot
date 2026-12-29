@@ -416,6 +416,9 @@ class LaneMotion:
   def _motion_correction(self, share):
     return share*self.rate_error, 0.
 
+  def _response(self):
+    return self.RESPONSE
+
   def _goal(self, wheel):
     lag = self.LAG
     relative = _bound(wheel-self.neutral, .20)
@@ -437,7 +440,8 @@ class LaneMotion:
     # Increase position feedback only when the predicted recovery is too
     # optimistic. Full weight at 20 cm with a 5 cm/s outward error.
     outward = share*min(1., max(0., self.estimate*self.rate_error/.01)) if self.estimate*forward > 0. else 0.
-    self.feedback = self.applied_push + (self.RESPONSE**2 + .45*outward)*forward + 2.*self.RESPONSE*arriving + arc_correction
+    response = self._response()
+    self.feedback = self.applied_push + (response**2 + .45*outward)*forward + 2.*response*arriving + arc_correction
     return _bound(self.feedforward+_bound(self.feedback, self.LIMIT), self.CEILING)
 
   def _hold_arc(self):
@@ -525,6 +529,11 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     self.feedback = self.arc_trim = 0.
     self._start_motion()
     self._clear_tracking()
+
+  def _response(self):
+    # Track the measured half-width with a critically damped 1 rad/s
+    # response on the short fit. Leave widening and paired fits unchanged.
+    return 1. if self.lines is not None and self.lines.source == 'single' else self.RESPONSE
 
   def _observe_road(self, heading_speed, lateral):
     # The 10 m near fit is already accurate at low speed. Start using

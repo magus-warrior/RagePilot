@@ -104,3 +104,112 @@ def test_no_inferred_target_without_width_history(monkeypatch):
   for i in range(180):
     ref = step(monkeypatch, c, cs, i, scene(i, .06, 1, single=True))
     assert not ref.active and not ref.following_boundary
+
+
+@pytest.mark.parametrize('side', [1, 2])
+@pytest.mark.parametrize('prob,std', [(.816, .283), (.717, .463), (.599, .18)])
+def test_uncertain_paint_selects_continuing_line_before_pair_exits(monkeypatch, side, prob, std):
+  c, cs = start(monkeypatch, side, .06)
+  for i in range(200, 300):
+    m = scene(i, .06, side)
+    if i < 250:
+      m.laneLineProbs[3-side] = prob
+      m.laneLineStds[3-side] = std
+    ref = step(monkeypatch, c, cs, i, m)
+    assert ref.active and ref.weight == 1. and ref.runs == 1
+    if i < 250:
+      assert ref.lines.source == 'single' and ref.lines.side == side
+      assert ref.offset == pytest.approx(.06, abs=.001)
+      assert not ref.widths and ref.good == 0
+  assert not ref.following_boundary and ref.good >= 8
+
+
+@pytest.mark.parametrize('side', [1, 2])
+@pytest.mark.parametrize('veto', ['diverging', 'edge', 'direction', 'uncertain', 'shift', 'blind', 'stale', 'driver', 'feedback'])
+def test_uncertain_paint_cannot_bypass_boundary_checks(monkeypatch, side, veto):
+  c, cs = start(monkeypatch, side, .06)
+  m = scene(200, .06, side, fork=veto=='diverging')
+  m.laneLineProbs[3-side] = .717
+  m.laneLineStds[3-side] = .463
+  if veto == 'edge': m.roadEdgeStds[2-side] = 1.5
+  if veto == 'direction': cs.leftBlinker = True
+  if veto == 'uncertain': m.laneLineStds[side] = .161
+  if veto == 'shift': m.laneLines[side].y = [y+.10 for y in m.laneLines[side].y]
+  if veto == 'blind': cs.rightBlindspot = True
+  if veto == 'driver': cs.steeringPressed = True
+  ref = step(monkeypatch, c, cs, 200, m, stale=veto=='stale', returned=25 if veto=='feedback' else 0)
+  assert not ref.active and not ref.following_boundary
+
+
+@pytest.mark.parametrize('side', [1, 2])
+@pytest.mark.parametrize('visible_frames', [8, 9, 16, 26])
+def test_single_reuses_real_width_after_short_pair_return(monkeypatch, side, visible_frames):
+  c, cs = start(monkeypatch, side, .06)
+  second_loss = 225 + visible_frames*5
+  for i in range(200, second_loss+55):
+    single = i < 225 or i >= second_loss
+    ref = step(monkeypatch, c, cs, i, scene(i, .06, side, single=single))
+    assert ref.active and ref.runs == 1 and ref.weight == 1.
+    if i == 200:
+      learned_at = ref.lines.learned
+    if i == second_loss-1:
+      assert not ref.following_boundary and ref.good >= 8
+    if single:
+      assert ref.lines.side == side and ref.lines.source == 'single'
+      assert ref.lines.width == pytest.approx(3.3)
+      assert ref.lines.learned == learned_at
+      assert ref.offset == pytest.approx(.06, abs=.001)
+      assert not ref.widths
+
+
+@pytest.mark.parametrize('side', [1, 2])
+@pytest.mark.parametrize('veto', ['side', 'width', 'stale', 'signal', 'gap', 'steering', 'fork', 'feedback', 'edge'])
+def test_returned_pairs_cannot_revive_unverified_width(monkeypatch, side, veto):
+  c, cs = start(monkeypatch, side, .06)
+  for i in range(200, 280):
+    m = scene(i, .06, side, single=i < 225)
+    if i >= 265 and veto == 'width':
+      m = lane(i//5, .06, width=3.38)
+    cs.leftBlinker = i == 270 and veto == 'signal'
+    cs.steeringPressed = i == 270 and veto == 'steering'
+    step(monkeypatch, c, cs, i, m, stale=i==270 and veto=='stale', returned=25 if i==270 and veto=='feedback' else 0)
+  m = scene(280, .06, 3-side if veto=='side' else side, single=True, fork=veto=='fork')
+  if veto == 'gap': m.frameId += 1
+  if veto == 'edge': m.roadEdgeStds[2-side] = 1.5
+  ref = step(monkeypatch, c, cs, 280, m)
+  assert not ref.active and not ref.following_boundary
+
+
+def test_one_line_and_short_pair_returns_do_not_renew_width(monkeypatch):
+  c, cs = start(monkeypatch, 2, .06)
+  for i in range(200, 1230):
+    single = (i-200)%100 < 60
+    ref = step(monkeypatch, c, cs, i, scene(i, .06, 2, single=single))
+    if i == 200:
+      learned_at = ref.lines.learned
+    if ref.following_boundary:
+      assert ref.lines.learned == learned_at
+      assert ref.stamp - learned_at <= 10.
+    if i < 1000:
+      assert ref.active
+  assert not ref.active and not ref.following_boundary
+
+
+@pytest.mark.parametrize('side', [1, 2])
+@pytest.mark.parametrize('offset', [-.10, .10])
+def test_short_fit_single_uses_measured_half_width_for_recovery(monkeypatch, side, offset):
+  monkeypatch.setenv('RAGEPILOT_APEX_OBSERVER', 'uni')
+  c, cs = setup_mode('apex')
+  cs.vEgo = 16.
+  for i in range(250):
+    previous = c.desired_curvature
+    ref = step(monkeypatch, c, cs, i, scene(i, offset, side, single=i >= 200))
+    assert abs(c.desired_curvature-previous)*cs.vEgo**2 <= .05001
+    if i == 199:
+      assert ref.active and ref.weight == 1.
+      assert ref.lane_goal == pytest.approx(.49*offset, abs=.001)
+    if i >= 200:
+      assert ref.active and ref.lines.side == side
+      assert ref.offset == pytest.approx(offset, abs=.001)
+      assert ref.lane_goal == pytest.approx(offset, abs=.001)
+      assert abs(ref.feedback) <= ref.LIMIT
