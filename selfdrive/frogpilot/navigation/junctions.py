@@ -128,7 +128,7 @@ def route_hint(nav, speed):
 
 
 class Junctions:
-  # The first matched pair remains a control veto. Only a sustained,
+  # Apex treats offline matches as advisory. Only a sustained,
   # approaching map fork warrants an advisory on the driving display.
   ENTER_REPORTS = 3
   ENTER_SECONDS = 6.
@@ -212,6 +212,6 @@ class Junctions:
       self.show_fork = distance <= min(200., cs.vEgo*self.HOLD_SECONDS)
     else:
       self.show_fork = self.matches >= self.ENTER_REPORTS and distance <= min(150., cs.vEgo*self.ENTER_SECONDS)
-    # Only 'fork' is displayed. Both kinds veto a clear junction.
+    # Only 'fork' is displayed. Controls distinguish both from route maneuvers.
     kind = 'fork' if self.show_fork else 'fork_candidate'
     return dict(source='offline', kind=kind, side=None, distance_m=round(distance))

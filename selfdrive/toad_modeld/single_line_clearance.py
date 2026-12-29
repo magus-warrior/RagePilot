@@ -39,13 +39,19 @@ class LaneWidth:
     return self.width
 
 
-def clear_junction_until(raw, wall, now):
-  """Only a recent on-road report can remove the split/exit veto."""
+def clear_junction_until(raw, wall, now, *, apex=False):
+  """Apex treats directionless offline fork matches as map advisories."""
   try:
     info = json.loads(raw)
     age = wall - info['published_at_unix']
-    if (info['onroad'] is True and info['junction_inputs_valid'] is True and
-        info['junction'] is None and 0. <= age < 1.5):
+    if not (info['onroad'] is True and info['junction_inputs_valid'] is True and 0. <= age < 1.5):
+      return 0.
+    cue = info['junction']
+    # Only the offline graph emits these directionless matches. Route
+    # maneuvers still veto tracking. Live lane and split checks run each tick.
+    if cue is None or (apex and isinstance(cue, dict) and cue['source'] == 'offline' and
+                       cue['kind'] in ('fork_candidate', 'fork') and cue['side'] is None and
+                       type(cue['distance_m']) is int and 0 <= cue['distance_m'] <= 250):
       return now + 1.5 - age
   except (ValueError, KeyError, TypeError, OverflowError):
     pass

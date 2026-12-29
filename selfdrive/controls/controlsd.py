@@ -1056,6 +1056,8 @@ class Controls:
         output.toadPilotSteerRequest or output.steerOutputCan != 0 or output.toadPilotHighTorqueTargetCan != 0):
       return
     self.LaC.set_mode(mode)
+    # Never carry a mode-specific map decision into another controller.
+    self.no_junction_until = 0.
     self.starpilot_path_recovery = self.LaC.recovery
     self.camry_lane = self.LaC.lane
 
@@ -1551,7 +1553,9 @@ class Controls:
       report = None
     # Reading an unchanged report again must never renew its lifetime.
     now = time.monotonic()
-    self.no_junction_until = clear_junction_until(report, time.time(), now)
+    controller = getattr(self, 'LaC', None)
+    apex = isinstance(controller, RagePilotController) and controller.mode == 'apex'
+    self.no_junction_until = clear_junction_until(report, time.time(), now, apex=apex)
 
   def read_personality_param(self):
     try:
