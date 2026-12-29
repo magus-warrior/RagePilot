@@ -92,6 +92,26 @@ class CamryLaneReference:
     # Repeated controller ticks cannot extend the camera's grace period.
     return self.active and self.trusted_at is not None and 0. <= now-self.trusted_at <= .20
 
+  def _continuous_pair(self, model, speed, median_confidence, width_span):
+    # Retain a trusted pair across a probability dip only while both
+    # current fits agree with the same corridor at the car and ahead.
+    h = self.frames
+    g = h[-1][1]
+    if not (self.road_fit and self.active and speed >= 10. and self.good >= 16
+            and .75 <= g.confidence < .80 and median_confidence >= .80 and width_span <= .08
+            and all(f.confidence >= .70 and f.max_line_std <= .12 and f.max_width_m-f.min_width_m <= .05
+                    for _, f, _ in h)):
+      return False
+    prev = h[-2][1]
+    if max(abs(a-b) for a, b in zip(prev.near_lines, g.near_lines)) > .04:
+      return False
+    far = min(32., 1.25*speed)
+    for d in (5., 10., far):
+      left, right = (_sample(model.laneLines[i], d) for i in (1, 2))
+      if abs(right-left-g.lane_width) > .05:
+        return False
+    return True
+
   def _observe(self, model, speed, stamp, floor):
     if self.floor != floor:
       self._reset()
@@ -206,7 +226,7 @@ class CamryLaneReference:
         balanced = (self.BALANCED_LINES and g.confidence >= .80 and uncertainty <= .12 and width_span <= .15)
         supported = (g.confidence >= .70 and uncertainty <= .27 and
                      any(probs[i] >= .90 and stds[i] <= .20 for i in (1, 2)))
-        if spread > .05 or not (balanced or supported):
+        if spread > .05 or not (balanced or supported or self._continuous_pair(model, speed, median_confidence, width_span)):
           return 'confidence'
         self.hysteresis = 'confidence'
     if g.max_width_m > 3.6 and uncertainty > .20:
