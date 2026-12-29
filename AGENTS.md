@@ -14,6 +14,11 @@
 - For hysteresis, specify and implement the entry and clear conditions in the detector itself. Test both directions around each threshold on distinct camera frames. Show whether a false **first exit** was prevented. A longer recovery wait can reduce switch counts while increasing time on model steering. Measure both, plus time to full lane authority. Reject delayed detection of real forks or loss of driver override, evidence checks, steering feedback checks or vehicle limits.
 - For swings, follow the measured midpoint through the estimate, road curvature, feedback, final request, returned command and wheel response. Compare first-second and full-run offset, time outside 10 and 20 cm, time to return within 5 cm, overshoot and repeat drift. A steady Apex label or matching command values alone cannot establish improved centering.
 
+## Copying and installing files
+
+- Copy and install verified files in the source and device checkouts for the next start without waiting for cruise MAIN off, a gear selection, Park, standstill, wheel speeds, inactive commands, fresh vehicle telemetry or an offroad transition. This applies while driving too. Keep the steering verification and rollback requirements above.
+- A file install leaves the current processes running. When the user asks for a pending restart, leave activation for later. Apply the reboot checks below only when performing a reboot and honor any explicit approval already given.
+
 ## Web app reboot
 
 - Never require Park, standstill, a gear selection or a wheel-speed check for a device or model reboot. Use cruise MAIN off as the vehicle condition. Cancel alone leaves MAIN on. Keep the reboot action available in Drive for urgent use.
