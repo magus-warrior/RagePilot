@@ -89,11 +89,20 @@
   const confidence=(p,floor)=>({unknown:'#a5b3c9',weak:'#ff967e',fair:'#ffcd67',strong:'#62f798'})[grade(p,floor)];
   const reason={geometry:'Geometry',width:'Width',changing_width:'Width shift',paint_gap:'Holding lane',confirming:'Acquiring',
     low_speed_confirming:'Checking lanes',low_speed_confidence:'Low signal',low_speed_turn:'Turn',
-    confirming_width:'Checking width',pending_step:'Steering feedback',sustained_limit:'Steering limit',
+    width_confirming:'Checking width',confirming_width:'Checking width',pending_step:'Steering feedback',sustained_limit:'Steering limit',
     confidence:'Low signal',path_bias:'Path bias',excluded:'Paused'};
   const laneSource=document.createElement('span');
   laneSource.id='lane-source';
   $('hud-offset').after(laneSource);
+  const sourceLabels={active:'◆ APEX',acquiring:'APEX acquiring',stale:'Status stale'};
+  function updateSource(d=last) {
+    const status=!demo && sourceLabels[scene.dataset.apex];
+    if (status) return text('lane-source',status);
+    if (d?.lateral!==true) return text('lane-source',d?.lateral===false?'Manual':'Unavailable');
+    const weak=['left','right'].filter(k=>grade(d[k],d.lane_floor)==='weak');
+    const fallback=weak.length===2?'Weak lanes':weak.length?(weak[0]==='left'?'Weak L':'Weak R'):reason[d.lane_reason];
+    text('lane-source',d.mode==='apex' && fallback || 'Lateral');
+  }
   function display(d) {
     const [label,edge,ink]=mode(d);
     scene.style.setProperty('--mode-edge',edge);
@@ -113,9 +122,7 @@
     const laneStatus=d?.lane_change==='preLaneChange'?(d.blindspots?.[side]?'Blind spot':'Waiting'):
       d?.lane_change==='laneChangeFinishing'?'Settling':'Changing';
     const floor=d?.lane_floor??.6;
-    const weak=['left','right'].filter(k=>grade(d?.[k],floor)==='weak');
-    const fallback=weak.length===2?'Weak lanes':weak.length?(weak[0]==='left'?'Weak L':'Weak R'):reason[d?.lane_reason];
-    laneSource.textContent=!d?.lateral?'Manual':d.mode==='apex'?(fallback || 'Lateral'):'Lateral';
+    updateSource(d);
     const offset=!changing && d?.left>=floor && d?.right>=floor && Number.isFinite(d.offset)?d.offset:null;
     const meter=$('hud-offset');
     meter.classList.toggle('tracked',offset!==null);
@@ -160,7 +167,7 @@
     if (message && dialog.open) dialog.close();
     display(d);
   }
-  window.roadHud={mode,confidence,options,focus,orientation,update,display,
+  window.roadHud={mode,confidence,options,focus,orientation,update,display,updateSource,
     path:()=>options.style==='auto'?deviceStyle.path || 'classic':options.style,
     width:()=>deviceStyle.width || .9};
 })();

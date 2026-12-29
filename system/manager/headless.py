@@ -54,31 +54,34 @@ def configure(app, parked, status=None, phone=None):
   def onroad_camera():
     return status is not None and status().get("camera") is True
 
+  def authorized():
+    return request.environ.get('ragepilot.network_access') is True or phone.paired(request.cookies.get(COOKIE))
+
   register_preview(app, parked, onroad_camera)
   if phone:
     from openpilot.selfdrive.frogpilot.window_control.voice import register as register_windows
-    register_windows(app, lambda: phone.paired(request.cookies.get(COOKIE)))
+    register_windows(app, authorized)
     from openpilot.selfdrive.frogpilot.fleetmanager import drive_library, device_reboot
     device_reboot.register(app, lambda: status is not None and status().get('observer') is False
-                           and phone.paired(request.cookies.get(COOKIE)))
-    drive_library.register(app, lambda: phone.paired(request.cookies.get(COOKIE)), parked)
+                           and authorized())
+    drive_library.register(app, authorized, parked)
     from openpilot.selfdrive.frogpilot.fleetmanager import navigation
-    navigation.register(app, lambda: phone.paired(request.cookies.get(COOKIE)), parked)
+    navigation.register(app, authorized, parked)
 
   @app.before_request
   def check_request():
     if request.environ.get('ragepilot.wifi'):
       if request.endpoint == 'cockpit_navigation':
-        return None  # Paired HTTPS only, with same-origin validation on every write.
+        return None  # The endpoint validates access and origin on every write.
       if request.endpoint == 'device_reboot' and request.method == 'POST':
-        return None  # This endpoint checks pairing, origin and one-time confirmation.
+        return None  # This endpoint checks access, origin and one-time confirmation.
       if request.path in ('/hal/windows', '/vehicle-controls') or request.path.startswith('/api/vehicle/'):
-        if not phone or not status or status().get('observer') or not phone.paired(request.cookies.get(COOKIE)):
+        if not phone or not status or status().get('observer') or not authorized():
           return jsonify(error='Use the paired phone.'), 403
         if request.method == 'POST' and request.headers.get('Origin') != request.host_url.rstrip('/'):
           return jsonify(error='Same origin required.'), 403
         return None
-      # Only these registered, read-only endpoints. Each checks pairing and
+      # Only these registered, read-only endpoints. Each checks access and
       # fresh ignition-off status before accessing a recording.
       if request.method in ('GET', 'HEAD') and request.endpoint in ('drive_list', 'drive_trace', 'drive_video'):
         return None
@@ -93,23 +96,24 @@ def configure(app, parked, status=None, phone=None):
             return jsonify(error='Use the HTTPS cockpit.'), 403
         elif request.method != 'GET':
           return jsonify(error='Unsupported request.'), 403
-        paired = phone.paired(request.cookies.get(COOKIE))
+        access = authorized()
         if request.path == '/ragepilot/phone' and request.method == 'POST':
-          if paired:
+          if request.environ.get('ragepilot.network_access') is True:
+            return jsonify(network_access=True)
+          if access:
             return jsonify(paired=True)
           token = phone.claim(request.remote_addr)
           response = jsonify(paired=bool(token))
           if token:
             response.set_cookie(COOKIE, token, secure=True, httponly=True, samesite='Strict', max_age=30*86400)
           return response
-        # Recognize returning devices across browser profiles and DHCP changes.
-        # Keep changes and vehicle commands behind the existing pairing check.
-        if not paired and request.method == 'GET' and request.path in (MODELS, CONTROLS) and phone.recognized(request.remote_addr):
+        # In optional pairing mode a remembered phone still has read-only settings.
+        if not access and request.method == 'GET' and request.path in (MODELS, CONTROLS) and phone.recognized(request.remote_addr):
           data = phone.handle(request.path).get_json()
           data.update(recognized=True, writable=False, staging=False, model_reboot=False,
                       notice='Recognized phone · Open your paired browser to make changes.')
           return jsonify(data)
-        if not paired or request.path == '/ragepilot/phone':
+        if not access or request.path == '/ragepilot/phone':
           return jsonify(error='This browser is display only. Open the paired phone.'), 403
         if request.path == '/ragepilot/cruise':
           if status and status().get('observer'):
@@ -185,7 +189,7 @@ def configure(app, parked, status=None, phone=None):
       if status is not None:
         data.update(status())
         if (wifi and phone and request.path == '/ragepilot/health' and data.get('fresh') and data.get('started')
-            and data.get('ignition') and data.get('manager') and phone.paired(request.cookies.get(COOKIE))):
+            and data.get('ignition') and data.get('manager') and authorized()):
           data['limit_review'] = limit_review.current()
         if wifi or not parked():
           data["writable"] = False

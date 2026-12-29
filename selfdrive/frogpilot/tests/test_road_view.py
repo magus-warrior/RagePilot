@@ -307,3 +307,51 @@ def test_approved_phone_cruise_off_settings(tmp_path, monkeypatch):
   assert phone.pending is None
   assert post(sc.CONTROLS, {'telemetry':False}).status_code == 200
   fleet.cockpit_controls.assert_called_with({'telemetry':False}, device=True)
+
+
+def test_screenless_wifi_cockpit_without_browser_pairing(tmp_path, monkeypatch):
+  from flask import Flask
+  from ipaddress import IPv4Network
+  from unittest.mock import Mock
+  from werkzeug.test import Client
+  from openpilot.selfdrive.frogpilot.fleetmanager import drive_library
+  from openpilot.system.manager import screenless_controls as sc
+  from openpilot.system.manager.headless import configure
+  from openpilot.system.manager.screenless_wifi import wifi_display
+
+  monkeypatch.setenv('AGNOS_VERSION', '20.8')
+  monkeypatch.delenv('RAGEPILOT_REQUIRE_PAIRING', raising=False)
+  monkeypatch.setattr(drive_library, 'recordings', lambda: {})
+  monkeypatch.setattr(sc, 'neighbor', lambda ip: None)
+  fleet = Mock()
+  fleet.cockpit_controls.side_effect = lambda **kw: dict(values={})
+  offroad = True
+  phone = sc.PhoneSettings(fleet, lambda: offroad, lambda: False, tmp_path)
+  app = Flask(__name__)
+  configure(app, lambda: offroad, lambda: dict(observer=False), phone)
+  path = '/ragepilot/drives'
+  for ip, subnet, remote in [('192.168.4.22', '192.168.4.0/22', '192.168.4.39'), ('172.20.10.2', '172.20.10.0/28', '172.20.10.1')]:
+    base = 'https://' + ip + ':8443'
+    args = dict(base_url=base, environ_overrides={'REMOTE_ADDR': remote})
+    client = Client(wifi_display(app, ip, IPv4Network(subnet), 'comma-test.local'), use_cookies=False)
+    response = client.get(path, **args)
+    assert response.status_code == 200 and response.json['drives'] == []
+    auth = client.post('/ragepilot/phone', json={}, headers={'Origin':base}, **args)
+    assert auth.json['network_access'] and 'Set-Cookie' not in auth.headers
+    assert client.get(sc.CONTROLS, **args).json['writable']
+    assert client.get(path, headers={'Host': 'other.test'}, **args).status_code == 403
+    assert client.get(path, base_url=base, environ_overrides={'REMOTE_ADDR':'10.0.0.1'},
+                      headers={'X-Forwarded-For':remote}).status_code == 403
+    assert client.get(path, base_url=base.replace('https:', 'http:'), environ_overrides=args['environ_overrides']).status_code == 403
+    assert client.post(sc.CONTROLS, json={'telemetry':False}, headers={'Origin':'https://other.test'}, **args).status_code == 403
+    assert client.get('/ragepilot/drives/unknown/trace', **args).status_code == 404
+    assert client.get('/ragepilot/drives/unknown/unknown.mp4', **args).status_code == 404
+    offroad = False
+    assert client.get(path, **args).status_code == 409
+    assert not client.get(sc.CONTROLS, **args).json['writable']
+    assert client.post('/ragepilot/cruise', json={'action':'choices'}, headers={'Origin':base}, **args).status_code == 409
+    offroad = True
+    assert not phone.key.exists()
+  monkeypatch.setenv('RAGEPILOT_REQUIRE_PAIRING','1')
+  strict = Client(wifi_display(app, ip, IPv4Network(subnet)), use_cookies=False)
+  assert strict.get(path, **args).status_code == 403
