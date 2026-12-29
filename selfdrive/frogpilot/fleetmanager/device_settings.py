@@ -24,6 +24,9 @@ def options(params):
   if params.get('CarModel') == b'TOYOTA_CAMRY_TSS2':
     fields.update(steering_mode=('RagePilotSteeringMode', ('solo', 'carrot', 'apex')),
                   confidence=('RagePilotLaneConfidence', (60, 90, 1)))
+    if (params.get_bool('CustomPersonalities') and params.get_bool('AggressivePersonalityProfile') and
+        (not params.get_bool('TuningLevelConfirmed') or params.get('TuningLevel') in (b'2', b'3', b'4'))):
+      fields['aggressive_follow'] = ('AggressiveFollow', (1, 5, .01))
   if params.get_bool('LaneChangeCustomizations'):
     fields['automatic_changes'] = ('NudgelessLaneChange', bool)
     if params.get_bool('NudgelessLaneChange'):
@@ -52,7 +55,7 @@ def read(params):
         value = float(raw)
         if not allowed[0] <= value <= allowed[1] or (key == 'confidence' and raw != str(int(value))):
           raise ValueError
-        values[key] = round(value, 1)
+        values[key] = round(value, 2 if allowed[2] == .01 else 1)
       except ValueError:
         values[key] = 90 if key == 'confidence' else None
   return values
@@ -73,6 +76,6 @@ def write(params, key, value):
   else:
     low, high, step = allowed
     if (type(value) not in (int, float) or not low <= value <= high or
-        (step == 1 and type(value) is not int) or round(value, 1) != value):
+        (step == 1 and type(value) is not int) or round(value, 2 if step == .01 else 1) != value):
       raise ValueError('Value outside the supported range or step.')
     params.put(name, str(value))

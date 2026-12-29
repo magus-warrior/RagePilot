@@ -396,7 +396,7 @@ class LongitudinalMpc:
   def update(self, lead_one, lead_two, v_cruise, x, v, a, j, radarless_model, t_follow, trafficMode,
              personality=log.LongitudinalPersonality.standard, *, use_moving_profile_gap=False, moving_allowance=0., traffic_gap_blend=0.0,
              traffic_braking_target=0.0, braking_ramp_fraction=0.0, rolling_release_weight=0.0, traffic_comfort=0.0,
-             use_aggressive_buffer=False, lead_accel_weight=1.):
+             use_aggressive_buffer=False, lead_accel_weight=1., closing_reference=0.):
     v_ego = self.x0[1]
     self.status = lead_one.status or lead_two.status
 
@@ -441,7 +441,7 @@ class LongitudinalMpc:
         if use_aggressive_buffer and personality == log.LongitudinalPersonality.aggressive:
           # Use one reference per lead. Do not stack the 4 m buffer with
           # the existing freeway allowance or apply it to cruise nodes.
-          lead_offsets = [max(offset, aggressive_surplus_reduction(lead, v_ego, t_follow))
+          lead_offsets = [max(offset, closing_reference, aggressive_surplus_reduction(lead, v_ego, t_follow))
                           for offset, lead in zip(lead_offsets, (lead_one, lead_two))]
         self.yref[:,0] = -np.choose(limiting_obstacle, [*lead_offsets, 0.0]) / (v_ego + 10.0)
 

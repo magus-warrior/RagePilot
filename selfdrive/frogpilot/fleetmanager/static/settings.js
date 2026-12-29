@@ -64,8 +64,10 @@ window.cockpitSettings = function (save) {
         const {min,max,step,unit}=options;
         const controls=document.createElement('div'), n=document.createElement('b');
         controls.className='stepper';
-        n.textContent=(key.startsWith('offset_') && val>0?'+':'')+val+(unit==='%'?'':' ')+unit;
-        const move=delta=>Math.min(max,Math.max(min,Math.round((val+delta)*10)/10));
+        const digits=step===.01?2:1;
+        const display=step===.01?val.toFixed(digits):val;
+        n.textContent=(key.startsWith('offset_') && val>0?'+':'')+display+(unit==='%'?'':' ')+unit;
+        const move=delta=>Math.min(max,Math.max(min,Number((val+delta).toFixed(digits))));
         controls.append(action('−',move(-step)),n,action('+',move(step)));
         if (key==='confidence') controls.append(action('Reset 90%',90));
         row.append(controls);
@@ -79,6 +81,7 @@ window.cockpitSettings = function (save) {
     }
     section('Gas / brake');
     field('personality','Driving personality','Following profile.',[['0','Aggressive'],['1','Standard'],['2','Relaxed']]);
+    field('aggressive_follow','Aggressive following time','Increase to leave more room behind a moving lead.',{min:1,max:5,step:.01,unit:'s'});
     field('takeoff_style','Takeoff from stop','Saved boost applies when the planner asks to move.',
           [['planner','Planner'],['existing',Number.isFinite(state.boost)?'Saved boost · '+state.boost.toFixed(2)+' m/s²':'Saved boost']]);
     field('pickup',state.metric?'Pickup above 16 km/h':'Pickup above 10 mph','Learns from accelerator presses in Experimental Mode.',

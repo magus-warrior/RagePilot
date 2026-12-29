@@ -87,7 +87,6 @@ def manager_init() -> None:
   # update the persistent request, so neither a live toggle refresh nor an
   # ignition transition can change the controller/Panda envelope.
   latch_ragepilot_steering_response_request(params)
-  latch_longitudinal_planner_preference()
 
   # Create folders needed for msgq
   try:
@@ -151,6 +150,9 @@ def manager_cleanup() -> None:
 
 
 def manager_thread(screenless_mode=False) -> None:
+  # Both launchers enter here once, before any child starts. Screenless
+  # skips manager_init and repeats its model preparation at ignition.
+  latch_longitudinal_planner_preference()
   cloudlog.bind(daemon="manager")
   cloudlog.info("manager start")
   if not screenless_mode:
