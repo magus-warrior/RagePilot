@@ -16,6 +16,11 @@ def road(side, room=.12):
   return m
 
 
+def fallback_only(c):
+  """Keep Apex from taking the line, to test the additive fallback alone."""
+  c.LaC.lane._clearance_target = lambda *args: None
+
+
 @pytest.mark.parametrize('side', [-1, 1])
 def test_partial_room(side):
   m = road(side)
@@ -48,6 +53,7 @@ def test_apex_partial(monkeypatch, side):
   c.LaC = RagePilotController(fixture()[0], None)
   c.starpilot_path_recovery = r = c.LaC.recovery
   c.camry_lane = c.LaC.lane
+  fallback_only(c)
   m = road(side)
   for i in range(180):
     m.frameId = i//5
@@ -67,6 +73,7 @@ def test_partial_release(monkeypatch, cause):
   c.LaC = RagePilotController(fixture()[0], None)
   c.starpilot_path_recovery = c.LaC.recovery
   c.camry_lane = c.LaC.lane
+  fallback_only(c)
   m = road(1)
   for i in range(151):
     m.frameId = i//5
@@ -86,3 +93,37 @@ def test_partial_release(monkeypatch, cause):
     if i == 149:
       assert value > 0.
   assert value == m.action.desiredCurvature
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('cause', ['none', 'driver', 'brake', 'signal', 'junction', 'stale', 'blind', 'obstruction'])
+def test_apex_takes_the_line(monkeypatch, cause, side):
+  c, cs = camry.setup()
+  c.LaC = RagePilotController(fixture()[0], None)
+  c.starpilot_path_recovery = c.LaC.recovery
+  c.camry_lane = c.LaC.lane
+  m, peak = road(side), 0.
+  for i in range(241):
+    m.frameId = i//5
+    if i == 240:
+      cs.steeringPressed = cause == 'driver'
+      cs.brakePressed = cause == 'brake'
+      cs.leftBlinker = cause == 'signal'
+      cs.leftBlindspot = cs.rightBlindspot = cause == 'blind'
+      if cause == 'junction':
+        c.no_junction_until = 0.
+      if cause == 'obstruction':
+        m.roadEdges[int(side > 0)].y = [side*1.10-.04]*6
+    # Carry the previous command, so the request can build past one step.
+    value = c.desired_curvature = camry.tick(monkeypatch, c, cs, i, m, stale=i == 240 and cause == 'stale')
+    camry.record(c, i)
+    if i < 95:
+      assert not c.LaC.lane.active
+    if i == 239:
+      assert c.LaC.lane.active and c.LaC.lane.clearing and c.LaC.lane.weight == 1.
+      peak = value*side*16**2
+      assert .02 < peak < .50
+  if cause == 'none':
+    assert c.LaC.lane.active and value*side > 0.
+  else:
+    assert not c.LaC.lane.active and abs(value)*16**2 < peak

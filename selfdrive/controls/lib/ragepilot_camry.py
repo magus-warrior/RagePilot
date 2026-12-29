@@ -16,10 +16,11 @@ from openpilot.selfdrive.car import apply_meas_steer_torque_limits
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as SCALE
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque, SteeringErrorFilter
 from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
+from openpilot.selfdrive.toad_modeld.apex_clearance import ClearanceLine
 from openpilot.selfdrive.toad_modeld.apex_lines import ApexLines, parallel_jitter, parallel_spread, preview_growth
 from openpilot.selfdrive.toad_modeld.apex_observer import ApexObserver
-from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference, _bound
-from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
+from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference, _bound, _preview
+from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery, lane_geometry
 
 
 STEERING_MODE_KEY = 'RagePilotSteeringMode'
@@ -516,6 +517,9 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     self.road_fit = unified_apex_enabled() if observer is None else observer
     self.observer = ApexObserver() if self.road_fit else None
     self.lines = ApexLines() if self.road_fit else None
+    self.clear_line = ClearanceLine() if self.road_fit else None
+    self.clearing = False
+    self.clear_pairs = deque(maxlen=8)
     self.observer_share = 0.
     self.bend_entry = False
     self.widths = deque()
@@ -617,6 +621,8 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       self.observer.clear_history()
       self.lines.reset()
       self.observer_share = 0.
+      self.clearing = False
+      self.clear_pairs.clear()
     self.seen = self.ramped = self.last_direct = self.disputed_at = None
     self.weight = 0.
 
@@ -689,10 +695,70 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       self.before_widths.clear()
     return self._track_measurements(speed, measured, stamp, 0.)
 
+  def _clearance_target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
+    """Steer from one reliable marking when no two-line lock is available."""
+    line, f = self.clear_line, recovery.feedback
+    if speed < 10. or not self.clearance_allowed:
+      line.clear('excluded')
+    else:
+      # Observing needs only the camera, so evidence outlasts a missed
+      # steering return. A request always needs the exact current return.
+      line.observe(model, speed, stamp, recovery.recovery.confidence_floor, .5*recovery.lane_width.width)
+    if self.clearing and self._pair_returned(model, speed, stamp, recovery.recovery.confidence_floor):
+      return None
+    frames = line.frames(self.clearing)
+    if frames is None:
+      if self.clearing:
+        self._reset()
+        return 'line_lost'
+      return None
+    if not (paired and not blocked and f.fresh_return and f.can_keep_observation and f.previous_exact and f.latest
+            and f.returned_can is not None and f.checked_at == now and recovery.frame == model.frameId
+            and recovery.previous_stamp == stamp):
+      return (f.blocked_by or 'feedback') if self.clearing else None
+    if not self.clearing:
+      self._reset()
+      self.clearing = True
+      self.floor = recovery.recovery.confidence_floor
+      self.lines.side, self.lines.source = line.rows[-1][4], 'single'
+    self.lines.width = 2.*line.target
+    self.frames.clear()
+    self.frames.extend(frames)
+    self.frame, self.stamp, self.good = model.frameId, stamp, 0
+    return self._track_measurements(speed, measured, stamp, 0.)
+
+  def _pair_returned(self, model, speed, stamp, floor):
+    """Hand back to the midpoint after eight fresh, precise pairs."""
+    pairs = self.clear_pairs
+    if pairs and pairs[-1][0] == stamp:
+      return False
+    g = lane_geometry(model, speed, confidence_floor=floor, lane_only=True, road_fit=True)
+    bend = _preview(model, speed, g) if g.valid else None
+    if not (g.valid and g.clear_midpoint and g.confidence >= .85 and g.max_line_std <= .16 and 2.7 <= g.min_width_m <= g.max_width_m <= 3.85
+            and g.max_width_m-g.min_width_m <= .08 and abs(g.lane_offset) < .50 and abs(g.lane_slope) <= .025
+            and bend is not None and (not pairs or 0. < stamp-pairs[-1][0] <= .10)):
+      pairs.clear()
+      return False
+    pairs.append((stamp, g, bend))
+    if len(pairs) < pairs.maxlen:
+      return False
+    self.frames.clear()
+    self.frames.extend(list(pairs)[:-1])
+    self.good = len(self.frames)
+    self.frame, self.stamp = model.frameId-1, pairs[-2][0]
+    pairs.clear()
+    self.clearing = False
+    self.clear_line.clear('pair')
+    self.lines.reset()
+    return True
+
   def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
     reason = None
     if self.lines is not None:
-      reason = self._boundary_target(model, speed, stamp, now, recovery, paired, blocked, measured)
+      if not self.clearing:
+        reason = self._boundary_target(model, speed, stamp, now, recovery, paired, blocked, measured)
+      if reason != 'lane' and (self.clearing or not recovery.geometry.valid):
+        reason = self._clearance_target(model, speed, stamp, now, recovery, paired, blocked, measured) or reason
     if reason is None:
       reason = self._pair_target(model, speed, stamp, now, recovery, paired, blocked, measured)
     if reason != 'lane':

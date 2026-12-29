@@ -35,7 +35,13 @@ def test_apex_lanes(monkeypatch, side, wide_lane):
     if wide_lane and i == 197:
       assert s['wide_lane_cue'] == ('left' if side > 0 else 'right')
     if i == 499:
-      assert s['centering_reference'] == ('wide' if wide_lane else 'line')
-      assert s['wide_lane_request_ticks' if wide_lane else 'one_line_request_ticks'] > 0
+      # Apex steers from a lone reliable marking instead of leaving it to the additive fallback.
+      assert s['centering_reference'] == ('wide' if wide_lane else 'single')
+      if wide_lane:
+        assert s['wide_lane_request_ticks'] > 0
+      else:
+        assert s['lane_reference_source'] == 'single' and s['lane_reference_source_ticks']['single'] > 0
+        assert s['lane_reference_side'] == ('left' if side > 0 else 'right')
+        assert s['lane_reference_weight'] == 1.
       assert value * side * (-1 if wide_lane else 1) > 0
   assert value == 0 and s['wide_lane_side'] is None
