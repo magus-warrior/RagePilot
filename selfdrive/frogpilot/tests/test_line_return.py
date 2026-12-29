@@ -46,12 +46,11 @@ def test_establish_then_return_on_both_bends(monkeypatch,side,k,weak):
     assert not drive(monkeypatch,c,cs,i,road(i,1.98,side,k=k,q=weak))
 
 
-@pytest.mark.parametrize('case',['highway','normal','brief','missing_narrow','both','weak','faded','dip','minor','peel','jump','edge','bend','busy','stale','no_map'])
+@pytest.mark.parametrize('case',['highway','normal','brief','missing_narrow','both','weak','faded','dip','minor','peel','jump','edge','bend','stale','no_map'])
 def test_normal_lane_and_false_positives(monkeypatch,case):
   c,cs=setup()
   cs.vEgo=27. if case=='highway' else 10.
   if case=='no_map':c.no_junction_until=0.
-  if case=='busy':cs.leftBlindspot=True
   for i in range(250):
     m=road(i,min(gap(i),1.78) if case=='minor' else gap(i))
     if case=='normal':m=road(i,gap(i),far=1.8)
@@ -69,7 +68,23 @@ def test_normal_lane_and_false_positives(monkeypatch,case):
     assert not c.camry_lane.line_return.ticks
 
 
-@pytest.mark.parametrize('cause',['pressure','pedal','gas','unknown','indicator','lane_change','turn','fault','blind',
+@pytest.mark.parametrize('warning', ['leftBlindspot', 'rightBlindspot'])
+@pytest.mark.parametrize('onset', [0, 210])
+def test_blind_spot_does_not_change_return(monkeypatch, warning, onset):
+  def requests(busy):
+    c, cs = setup()
+    cs.vEgo = 11.
+    values = []
+    for i in range(250):
+      setattr(cs, warning, busy and i >= onset)
+      values.append(drive(monkeypatch, c, cs, i, road(i, gap(i))))
+    return values
+  clear = requests(False)
+  assert clear[210] < 0.
+  assert requests(True) == clear
+
+
+@pytest.mark.parametrize('cause',['pressure','pedal','gas','unknown','indicator','lane_change','turn','fault',
                                   'near','stale','miss','split','jump','repeated','age','invalid','converging','two_lines'])
 def test_no_residual_return(monkeypatch,cause):
   c,cs=setup()
@@ -79,7 +94,7 @@ def test_no_residual_return(monkeypatch,cause):
   assert value<0.
   m=road(210,1.86)
   flag={'pressure':'steeringPressed','pedal':'brakePressed','gas':'gasPressed','indicator':'leftBlinker',
-        'fault':'steerFaultPermanent','blind':'rightBlindspot'}.get(cause)
+        'fault':'steerFaultPermanent'}.get(cause)
   if flag:setattr(cs,flag,True)
   if cause=='unknown':m.laneLineProbs[1]=.60
   if cause=='lane_change':m.meta.laneChangeState='preLaneChange'

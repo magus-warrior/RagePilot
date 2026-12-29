@@ -5,13 +5,18 @@ from openpilot.selfdrive.controls.lib.ragepilot_camry import LaneMidpointControl
 from openpilot.selfdrive.frogpilot.tests.test_apex_lanes import camry, fixture, RagePilotController
 
 
-def replay(monkeypatch, speeds, *, candidate=True, offset=.15, lean=0., bend=0., interrupt=None):
+def apex(monkeypatch):
+  monkeypatch.setenv('RAGEPILOT_APEX_OBSERVER', 'uni')
   c, cs = camry.setup()
   c.LaC = RagePilotController(fixture()[0], None)
-  c.starpilot_path_recovery = c.LaC.recovery
-  if candidate:
-    assert isinstance(c.LaC.lane, LowSpeedApex)
-  else:
+  c.camry_lane, c.starpilot_path_recovery = c.LaC.lane, c.LaC.recovery
+  assert isinstance(c.camry_lane, LowSpeedApex)
+  return c, cs
+
+
+def replay(monkeypatch, speeds, *, candidate=True, offset=.15, lean=0., bend=0., interrupt=None):
+  c, cs = apex(monkeypatch)
+  if not candidate:
     c.LaC.lane = LaneMidpointController()
   c.camry_lane = lane = c.LaC.lane
   c.curvature = bend
@@ -38,8 +43,9 @@ def test_minimum_and_frame_count(monkeypatch):
   assert LaneMidpointController.MIN_SPEED == 10.
   assert not any(a for a, _, _ in replay(monkeypatch, [4.99]*80))
   run = replay(monkeypatch, [7.]*180)
-  assert not any(a for a, _, _ in run[:45])
-  assert all(a for a, _, _ in run[45:])
+  # Five distinct camera frames, even with five control ticks per frame.
+  assert not any(a for a, _, _ in run[:20])
+  assert all(a for a, _, _ in run[20:])
 
 
 @pytest.mark.parametrize('sign', [-1, 1])
@@ -50,13 +56,11 @@ def test_center_and_bend_independent_of_lean(monkeypatch, sign):
     assert result[-1][1] == pytest.approx(bend, abs=1e-7)
 
 
-@pytest.mark.parametrize('veto', ['brakePressed', 'steeringPressed', 'leftBlinker', 'gasPressed', 'paint', 'turn'])
+@pytest.mark.parametrize('veto', ['brakePressed', 'steeringPressed', 'leftBlinker', 'gasPressed', 'turn'])
 def test_exit(monkeypatch, veto):
   def interrupt(i, cs, m):
     if i >= 155:
-      if veto == 'paint':
-        m.laneLineProbs[2] = .1
-      elif veto == 'turn':
+      if veto == 'turn':
         m.action.desiredCurvature = .006
       else:
         setattr(cs, veto, True)
@@ -65,19 +69,87 @@ def test_exit(monkeypatch, veto):
   assert not any(a for a, _, _ in result[155:])
 
 
+@pytest.mark.parametrize('sign', [-1, 1])
+@pytest.mark.parametrize('peak,release_tick', [(.006, 61), (.008, 46), (.020, 16)])
+def test_turn_ramp_releases_at_first_frame_over_limit(monkeypatch, sign, peak, release_tick):
+  def turn(i, cs, m):
+    if i >= 155:
+      m.action.desiredCurvature = sign*peak*min(1., ((i-155)//5+1)/19.)
+  result = replay(monkeypatch, [7.]*265, offset=sign*.15, interrupt=turn)
+  first = 154+release_tick
+  assert all(active for active, _, _ in result[154:first])
+  assert result[first][2] == 'low_speed_turn'
+  assert not any(active for active, _, _ in result[first:])
+
+
+@pytest.mark.parametrize('sign', [-1, 1])
+@pytest.mark.parametrize('source', ['model', 'wheel'])
+def test_low_speed_turn_limit_is_inclusive(monkeypatch, sign, source):
+  c, cs = apex(monkeypatch)
+  cs.vEgo = 7.
+  for i in range(161):
+    m = camry.lane(i//5, sign*.15, width=3.45)
+    if i >= 155:
+      k = sign*(.004 if i < 160 else .00401)
+      if source == 'model':
+        m.action.desiredCurvature = k
+      else:
+        c.curvature = k
+    c.desired_curvature = camry.tick(monkeypatch, c, cs, i, m)
+    camry.record(c, i)
+    if i >= 154:
+      assert c.camry_lane.active == (i < 160)
+  assert c.camry_lane.reason == 'low_speed_turn' and not c.camry_lane.holding
+
+
+@pytest.mark.parametrize('side', [1, 2])
+def test_single_marking_keeps_the_measured_center(monkeypatch, side):
+  def fade(i, cs, m):
+    if i >= 155:
+      m.laneLineProbs[side] = .1
+  result = replay(monkeypatch, [7.]*255, interrupt=fade)
+  assert result[154][1] > 0.
+  assert all(a and k == pytest.approx(result[154][1]) for a, k, _ in result[155:])
+
+
 def test_short_confidence_spikes(monkeypatch):
   def interrupt(i, cs, m):
     if i//5 % 10 == 0:
       m.laneLineProbs[2] = .76
-  assert not any(a for a, _, _ in replay(monkeypatch, [7.]*160, interrupt=interrupt))
+  result = replay(monkeypatch, [7.]*160, interrupt=interrupt)
+  assert all(a and k > 0. for a, k, _ in result[20:])
+  assert result[-1][1] == pytest.approx(replay(monkeypatch, [7.]*160)[-1][1])
 
 
-def test_speed_transitions(monkeypatch):
+@pytest.mark.parametrize('sign', [-1, 1])
+def test_speed_transitions(monkeypatch, sign):
   speeds = [4.5+.01*i for i in range(601)]
-  run = replay(monkeypatch, speeds+speeds[::-1])
+  run = replay(monkeypatch, speeds+speeds[::-1], offset=sign*.15)
   assert all(a for a, _, _ in run[110:-110])
   assert not run[-1][0]
   assert max(abs(row[1]-prev[1]) for prev,row in zip(run,run[1:])) < .0001
+
+
+def test_low_speed_entry_cannot_outgrow_the_last_camera_frame(monkeypatch):
+  c, cs = apex(monkeypatch)
+  cs.vEgo = 12.*.44704
+  select = c._camry_path_curvature
+
+  def repeat_frame(cs, m, active):
+    c.sm.logMonoTime['modelV2'] = round((9.995+m.frameId*.05)*1e9)
+    return select(cs, m, active)
+
+  monkeypatch.setattr(c, '_camry_path_curvature', repeat_frame)
+  weights = []
+  for i in range(30):
+    m = camry.lane(min(i//5, 4), offset=.15, width=3.45)
+    cs.steeringPressed = i == 29
+    c.desired_curvature = camry.tick(monkeypatch, c, cs, i, m)
+    camry.record(c, i)
+    weights.append(c.camry_lane.weight)
+  assert weights[20:25] == pytest.approx([.02, .04, .06, .08, .10])
+  assert weights[25:29] == pytest.approx([.10]*4)
+  assert not c.camry_lane.active and not c.camry_lane.holding and weights[29] == 0.
 
 
 @pytest.mark.parametrize('speed', [5.1, 5.5, 7., 9.])

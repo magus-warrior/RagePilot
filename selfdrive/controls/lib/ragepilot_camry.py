@@ -12,6 +12,7 @@ from statistics import median
 
 import numpy as np
 
+from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.car import apply_meas_steer_torque_limits
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as SCALE
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque, SteeringErrorFilter
@@ -635,7 +636,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       self.clearing = False
       self.clear_pairs.clear()
     self.seen = self.ramped = self.last_direct = self.disputed_at = None
-    self.weight = 0.
+    self.weight = self.frame_weight = 0.
     self.tracking = False
 
   def _reset(self):
@@ -959,9 +960,14 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       else:
         # Authority follows the evidence in both directions.
         level = ramp(self.memory.trust, .10, .55)
-        self.weight = min(level, self.weight + 2.*dt) if level >= self.weight else max(level, self.weight - 2.*dt)
-        if self.weight <= 0.:
-          return 'faint_lines'
+        self.frame_weight = min(level, self.weight + 2.*dt) if level >= self.weight else max(level, self.weight - 2.*dt)
+    if self.memory is not None:
+      # At low speed the same acceleration step asks for much more
+      # curvature. Spread the approved increase over the control ticks.
+      # Repeated ticks cannot grant more weight or slow withdrawal.
+      self.weight = min(self.frame_weight, self.weight + 2.*DT_CTRL) if speed < 10. else self.frame_weight
+      if self.weight <= 0.:
+        return 'faint_lines'
     if self.weight < 1.:
       self.goal = _bound(model_accel + self.weight * (self.lane_goal-model_accel), self.CEILING)
     return 'lane'
@@ -1115,34 +1121,28 @@ class LowSpeedApex(LaneMidpointController):
 
   def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
     reason = super()._target(model, speed, stamp, now, recovery, paired, blocked, measured)
-    if self.memory is not None and reason == 'lane' and self.MIN_SPEED < speed < 10.:
-      if abs(measured) > .006 or abs(model.action.desiredCurvature) > .006:
-        self._clear_low_speed()
-        return 'low_speed_turn'
-      if speed < self.FULL_SPEED:
-        path = model.action.desiredCurvature * speed**2
-        self.goal = path + self._speed_share(speed)*(self.goal-path)
-      return reason
     if reason != 'lane' or speed >= 10.:
       self._clear_low_speed()
       return reason
 
-    # Check the complete observation window. Then require three sequential
-    # accepted frames, since the existing confidence check can alternate.
     if speed <= self.MIN_SPEED:
       reason = 'low_speed_floor'
-    elif self.good < 8 or self.hysteresis or any(g.confidence < .80 or g.max_line_std > .20 for _, g, _ in self.frames):
-      reason = 'low_speed_confidence'
-    elif abs(measured) > .004 or abs(model.action.desiredCurvature) > .004:
+    elif max(abs(measured), abs(model.action.desiredCurvature)) > self.MAX_BOUNDARY_CURVATURE:
       reason = 'low_speed_turn'
+    elif self.memory is None and (self.good < 8 or self.hysteresis or any(
+        g.confidence < .80 or g.max_line_std > .20 for _, g, _ in self.frames)):
+      reason = 'low_speed_confidence'
     if reason != 'lane':
       self._clear_low_speed()
       return reason
-    if self.last_qualified != model.frameId:
-      self.qualified = self.qualified + 1 if self.last_qualified == model.frameId - 1 else 1
-      self.last_qualified = model.frameId
-    if self.qualified < 3 and not self.active:
-      return 'low_speed_confirming'
+    if self.memory is None:
+      # The original confidence check can alternate. Require three
+      # sequential accepted frames when using that check.
+      if self.last_qualified != model.frameId:
+        self.qualified = self.qualified + 1 if self.last_qualified == model.frameId - 1 else 1
+        self.last_qualified = model.frameId
+      if self.qualified < 3 and not self.active:
+        return 'low_speed_confirming'
 
     # Only taper at the speed boundary. At the floor Apex is inactive.
     if speed < self.FULL_SPEED:
