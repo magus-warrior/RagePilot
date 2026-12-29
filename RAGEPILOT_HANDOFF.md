@@ -1,28 +1,68 @@
-# Camry Apex · next drive · 28 December 2026
+# Camry Apex handoff for Claude · 28 December 2026
 
-**First question: is the widening detector too sensitive?** Check real lane exits and continuous swings separately. The driver reports repeated Apex/Lateral switches and poor settling on dashed straights. Judge recovery by measured position, wheel response and time off center.
+**Start with the 23 later resets and the swing in run 80.** The driver reported better driving but intermittent Apex/Lateral labels, poor settling and a cruise MAX refusal about fresh data. The display fix is installed. Steering remains v67. The later replay ruled out the proposed width change as a general fix. No steering experiment was installed.
 
-## Start immediately when asked to monitor
+Read [the comparison](/data/toadpilot/web-apex-UvUJoI3l/RESULTS.md) and [the steering traces](/data/toadpilot/drive-toxzqovx/check/FINDINGS.md). Follow [AGENTS.md](/data/openpilot/AGENTS.md) and [/data/AGENTS.md](/data/AGENTS.md). The user wants a correction at the first incorrect decision, with measured results and brief updates.
 
-Run `/data/openpilot/tools/ragepilot_offline/start_apex_watch.sh` on the comma. It reuses an existing recorder or starts a bounded one-hour capture in tmux. Confirm the printed log is advancing and both Zstandard archives are growing. Recheck after a stop or disconnection. The first line of the log names the capture directory. The device helper uses /data/ragepilot-bench. Never start duplicate readers. No restart or tuning during capture.
+## What actually ran
 
-- Check activation.txt or compare boot, controlsd PID/start time and cwd against the install. Check session.json, fresh RagePilotController status, mode apex, confidence, model, carControl.latActive and lane_reference independently. Both builds say v67. A file hash alone cannot identify loaded code.
-- Installed 11:58 PT in both trees at steering revision 47306441, controller SHA-256 starts 7b87440d5d99. Boot 76f91b71, PID 1682 started before installation. Rollback copy /data/toadpilot/apex-install-ohcTVptC/previous.py starts 3f6c828d4567. No restart was requested.
-- Save relevant HEVC, idx, scene and diagnostics JSONL before rotation. Use sample t and mono for time alignment. From /data/toadpilot use `./watch_apex.sh --read "$RUN" --at last` or substitute monotonic seconds. Add --steering for the higher-rate stream. One press marks steering, two gap, three fork. Stop only this recording with `touch "$RUN/stop"`.
+- The recording in `/data/toadpilot/drive-toxzqovx` covers boot seconds 246.7–2754.1 on boot `46c5325f-7201-4776-ad51-ec808520d190`. Controls PID 1697 started at 14:53:13 PST from `/data/ragepilot-bench`. Fresh reports identified RagePilotController, Apex v67, toad-pop-v2 and 60% confidence. Preserve activation.txt, session.json, samples.zst, steering.zst and evidence/. Capture stopped at 15:38:52 PST at the storage limit.
+- At 16:50 PST the device was offroad on boot `975a4f7e-3c73-47c6-8a68-4de07d84db53`, with no controlsd or active recorder. Web PID 1488 ran from `/data/ragepilot-bench`. Recheck the process, boot, start time, cwd and fresh status on the next drive.
+- Source `/data/openpilot` was on RagePilot at `5e50e233`. The local tracking ref origin/RagePilot pointed to `4b538485` (v68). Both installed trees matched v67 controller SHA-256 prefix `7b87440d5d99` and lane reference `7095a5e99e47`. Backups are `baseline.py` and `baseref.py` in `/data/toadpilot/apex-ch4-XkPGmQxl`. The device checkout stays on the v67 steering files. Pulling the remote branch also installs the v68 experiment.
 
-## Width and hysteresis first
+## v68 · paint memory and width thresholds in the controller
 
-Baseline /data/toadpilot/drive-0wih9574, POP V2, 60%, prior controller. 89 runs and 87 identifiable exits. 25 changing_width, 14 width, 36 runs under one second. Examine 959–965 s, especially runs 77–85. Footage 273–274. Do not count stale snapshots as exits.
+Revision `4b538485` is on the remote branch. The recorded drive used v67. The v68 comparison simulated curvature selection without steering torque or rack motion.
 
-1. Reconstruct the first failed camera frame with fitted left/right boundaries, confidence, uncertainty, heading, near and preview widths, curvature, junction, fork and driver inputs. Check video for a true split, paint jitter, a dip leaving the history or motion common to both lines. Raw near width differs from the controller fit.
-2. In camry_lane_reference.py the eight-frame width check uses 12 cm conditional, 15 cm hard median change and 18 cm span with a narrow jitter exception. In ragepilot_camry.py the two-second check compares first/last five-frame medians. Growth above 12 cm with midpoint shift within 6 cm of half the growth can flag a fork. At 13 cm growth even a 1 cm shift fits. Test this sensitivity in both directions.
-3. Installed hysteresis waits eight clean camera frames after a second opening within 1.5 s. It can reduce flicker by extending model time. Check width_confirming, first exit, reacquisition, time to full weight and actual offset. Test repeated short-window width failures separately.
-4. **Offline comparison only.** Replay identical frames against the prior and installed builds. Compare separate enter/clear thresholds, starting with 12 cm enter and 8 cm clear, and two versus three fresh frames of persistence for ambiguous parallel paint. Count camera frames once. Keep immediate exits for verified divergence, forks, invalid data, driver intervention and feedback faults. Reject delayed real split detection, extra model time without recovery, increased opposite peaks or persistent bias. No new thresholds deployed by this handoff.
+- **Cause.** One bad camera frame cleared the lane history and the Apex weight. Recovery took 0.4 s of confirmation and a 1 s ramp. The paint memory written for this (`ApexLaneMemory`) stayed in tools/ragepilot_offline and never ran in the car. The width check used one 12 cm threshold to leave and resume, then an extra eight-frame wait before resuming.
+- **Paint memory.** From 10 m/s, a fully established track keeps its history through at most three consecutive unusable frames and four per second (`paint_gap`). It holds the last request for up to 0.17 s and only eases toward the model. Driver input, signals, brake, stale or unmatched feedback, road edges, an opening ahead and tight bends still release at once.
+- **Width.** Release above 12 cm of one-sided growth for three frames, or at once above 18 cm. Resume below 8 cm for three frames. Widths seen in the last 12 s and paint that moves once and stops do not count as a split.
+- **Ramp.** Full weight returns in about 0.33 s when tracking was full within the last 2 s. It stays 1 s after driver input or an excluded state.
+- **Check on the next drive.** `path_recovery_version` 68. Count `lane_reference_last_end.reason` by type, especially `paint_gap`, `changing_width`, `width`, `confirming` and `geometry`, and compare time beyond 10 cm with the v67 baseline. In the earlier simulation, slow openings released 0.1–0.25 s later, and a 5 cm/s opening hidden in 3 cm of width wander usually was not detected within five seconds.
+- The continuous swing in run 80 remains unresolved.
 
-## Swing without a switch
+## First decisions to investigate
 
-Check footage 266–268. Run 33 went from 28 cm left to 30 cm right over several crossings. At 598.88 s the controller midpoint was 19.9 cm right and the filtered estimate 17.3 cm right. The fitted bend contributed +0.498 m/s² and the final request was +0.228. Compare correction headroom with the bend. Run 40 moved from about 21 cm right at 649.43 to 22 cm left at 655.08, crossing near 653.03. Compare delay and damping on this shallow section.
+**Lane exits.** Of 496 distinct observed last_end timestamps, 101 cited changing_width, 98 width and 53 lane_step_miss. These include legitimate releases. A further 30 cited confirming. In `selfdrive/toad_modeld/camry_lane_reference.py`, CamryLaneReference._observe clears the history on a midpoint step over 8 cm or width step over 15 cm. This precedes the eight-frame width test and the two-second opening test in `selfdrive/controls/lib/ragepilot_camry.py`. Trace both fitted boundaries, uncertainty, preview, frames and steering feedback before adjusting thresholds.
 
-- Recheck the Dec 27 correction. Single-line and line-return counters stayed zero through both swings. Dec 27 session b0b510eb already swung before the later partial-clearance change. Its TSF-DO model differs from POP V2. See /data/toadpilot/tsf-timing-QiF21FYO/RESULTS.md. Compare on identical inputs before assigning blame. The installed rate change showed no measurable improvement in nine simulations. The swing remains unresolved.
-- Join samples.zst and steering.zst by exact ts.modelV2. Deduplicate status by publication time and account for recovery.age_s. Compare midpoint_check.left_m with estimate_m in the same report. The earlier 20 versus 10 cm comparison mixed timestamps. Do not infer exact transitions from a 5 Hz snapshot. Use runs, ticks, last_end.at, reason, weight, reference and web age.
-- Trace drift, rate_error_mps, feedforward, goal, final curvature, pending torque, earlier request and returned CAN by publication sequence per CamryCenteringFeedback, then wheel angle and motion. Equal target and sent values alone do not establish response. Report first second and full run, time beyond 10 and 20 cm, return to 5 cm, hold, crossing and rebound. Separate model fallback, estimate lag, clipping and wheel lag. Fix the measured cause and compare matched runs.
+- Early example at 709.588 s, frame 13868. Width jumped 19.66 cm while the midpoint moved 0.19 cm. The isolated change prevented six of seven first exits. Four of those six had a later interruption within 1.4 s.
+- All 23 later confirming exits reproduced. The isolated change prevented **zero**. Eight crossed only the width limit. Fifteen crossed the midpoint limit, including three that also crossed the width limit. Four of those 15 crossed back over the prior midpoint within three frames. Five were still at least 8 cm away in the same direction three frames later.
+- Compare frames 49541 at 2493.217 s and 53436 at 2687.967 s. In the first, the left boundary moved 21.12 cm, the right 1.34 cm and the midpoint returned within 0.94 cm of its previous value on the next frame. In the second the midpoint displacement grew from 8.39 to 26.81 cm over three frames. Inspect earlier fits at the same road location, wheel motion, camera evidence and one-sided divergence. Later frames can evaluate an explanation but cannot inform an earlier live decision. See `late/replay`, `late/paths` and `late/summary` in the comparison directory.
+
+**Swing with full lane authority.** Run 80, 838.74–872.33 s, averaged 17.0 cm absolute offset in the first second and 11.6 cm overall. It spent about 19 s beyond 10 cm and 3.2 s beyond 20 cm. It moved from 23.5 cm left at 840.54 s through center to 17.3 cm right at 847.12 s. The prior centering build produced effectively identical requests on the first swing. Removing the learned bias worsened four of nine earlier windows. Separate rate estimation, road curvature and learned bias in both directions. See `check/returns`, `check/swing-compare`, `check/isolated-prior` and `evidence/swing` in the recording.
+
+Join steering terms.model_ns to ts.modelV2. Compare midpoint_check.left_m and estimate_m from the same publication. Match returned commands to the earlier requests by sequence, then check wheel response. Treat missing intervals as unknown. A 5 Hz label cannot establish a steering transition.
+
+## Steering comparisons kept off the device
+
+- The isolated worktree is [inline](/data/toadpilot/web-apex-UvUJoI3l/inline). See [the diff](/data/toadpilot/web-apex-UvUJoI3l/apex-review.patch). Three regression cases failed on v67 and all 26 width tests passed on the change. In four recorded windows, model time fell from 12.486 to 10.030 s, with 8.098 s unknown. It failed the later resets above.
+- Revision `4b538485` retained history via paint_gap holds. Count holds separately from active tracking. Simulated mean absolute offset across 16 symmetric width cases was 4.39 cm for v67, 3.02 cm for the isolated change and 2.60 cm for v68. In simulated one-sided openings at 10 and 20 cm/s, v68 released one or two frames later than v67 in 44 of 64 cases. At 5 cm/s, v67 and the isolated change missed 28 of 32 releases, v68 missed all 32. These are simulation results.
+- Earlier 12/8 cm experiment `62688ded` delayed release by 101 ms and increased model time in the 531–543 s window. See [the earlier comparison](/data/toadpilot/apex-ch4-XkPGmQxl/RESULTS.md) and [restart record](/data/toadpilot/apex-ch4-XkPGmQxl/RESTART.md). Preserve the baselines. Test new steering work in isolation.
+
+### Reproduce offline on the comma
+
+Run offroad, one job at a time. The first two commands after setup summarize saved results. The last two replay the recorded samples without writing to controls. The replay approximates eligibility and steering feedback.
+
+```bash
+export W=/data/toadpilot/web-apex-UvUJoI3l
+cd "$W"
+source ./replayenv
+python3 summary-late.py
+python3 metrics.py
+nice -n 19 python3 verify-late.py
+nice -n 19 python3 compare-intervals.py baseline inline v68
+```
+
+## Phone display and cruise MAX
+
+**Same-network access is live.** At 17:16 PST the screenless service was back up with web PID 35770 on the same boot. The HTTPS cockpit accepts clients on the current Wi-Fi subnet without a MAC check or browser cookie. This includes settings, controls and offroad recordings. Set `RAGEPILOT_REQUIRE_PAIRING=1` in the service environment before startup to restore browser pairing. A cookie-free check returned two recordings, 60 segments, telemetry and a video range. Backups are in `/data/toadpilot/cockpit-access-wywC16mC`.
+
+The two installed copies of cockpit.js, road-hud.js and road-hud.css matched the served HTTP and HTTPS files. Both labels now show stale status together, retain the 500 ms cutoff and show “Checking width” for width_confirming. Reload any already-open page. In a six-second browser test with 120 ms replies, false expirations fell from nine to zero. The recording did not measure phone rendering. Regression test `tools/native_ui/test_apex_status.cjs` passed against served pages. Original assets are under `$W/openpilot` and `$W/ragepilot-bench`.
+
+**Cruise refusal remains open.** No matching cruise POST was captured during the checked window. For a recurrence record the timestamp and exact displayed text, distinguish voice readback from the speed menu and check whether POST /ragepilot/cruise reached the device. Trace choices, ticket issuance and submission through fleetmanager/static/cruise.js, fleetmanager/cruise.py and phone_cruise.py under selfdrive/frogpilot. Check fresh car and longitudinal state, stock MAX and ticket invalidation. Preserve the configured access policy and freshness checks. Do not send a live cruise command to reproduce it.
+
+## When asked to monitor
+
+Run `/data/openpilot/tools/ragepilot_offline/start_apex_watch.sh` onroad. Reuse a healthy recorder. Confirm the log advances and both archives grow. Verify fresh controller mode, model, settings, carControl.latActive and lane_reference separately. Do not restart or tune during capture.
+
+The launcher alone does not enforce the tighter resource limits. Use the previous [resource guard](/data/toadpilot/drive-toxzqovx/resource-guard.sh) with the **new** recorder PID, directory and log. Verify the PID's stdout points to that log before starting one guard. It stops at about 255 MiB total capture, below 1 GiB available memory or below 4 GiB free disk. Preserve relevant video, indexes, scenes and diagnostics before rotation. From /data/toadpilot use `./watch_apex.sh --read "$RUN" --at last` with the new capture directory. Add `--steering` for the higher-rate stream. To stop just that recorder use `touch "$RUN/stop"`.
