@@ -190,10 +190,9 @@ body.road-open{overflow:hidden}
 .scene [data-level=fair]:is(#hud-left,#left):before,.scene [data-level=fair]:is(#hud-right,#right):after{border-left-style:dashed}
 .scene [data-level=weak]:is(#hud-left,#left):before,.scene [data-level=weak]:is(#hud-right,#right):after{border-left-style:dotted}
 .scene [data-level=unknown]:is(#hud-left,#left):before,.scene [data-level=unknown]:is(#hud-right,#right):after{visibility:hidden}
-.scene[data-apex=acquiring]:not([data-demo=true]) #lane-source{font-size:0}
-.scene[data-apex=acquiring]:not([data-demo=true]) #lane-source:after{content:"APEX acquiring";font-size:11px;letter-spacing:.03em;color:#a7d9ee}
-.scene[data-apex=active]:not([data-demo=true]) #lane-source{font-size:0}
-.scene[data-apex=active]:not([data-demo=true]) #lane-source:after{content:"◆ APEX";font-size:11px;letter-spacing:.08em;color:#71f6ff}
+.scene[data-apex=acquiring]:not([data-demo=true]) #lane-source{font-size:11px;color:#a7d9ee}
+.scene[data-apex=active]:not([data-demo=true]) #lane-source{font-size:11px;letter-spacing:.08em;color:#71f6ff}
+.scene[data-apex=stale]:not([data-demo=true]) #lane-source{color:#ffcd67}
 .scene[data-apex=active] #hud-lanes{border-color:#71f6ff}
 .scene[data-apex=active] #road{color:#71f6ff}
 @container(max-width:340px){#hud-lanes{gap:2px 6px;font-size:11px;padding-inline:7px}}

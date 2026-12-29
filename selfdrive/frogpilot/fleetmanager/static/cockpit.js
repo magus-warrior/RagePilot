@@ -87,24 +87,43 @@
     }
   }
   let apexExpiry, apexUntil=0;
+  function renderSteering(h,d) {
+    clearTimeout(apexExpiry);
+    const scene=$('road').closest('.scene');
+    function show(state,label) {
+      scene.dataset.apex=state;
+      set('road',label);
+    }
+    function stale() {
+      show('stale','Steering status stale');
+      window.roadHud?.updateSource?.();
+    }
+    if (!h?.fresh) return show('off','No live data');
+    if (h.observer) return show('off',!h.manager || h.ignition==null?'Waiting for Panda':h.started?'Dashcam · Controls off':h.ignition?'Ignition · Waiting':'Offroad · Web');
+    if (h.screenless && !h.manager) return show('off','Offroad · Web');
+    if (!h.onroad) return show('off','Offroad');
+    if (!d) return show('off','Waiting for telemetry');
+    if (d.lateral===false) return show('off','Manual steering');
+    if (d.lateral!==true) return show('off','Steering unavailable');
+    // An expired controller snapshot has no mode, even if lateral is still on.
+    if (!d.mode || (d.mode==='apex' && typeof d.apex_active!=='boolean')) return stale();
+    if (d.mode==='apex' && d.apex_active) {
+      const remaining=apexUntil-performance.now();
+      if (remaining<=0) return stale();
+      apexExpiry=setTimeout(stale,Math.ceil(remaining));
+      const acquiring=Number.isFinite(d.apex_weight) && d.apex_weight<1;
+      return acquiring?show('acquiring','Apex '+Math.floor(d.apex_weight*100)+'%'):show('active','Apex active');
+    }
+    const name=['pulse','solo'].includes(d.mode)?d.mode[0].toUpperCase()+d.mode.slice(1):'Lateral';
+    show('off',name+' active');
+  }
   function render(h) {
     renderMaxSource(h);
     window.showLimitReview?.(h?.fresh && h.onroad && h.manager && h.started && !document.hidden ? h.limit_review : null);
     const ok=!!h?.fresh, d=ok && h.onroad ? h.cockpit : null;
-    clearTimeout(apexExpiry);
-    const remaining=apexUntil-performance.now();
-    const tracking=d?.lateral && d.mode==='apex' && d.apex_active===true && remaining>0;
-    const acquiring=tracking && Number.isFinite(d.apex_weight) && d.apex_weight<1;
-    const steering=tracking?'Apex':['pulse','solo'].includes(d?.mode)?d.mode[0].toUpperCase()+d.mode.slice(1):'Lateral';
-    const scene=$('road').closest('.scene');
-    scene.dataset.apex=acquiring?'acquiring':tracking?'active':'off';
-    if (tracking) apexExpiry=setTimeout(()=>{
-      scene.dataset.apex='off';
-      if ($('road').textContent.startsWith('Apex ')) set('road','Steering status stale');
-    },remaining);
     $('link').dataset.ok=String(ok);
     set('link',ok?'Connected':h?'Stale data':'Offline');
-    set('road',!ok?'No live data':h.observer?(!h.manager || h.ignition==null?'Waiting for Panda':h.started?'Dashcam · Controls off':h.ignition?'Ignition · Waiting':'Offroad · Web'):h.screenless && !h.manager?'Offroad · Web':!h.onroad?'Offroad':!d?'Waiting for telemetry':d.lateral && d.apex_active===true && remaining<=0?'Steering status stale':acquiring?'Apex '+Math.floor(d.apex_weight*100)+'%':d.lateral?steering+' active':'Manual steering');
+    renderSteering(h,d);
     document.body.dataset.cruiseUnits=metric()?'km/h':'mph';
     const parked=ok && h.onroad===false && (!h.observer || (h.manager && h.ignition===false && h.started===false));
     const active=ok && h.onroad && (!h.observer || (h.manager && h.ignition===true && h.started===true));
@@ -300,12 +319,16 @@
     render(last);
     busy=false;
     refreshView();
-    const interval=last?.fresh && last.onroad ? (view==='drive'?180:450) : 1000;
-    // Refresh before the status expires. Include the last request's latency
-    // in the budget and keep the original 500 ms freshness cutoff.
-    const now=performance.now();
-    const delay=last?.cockpit?.apex_active===true && view==='drive'
-      ? Math.min(interval,Math.max(100,apexUntil-now-(now-sent)-25)) : interval;
+    // Count request and render time toward the Drive cadence. Keep one request
+    // in flight and leave the steering deadline anchored to the original send.
+    const now=performance.now(), elapsed=now-sent;
+    const live=last?.fresh && last.onroad;
+    let delay=live?450:1000;
+    if (live && view==='drive') {
+      const budget=last.cockpit?.apex_active===true?apexUntil-now-elapsed-25:Infinity;
+      // Aim for 180 ms between starts, never faster than one per 160 ms.
+      delay=Math.max(10,160-elapsed,Math.min(180-elapsed,budget));
+    }
     timer=setTimeout(poll,delay);
   }
   // Clear frozen gauges even if an in-flight request has not timed out yet.
