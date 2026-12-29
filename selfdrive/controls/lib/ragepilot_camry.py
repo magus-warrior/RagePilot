@@ -16,7 +16,7 @@ from openpilot.selfdrive.car import apply_meas_steer_torque_limits
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as SCALE
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque, SteeringErrorFilter
 from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
-from openpilot.selfdrive.toad_modeld.apex_lines import ApexLines, parallel_spread
+from openpilot.selfdrive.toad_modeld.apex_lines import ApexLines, parallel_jitter, parallel_spread, preview_growth
 from openpilot.selfdrive.toad_modeld.apex_observer import ApexObserver
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference, _bound
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
@@ -519,6 +519,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     self.observer_share = 0.
     self.bend_entry = False
     self.widths = deque()
+    self.previews = deque(maxlen=41)
     self.before_widths = deque(maxlen=5)
     self.last_opening = None
     self.width_clear = None
@@ -622,6 +623,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
   def _reset(self):
     super()._reset()
     self.widths.clear()
+    self.previews.clear()
     self.before_widths.clear()
     self.last_opening = self.width_clear = None
     self.was_opening = False
@@ -683,6 +685,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       # as a verified pair or update the lane width.
       self.good = 0
       self.widths.clear()
+      self.previews.clear()
       self.before_widths.clear()
     return self._track_measurements(speed, measured, stamp, 0.)
 
@@ -709,6 +712,8 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     # window at a fork. Compare the observed span over two seconds too.
     if not self.widths or self.widths[-1][0] != stamp:
       self.widths.append((stamp, g.lane_width, g.lane_offset))
+      if self.road_fit:
+        self.previews.append((stamp, preview_growth(model, speed)))
       while len(self.widths) > 41 or stamp-self.widths[0][0] > 2.:
         self.before_widths.append(self.widths.popleft())
       if len(self.widths) >= 10:
@@ -719,7 +724,8 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
         growth = median(row[1] for row in new) - median(row[1] for row in old)
         shift = median(row[2] for row in new) - median(row[2] for row in old)
         self.opening = growth > .12 and abs(abs(shift) - .5*growth) < .06
-        if self.opening and parallel_spread(self, old, new, model, speed, g):
+        if self.opening and (parallel_spread(self, old, new, model, speed, g) or
+                             (reason == 'lane' and parallel_jitter(self, history, model, speed, growth))):
           self.opening = False
         if self.opening:
           # The five-frame median can still describe a split after both

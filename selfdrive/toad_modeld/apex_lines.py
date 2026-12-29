@@ -12,6 +12,51 @@ from openpilot.selfdrive.toad_modeld.path_recovery import LaneGeometry, lane_geo
 from openpilot.selfdrive.toad_modeld.single_line_clearance import check_boundary, samples
 
 
+def preview_growth(model, speed):
+  # Compare the same two seconds of road in space and in time.
+  far = min(32., 2.*speed)
+  try:
+    left, right = (samples(model.laneLines[i], (0., .25*far, .5*far, .75*far, far)) for i in (1, 2))
+  except (ValueError, IndexError, TypeError, AttributeError):
+    return None
+  widths = [r-l for l, r in zip(left, right)]
+  return widths[-1]-widths[0], max(widths)-min(widths)
+
+
+def parallel_jitter(lane, history, model, speed, growth):
+  # A moving car can make one edge appear stationary over two seconds.
+  # Require reversals in both fitted edges and no spatial opening ahead.
+  if not (lane.road_fit and lane.active and lane.weight == 1. and lane.hysteresis is None
+          and 10. <= speed <= 16. and growth <= .17 and len(history) >= 38 and len(lane.frames) == 8
+          and all(g.confidence >= .80 and g.max_line_std <= .10 and g.max_width_m-g.min_width_m <= .05
+                  for _, g, _ in lane.frames)):
+    return False
+  if any(not .01 <= b[0]-a[0] <= .10 for a, b in zip(history, history[1:])):
+    return False
+  # A dip that has already aged out of the recent observations must
+  # never mask a new sustained split.
+  recent = [w for _, w, _ in history[-15:]]
+  if not any(max(recent[:i])-recent[i] >= .03 for i in range(1, len(recent))):
+    return False
+  peak = [0., 0., 0.]
+  reversal = [0., 0., 0.]
+  for _, width, center in history:
+    for i, value in enumerate((width, .5*width-center, .5*width+center)):
+      peak[i] = max(peak[i], value)
+      reversal[i] = max(reversal[i], peak[i]-value)
+  if reversal[0] < .05 or min(reversal[1:]) < .03:
+    return False
+  # A real one-sided opening can also have noisy paint. Reject it when
+  # earlier views of this stretch showed divergence, even if now parallel.
+  previews = [span for stamp, span in lane.previews if stamp >= history[0][0]]
+  if len(previews) != len(history) or None in previews:
+    return False
+  current = preview_growth(model, speed)
+  return (current is not None and current[1] <= .06 and median(p[1] for p in previews) <= .05
+          and median(p[0] for p in previews[:10]) <= .5*growth)
+
+
+
 def parallel_spread(lane, old, new, model, speed, g):
   # A small change in the midpoint can put a symmetric widening just
   # inside the one-sided test. Check each edge at the same timestamps.
@@ -82,7 +127,8 @@ class ApexLines:
         # Keep both measured markings on a precise parallel expansion.
         if not single:
           new = history[-4:] + [(stamp, g.lane_width, g.lane_offset)]
-          if parallel_spread(lane, history[:5], new, model, speed, g):
+          if (parallel_spread(lane, history[:5], new, model, speed, g) or
+              parallel_jitter(lane, history, model, speed, recent_width-width)):
             return None
         self.width, self.learned = width, history[19][0]
     if not 0. <= stamp-self.learned <= 10.:
