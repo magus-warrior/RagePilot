@@ -34,6 +34,7 @@ class LaneMemory:
     self.confidence_floor = confidence_floor
     self.width = self.width_at = None
     self.width_frames = 0
+    self.ambiguous = False
     self.forget()
 
   def forget(self):
@@ -43,6 +44,8 @@ class LaneMemory:
     self.side = 0
     self.reason = 'starting'
     self.pair = None
+    # A wide-lane prompt can interrupt measurements. A gap removes
+    # permission to follow a side, but cannot resolve a disputed width.
     self.left_out = None
     self.settled = deque(maxlen=20)
     self.edge_stds = deque(maxlen=5)
@@ -60,6 +63,8 @@ class LaneMemory:
     except (IndexError, TypeError, ValueError, AttributeError, OverflowError):
       fit, self.reason = None, 'invalid_geometry'
     if fit is None:
+      if self.reason != 'ambiguous_width':
+        self.settled.clear()
       self.trust, self.pair = 0., None
       if predicted is None or not self.recent or stamp-self.seen_at > self.COAST_S:
         self.recent.clear()
@@ -80,13 +85,54 @@ class LaneMemory:
     self.width = width
     self.settled.clear()
 
-  def _returned(self, measured, opening):
-    # The marking came back, or the lane settled at a new width for a second.
-    self.settled.append(measured if opening <= .12 and measured <= 3.9 else float('inf'))
-    recent = list(self.settled)[-3:]
-    back = len(recent) == 3 and max(abs(w-self.width) for w in recent) <= .07
-    steady = len(self.settled) == self.settled.maxlen and max(self.settled)-min(self.settled) <= .08
-    return back or steady
+  def _returned(self, measured, opening, votes, lines, model, reach):
+    # Both markings must support a return on distinct camera frames.
+    # Beyond the width envelope this is still a split, not a wider lane.
+    if min(votes) < .30 or opening > .12 or not 2.6 <= measured < 4.4:
+      self.settled.clear()
+      return False
+
+    # An exit can run parallel to the through lane before it peels away.
+    # A stable wider gap alone must never steer us toward that line.
+    # Relearn a wider lane only when already centered and aligned with
+    # the planned path. Otherwise yield to Model until the ambiguity clears.
+    return_band = .07
+    near = .5*(lines[0][0]+lines[1][0])
+    ordinary = min(3.6, self.width+.30)
+    # Smaller openings can be paused exits too. Check whether the
+    # vehicle and the preview still follow the old half-width.
+    steady = None
+    if self.left_out is not None:
+      half = (.5 if self.left_out else -.5)*self.width
+      steady = lines[1-self.left_out]
+    through = steady is not None and abs(steady[0]+half) <= return_band/2
+    aligned = False
+    check_pair = (measured > ordinary or self.ambiguous) and abs(near) <= .05
+    if measured <= 4. and (check_pair or through):
+      try:
+        path = samples(model.position, (reach,))[0]+CAMERA_M
+      except (AttributeError, ValueError, TypeError):
+        # No preview evidence to authorize the new midpoint.
+        pass
+      else:
+        aligned = check_pair and abs(.5*(lines[0][-1]+lines[1][-1])-path) <= .07
+        through = through and abs(steady[-1]+half-path) <= .07
+    self.settled.append((measured, aligned, through))
+    widths = [w for w, _, _ in self.settled]
+    if len(widths) >= 3 and all(abs(w-self.width) <= return_band for w in widths[-3:]):
+      return True
+    if len(widths) == self.settled.maxlen and max(widths)-min(widths) <= .08:
+      # A single noisy maximum cannot classify a settled corridor.
+      width = median(widths)
+      through_lane = sum(kept for _, _, kept in self.settled) > len(widths)/2
+      if not self.ambiguous and width <= ordinary and (width <= self.width+.12 or not through_lane):
+        return True
+      if max(widths) <= self.width or all(ok for _, ok, _ in self.settled):
+        self.width = width
+        self.width_frames = len(widths)
+        return True
+      self.ambiguous = True
+    return False
 
   @property
   def ready(self):
@@ -119,7 +165,16 @@ class LaneMemory:
       far = min(reach, float(model.position.x[-1]))
       path = samples(model.position, (0., far))
       drift = [abs((line[-1]-line[0])*far/reach-(path[1]-path[0])) for line in lines]
-      votes[drift.index(max(drift))] *= ramp(opening, .35, .15)
+      moved = drift.index(max(drift))
+      # The preview can remove a vote before the near-width history ever
+      # sees a pair. Remember which line diverged while both are visible.
+      if (self.left_out is None and not self.ambiguous and self.width is not None and stamp-self.width_at <= self.KEEP_S
+          and self.width_frames >= self.START and abs(widths[0]-self.width) <= .12
+          and min(probs) >= self.confidence_floor and max(stds) <= .20
+          and widths[-1]-widths[0] > .15 and far == reach
+          and drift[1-moved] <= .08 and drift[moved]-drift[1-moved] > .12):
+        self.follow_steady(moved, self.width)
+      votes[moved] *= ramp(opening, .35, .15)
       if min(drift) > .50:
         self.reason = 'both_diverge'
         return None
@@ -129,16 +184,19 @@ class LaneMemory:
     if self.confidence_floor > .60:
       votes = [vote if p >= self.confidence_floor else 0. for p, vote in zip(probs, votes)]
 
-    if self.left_out is not None:
-      moved = self.left_out
-      # A fading steady line says nothing about whether the other
-      # boundary has returned. Require fresh paired evidence for that.
-      if min(votes) < .30:
-        self.settled.clear()
-      if min(votes) >= .30 and self._returned(measured, opening):
+    if self.left_out is not None or self.ambiguous:
+      if self._returned(measured, opening, votes, lines, model, reach):
         self.left_out = None
+        self.ambiguous = False
+      elif self.ambiguous:
+        # A known conflict is not missing paint. Do not coast or start a
+        # fresh track from either boundary while the split is unresolved.
+        self.side = 0
+        self.recent.clear()
+        self.reason = 'ambiguous_width'
+        return None
       else:
-        votes[moved] = 0.
+        votes[self.left_out] = 0.
         self.width_at = stamp
 
     known = self.width is not None and stamp-self.width_at <= self.KEEP_S
