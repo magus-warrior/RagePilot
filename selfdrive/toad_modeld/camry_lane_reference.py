@@ -184,15 +184,23 @@ class CamryLaneReference:
       # Keep an established Apex track through small changes in fit
       # uncertainty. Entry still needs eight frames at 8 cm or better.
       precision_limit = .09 if self.active and speed >= 10. else .08
+      # A narrow first fit can inflate the span even after the pair
+      # returns to that width. Use the seven subsequent fits only for
+      # this continuation check. All opening tests keep the full history.
+      returned = (self.road_fit and self.active and speed >= 10. and .12 < width_span <= .15
+                  and median_confidence >= .85 and g.confidence >= .80 and abs(width_change) <= .05
+                  and widths[1]-widths[0] >= .04 and abs(widths[-1]-widths[0]) <= .03
+                  and max(widths)-widths[-1] >= .08 and max(widths)-min(widths[1:]) <= .12
+                  and all(frame.max_line_std <= .08 and frame.confidence >= .80 for _, frame, _ in h))
       self.precise_pair = (self.BALANCED_LINES and not strong_line and self.good >= len(h)
-                           and median_confidence >= .75 and width_span <= .12
+                           and median_confidence >= .75 and (width_span <= .12 or returned)
                            and all(frame.confidence >= .70 and frame.max_line_std <= precision_limit
                                    and frame.max_width_m <= 3.6 and frame.max_width_m-frame.min_width_m <= .08
                                    for _, frame, _ in h))
       if self.precise_pair:
         # A lower current probability can only use the existing 200 ms
         # continuation window. It cannot acquire or renew trusted_at.
-        if g.confidence < .75:
+        if g.confidence < .75 or returned:
           self.hysteresis = 'confidence'
       elif not strong_line:
         balanced = (self.BALANCED_LINES and g.confidence >= .80 and uncertainty <= .12 and width_span <= .15)
