@@ -303,6 +303,16 @@ def user_flag_time(sm, now):
   return None
 
 
+def steering_comparison(model):
+  """Record the two independent outputs before lane selection, including short takeoff plans."""
+  if not hasattr(model, '_has') or not model._has('steeringPreview'):
+    return None
+  direct, path = model.steeringPreview.curvature, model.action.desiredCurvature
+  if math.isfinite(direct) and math.isfinite(path):
+    return dict(frame=model.frameId, path=round(path, 8), direct=round(direct, 8))
+  return None
+
+
 def driving_sample(sm, now, cs=None, confidence_pct=90):
   if cs is None:
     cs = sm['carState']
@@ -533,7 +543,11 @@ def road_geometry(model, calibration=None):
   probs = getattr(model, 'laneLineProbs', ())
   outer = [feature(lanes[i], probs[i]) for i in (0, 3)] if min(len(lanes), len(probs)) >= 4 else []
   edges = [feature(line, 1. - std) for line, std in zip(getattr(model, 'roadEdges', ()), getattr(model, 'roadEdgeStds', ()))]
-  return dict(pose=pose, outer=outer, edges=edges, lines=[points(lanes[i]) for i in (1, 2)] if len(lanes) >= 3 else [[], []],
+  preview = getattr(model, 'steeringPreview', None)
+  point = None
+  if preview is not None and preview.x > 0 and all(map(math.isfinite, (preview.x, preview.y, preview.z))):
+    point = [preview.x, preview.y, preview.z]
+  return dict(pose=pose, steering_preview=point, outer=outer, edges=edges, lines=[points(lanes[i]) for i in (1, 2)] if len(lanes) >= 3 else [[], []],
               path=points(model.position), frame=model.frameId)
 
 
