@@ -12,6 +12,26 @@ from openpilot.selfdrive.toad_modeld.path_recovery import LaneGeometry, lane_geo
 from openpilot.selfdrive.toad_modeld.single_line_clearance import check_boundary, samples
 
 
+def parallel_spread(lane, old, new, model, speed, g):
+  # A small change in the midpoint can put a symmetric widening just
+  # inside the one-sided test. Check each edge at the same timestamps.
+  if not (lane.road_fit and lane.active and lane.weight == 1. and speed >= 10.
+          and lane.hysteresis is None and len(lane.frames) == 8 and g.valid
+          and g.confidence >= .90 and g.max_line_std <= .08 and g.max_width_m-g.min_width_m <= .05
+          and all(g.confidence >= .90 and g.max_line_std <= .08 and g.max_width_m-g.min_width_m <= .05
+                  for _, g, _ in lane.frames)):
+    return False
+  for sign in (-1., 1.):
+    before = median(.5*w+sign*y for _, w, y in old)
+    after = median(.5*w+sign*y for _, w, y in new)
+    if after-before < .04:
+      return False
+  # Keep both lines only when the preview stays parallel too.
+  far = min(32., 1.25*speed)
+  left, right = (samples(model.laneLines[i], (.5*far, far)) for i in (1, 2))
+  return (abs(right[0]-left[0]-g.lane_width) <= .04 and abs(right[1]-left[1]-g.lane_width) <= .02)
+
+
 class ApexLines:
   def __init__(self):
     self.strength = deque(maxlen=5)
@@ -47,6 +67,11 @@ class ApexLines:
       recent_width = median([w for _, w, _ in history[-2:]] + [g.lane_width])
       if not single and (not g.valid or g.lane_width-width <= .12 or recent_width-width <= .12):
         return None
+      # Use the same evidence before substituting one edge for the pair.
+      if not single:
+        new = history[-4:] + [(stamp, g.lane_width, g.lane_offset)]
+        if parallel_spread(lane, history[:5], new, model, speed, g):
+          return None
       self.width, self.learned = width, history[19][0]
     if not 0. <= stamp-self.learned <= 10.:
       self.reason = 'width_expired'

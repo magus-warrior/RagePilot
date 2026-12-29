@@ -16,7 +16,7 @@ from openpilot.selfdrive.car import apply_meas_steer_torque_limits
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as SCALE
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque, SteeringErrorFilter
 from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
-from openpilot.selfdrive.toad_modeld.apex_lines import ApexLines
+from openpilot.selfdrive.toad_modeld.apex_lines import ApexLines, parallel_spread
 from openpilot.selfdrive.toad_modeld.apex_observer import ApexObserver
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference, _bound
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
@@ -710,6 +710,8 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
         growth = median(row[1] for row in new) - median(row[1] for row in old)
         shift = median(row[2] for row in new) - median(row[2] for row in old)
         self.opening = growth > .12 and abs(abs(shift) - .5*growth) < .06
+        if self.opening and parallel_spread(self, old, new, model, speed, g):
+          self.opening = False
         if self.opening:
           # The five-frame median can still describe a split after both
           # boundaries have returned. Require two fresh matching pairs.
