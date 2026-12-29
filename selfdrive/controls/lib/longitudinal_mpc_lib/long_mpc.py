@@ -60,7 +60,16 @@ T_DIFFS = np.diff(T_IDXS, prepend=[0.])
 COMFORT_BRAKE = 2.5
 STOP_DISTANCE = 6.0
 MAX_MOVING_COMFORT_REDUCTION = STOP_DISTANCE - TRAFFIC_MOVING_BUFFER
-
+# Aggressive closing law. The stock comfort reference values closing speed on a lead as the
+# difference in stopping distance at COMFORT_BRAKE. While the lead holds its speed, value it at
+# the braking below instead: 5 m/s2 up to 15 m/s, easing to the 3.5 m/s2 the car can deliver
+# by 27 m/s, where closing speed costs the most clearance if the lead then brakes hard.
+CLOSING_BRAKE_BP = [15., 27.]
+CLOSING_BRAKE_V = [5., 3.5]
+# Lead acceleration over which the stock reference returns, and the closing speed over
+# which it returns so that a fast approach brakes as early as before.
+CLOSING_LEAD_ACCEL_BP = [-.6, -.3]
+CLOSING_SPEED_BP = [4., 7.]
 
 def moving_lead_comfort_reduction(lead, v_ego, t_follow):
   """Fade the standstill buffer out of the profile's moving gap at road speed."""
@@ -148,6 +157,34 @@ def aggressive_surplus_reduction(lead, speed, follow):
   # the normal matched-speed reduction has reached its full value.
   weight = interp(lead_speed, [20., 22.], [0., 1.])
   return weight * clip(room, 0., MAX_MOVING_COMFORT_REDUCTION)
+
+
+def closing_brake_at(speed):
+  return float(np.interp(speed, CLOSING_BRAKE_BP, CLOSING_BRAKE_V))
+
+
+def closing_surplus_reduction(lead, ego_speeds, lead_speeds, closing_brake):
+  """Metres to take off the comfort reference at each node while closing on a steady radar lead.
+
+  The stock reference adds (v_ego + v_lead) / 5 metres per m/s of closing speed, so an opened
+  gap closes with a time constant near v / 2.5 seconds: 6 s at 35 mph and 12 s at 67 mph.
+  Use the difference in stopping distance at closing_brake instead. The matched-speed gap,
+  the measured obstacle, the danger constraint and the reference for a braking lead or a
+  fast approach are unchanged.
+  """
+  zero = np.zeros(len(ego_speeds))
+  if (closing_brake <= COMFORT_BRAKE or not lead.status or not lead.radar or lead.radarTrackId < 0 or
+      not all(np.isfinite((lead.dRel, lead.yRel, lead.vLead, lead.vRel, lead.aLeadK, lead.modelProb))) or
+      abs(lead.yRel) > 1.0 or lead.modelProb < .95 or lead.dRel <= 0.):
+    return zero
+  steady = interp(lead.aLeadK, CLOSING_LEAD_ACCEL_BP, [0., 1.])
+  if steady <= 0.:
+    return zero
+  ego_speeds = np.maximum(ego_speeds, 0.)
+  closing = np.maximum(ego_speeds - lead_speeds, 0.)
+  kinetic = closing * (ego_speeds + lead_speeds)
+  reduction = kinetic * (1. / (2. * COMFORT_BRAKE) - 1. / (2. * closing_brake))
+  return steady * reduction * np.interp(closing, CLOSING_SPEED_BP, [1., 0.])
 
 
 def gen_long_model():
@@ -396,7 +433,7 @@ class LongitudinalMpc:
   def update(self, lead_one, lead_two, v_cruise, x, v, a, j, radarless_model, t_follow, trafficMode,
              personality=log.LongitudinalPersonality.standard, *, use_moving_profile_gap=False, moving_allowance=0., traffic_gap_blend=0.0,
              traffic_braking_target=0.0, braking_ramp_fraction=0.0, rolling_release_weight=0.0, traffic_comfort=0.0,
-             use_aggressive_buffer=False, lead_accel_weight=1., closing_reference=0.):
+             use_aggressive_buffer=False, lead_accel_weight=1., closing_reference=0., closing_brake=0.):
     v_ego = self.x0[1]
     self.status = lead_one.status or lead_two.status
 
@@ -444,6 +481,15 @@ class LongitudinalMpc:
           lead_offsets = [max(offset, closing_reference, aggressive_surplus_reduction(lead, v_ego, t_follow))
                           for offset, lead in zip(lead_offsets, (lead_one, lead_two))]
         self.yref[:,0] = -np.choose(limiting_obstacle, [*lead_offsets, 0.0]) / (v_ego + 10.0)
+
+      if closing_brake > COMFORT_BRAKE and personality == log.LongitudinalPersonality.aggressive:
+        # One closing law for every speed. It adds to the matched-speed
+        # allowances above, which fade out as a speed difference appears.
+        limiting_obstacle = np.argmin(x_obstacles, axis=1)
+        planned = self.v_solution if abs(self.v_solution[0] - v_ego) < 2. else np.full(N+1, v_ego)
+        for index, (lead, trajectory) in enumerate(((lead_one, lead_xv_0), (lead_two, lead_xv_1))):
+          reduction = closing_surplus_reduction(lead, planned, trajectory[:, 1], closing_brake)
+          self.yref[:,0] += np.where(limiting_obstacle == index, -reduction / (np.maximum(planned, 0.) + 10.), 0.)
 
       if traffic_gap_blend > 0.0 or traffic_comfort > 0.0:
         limiting_obstacle = np.argmin(x_obstacles, axis=1)

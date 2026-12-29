@@ -13,6 +13,15 @@ from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPl
 from openpilot.selfdrive.frogpilot.tests.test_starpilot_planner import Publisher, planner_setup
 
 
+pytestmark = pytest.mark.usefixtures('stock_closing_reference')
+
+
+@pytest.fixture
+def stock_closing_reference(monkeypatch):
+  """These cases pin the earlier allowances on their own. test_aggressive_closing_law.py covers the closing law."""
+  monkeypatch.setattr('openpilot.selfdrive.controls.lib.longitudinal_planner.closing_brake_at', lambda speed: 2.5)
+
+
 def highway_case(tmp_path, personality='aggressive', headway=1.):
   fixture, sm, toggles = planner_setup(tmp_path)
   p = LongitudinalPlanner(fixture.core.CP.original, init_v=28.)

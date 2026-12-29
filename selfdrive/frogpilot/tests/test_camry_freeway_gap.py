@@ -10,6 +10,15 @@ from openpilot.selfdrive.frogpilot.diagnostics import radar_leads
 from openpilot.selfdrive.frogpilot.tests.test_camry_freeway_following import freeway_case
 
 
+pytestmark = pytest.mark.usefixtures('stock_closing_reference')
+
+
+@pytest.fixture
+def stock_closing_reference(monkeypatch):
+  """These cases pin the earlier allowances on their own. test_aggressive_closing_law.py covers the closing law."""
+  monkeypatch.setattr('openpilot.selfdrive.controls.lib.longitudinal_planner.closing_brake_at', lambda speed: 2.5)
+
+
 @pytest.mark.parametrize('case', [
   'excess', 'matched', 'small', 'closing', 'slowing', 'second', 'weak', 'cut', 'brake', 'gas', 'signal',
   'standard', 'relaxed', 'headway', 'traffic', 'age', 'radar', 'coast', 'inactive', 'model', 'curve',

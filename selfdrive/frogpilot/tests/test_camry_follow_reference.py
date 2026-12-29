@@ -6,6 +6,15 @@ from openpilot.selfdrive.frogpilot.tests.test_camry_freeway_following import fre
 from openpilot.selfdrive.frogpilot.tests.test_camry_traffic_pickup import plan, traffic_inputs
 
 
+pytestmark = pytest.mark.usefixtures('stock_closing_reference')
+
+
+@pytest.fixture
+def stock_closing_reference(monkeypatch):
+  """These cases pin the earlier allowances on their own. test_aggressive_closing_law.py covers the closing law."""
+  monkeypatch.setattr('openpilot.selfdrive.controls.lib.longitudinal_planner.closing_brake_at', lambda speed: 2.5)
+
+
 def reference_distance(planner):
   return -planner.mpc.yref[:, 0] * (planner.mpc.x0[1] + 10.)
 

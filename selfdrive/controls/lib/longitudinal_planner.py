@@ -15,7 +15,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.modeld.constants import ModelConstants
 from openpilot.selfdrive.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.selfdrive.controls.lib.longcontrol import LongCtrlState
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, STOP_DISTANCE, MAX_MOVING_COMFORT_REDUCTION, desired_follow_distance
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, STOP_DISTANCE, MAX_MOVING_COMFORT_REDUCTION, COMFORT_BRAKE, closing_brake_at, desired_follow_distance
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC, LEAD_ACCEL_TAU
 from openpilot.selfdrive.controls.lib.drive_helpers import V_CRUISE_MAX, V_CRUISE_UNSET, CONTROL_N, get_speed_error, toyota_sign_controls_max
 from openpilot.common.swaglog import cloudlog
@@ -1837,10 +1837,19 @@ class LongitudinalPlanner:
         if use_aggressive_buffer and self.allow_throttle:
           moving_allowance = matched_city_allowance(leads, v_ego, model.action.desiredAcceleration)
 
+    # Radar range and closing speed set the Aggressive approach to a steady, tracked lead.
+    # A braking cue, FCW, a model stop or a failed radar check keeps the stock reference,
+    # and it returns progressively while the model asks for firm braking.
+    closing_brake = 0.
+    if aggressive_radar and not traffic_braking_target and not self.fcw:
+      model_agrees = interp(model.action.desiredAcceleration, [-1.5, -1.], [0., 1.])
+      closing_brake = COMFORT_BRAKE + model_agrees * (closing_brake_at(v_ego) - COMFORT_BRAKE)
+
     self.mpc.update(self.lead_one, self.lead_two, v_cruise, x, v, a, j, radarless_model, mpc_headway,
                     sm['frogpilotCarState'].trafficMode, personality=controls.personality,
                     use_moving_profile_gap=use_moving_profile_gap, moving_allowance=moving_allowance,
                     use_aggressive_buffer=use_aggressive_buffer, closing_reference=closing_reference, lead_accel_weight=lead_accel_weight,
+                    closing_brake=closing_brake,
                     traffic_gap_blend=traffic_gap_blend, traffic_comfort=traffic_comfort,
                     traffic_braking_target=traffic_braking_target, braking_ramp_fraction=ramp_fraction, rolling_release_weight=release_weight)
 
