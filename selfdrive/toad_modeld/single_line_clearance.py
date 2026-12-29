@@ -96,16 +96,25 @@ def apparent_widening(model, reference_width):
     return False
 
 
-def check_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M, *, confidence_floor=.90, require_wide=False, allow_partial=False):
+def check_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M, *, confidence_floor=.90, require_wide=False, allow_partial=False, chosen_side=None):
   """Return the usable marking and the result of the one-line geometry checks."""
   try:
     if not 2.7 <= lane_width <= 3.6:
       return None, 'width'
     target_distance = lane_width / 2.
     lp, rp = (model.laneLineProbs[i] for i in (1, 2))
-    if not (0 <= lp <= 1. and 0 <= rp <= 1. and min(lp, rp) <= .5 and max(lp, rp) >= confidence_floor):
+    if not (0 <= lp <= 1. and 0 <= rp <= 1. and max(lp, rp) >= confidence_floor):
       return None, 'confidence'
-    side = 1 if lp > rp else 2
+    if chosen_side is None:
+      if min(lp, rp) > .5:
+        return None, 'confidence'
+      side = 1 if lp > rp else 2
+    elif chosen_side in (1, 2) and model.laneLineProbs[chosen_side] >= confidence_floor:
+      # Apex has an established side during widening. Both markings may
+      # remain visible. Keep the same opposite-paint and road-edge checks.
+      side = chosen_side
+    else:
+      return None, 'confidence'
     sign = 1 if side == 1 else -1
     if not (0 <= model.laneLineStds[side] <= .25 and 5. <= speed <= 35. and math.isfinite(camera_offset)):
       return None, 'marking'
@@ -127,7 +136,13 @@ def check_boundary(model, speed, camera_offset, lane_width=TYPICAL_WIDTH_M, *, c
       return None, 'changing_width'
     # Reserve room for the full possible displacement at every sample, even
     # though the controller only requests a small fraction on any given tick.
-    required = [target_distance + max(0., target_distance-gap) for gap in gaps]
+    if chosen_side is None:
+      required = [target_distance + max(0., target_distance-gap) for gap in gaps]
+    else:
+      # A signed return toward the visible marking increases the room
+      # opposite it. Check both the present and translated corridor at
+      # every station, retaining the 1.08 m minimum and edge reserve.
+      required = [max(1.08, 2.*target_distance-gap) for gap in gaps]
     if any(sign*(paint + camera_offset - y) + 1e-6 < room for paint, y, room in zip(weak, path, required)):
       return None, 'opposite_marking'
 

@@ -4,8 +4,10 @@ Retain the normal lane target, FrogPilot tune and Toyota command checks.
 During a straight slowdown, account for wheel movement that has already
 happened before building more torque close to the measured midpoint.
 """
+import os
 from collections import deque
 from math import copysign, isfinite, radians, sqrt
+from pathlib import Path
 from statistics import median
 
 import numpy as np
@@ -14,11 +16,24 @@ from openpilot.selfdrive.car import apply_meas_steer_torque_limits
 from openpilot.selfdrive.car.toyota.values import TOYOTA_STEER_COMMAND_SCALE as SCALE
 from openpilot.selfdrive.controls.lib.frogpilot_camry_torque import FrogPilotCamryTorque, SteeringErrorFilter
 from openpilot.selfdrive.frogpilot.ragepilot import RAGEPILOT_FINGERPRINT
+from openpilot.selfdrive.toad_modeld.apex_lines import ApexLines
+from openpilot.selfdrive.toad_modeld.apex_observer import ApexObserver
 from openpilot.selfdrive.toad_modeld.camry_lane_reference import CamryLaneReference, _bound
 from openpilot.selfdrive.toad_modeld.path_recovery import ModelPathRecovery
 
 
 STEERING_MODE_KEY = 'RagePilotSteeringMode'
+
+
+def unified_apex_enabled():
+  """Read once at acquisition of the controller. A missing option selects v67."""
+  configured = os.getenv('RAGEPILOT_APEX_OBSERVER')
+  if configured is not None:
+    return configured in ('smooth', 'uni')
+  try:
+    return Path('/data/toadpilot/apex-observer').read_bytes().strip() == b'uni'
+  except OSError:
+    return False
 
 
 def steering_mode(params, *, startup=True):
@@ -316,6 +331,8 @@ class LaneMotion:
   # 0.85, so a ceiling at that value left no room to correct in a firm bend.
   CEILING = 1.0
 
+  observer = None
+
   def _start_motion(self):
     self.estimate = self.drift = self.push = self.wheel = self.neutral = self.lean = self.arc_seen = 0.
     self.near_arc = self.feedforward = 0.
@@ -327,9 +344,14 @@ class LaneMotion:
     self.tick_now = now
 
   def _tracking_rate(self, heading_speed, lateral):
-    now, wheel = self.tick_now, self.wheel
     self.near_arc = median(g.lane_curvature for _, g, _ in list(self.frames)[-3:]) * self.speed**2
     self.feedforward = self.near_arc + self.PREVIEW_SHARE * (self.arc-self.near_arc)
+    if self.observer is not None:
+      return self._observe_road(heading_speed, lateral)
+    return self._short_fit_rate(heading_speed, lateral)
+
+  def _short_fit_rate(self, heading_speed, lateral):
+    now, wheel = self.tick_now, self.wheel
     # On a shallow approach where the wheel is already turning toward the
     # midpoint, a late lane-heading measurement can hide closing motion.
     # Give the wheel prediction more weight until the offset has fallen.
@@ -484,8 +506,13 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
   RESPONSE = .70  # rad/s, critically damped
   RELEASE = .15   # maximum withdrawal on fresh but unmatched feedback
 
-  def __init__(self):
+  def __init__(self, *, observer=None):
     super().__init__()
+    # Read the option at construction. Switching modes clears the history.
+    self.road_fit = unified_apex_enabled() if observer is None else observer
+    self.observer = ApexObserver() if self.road_fit else None
+    self.lines = ApexLines() if self.road_fit else None
+    self.observer_share = 0.
     self.bend_entry = False
     self.widths = deque()
     self.before_widths = deque(maxlen=5)
@@ -498,6 +525,46 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     self.feedback = self.arc_trim = 0.
     self._start_motion()
     self._clear_tracking()
+
+  def _observe_road(self, heading_speed, lateral):
+    # The 10 m near fit is already accurate at low speed. Start using
+    # the longer fit at 15 m, with full weight at twice the near span.
+    fraction = min(1., max(0., (.8*self.speed-15.)/5.))
+    self.observer_share = fraction*fraction*(3.-2.*fraction)
+    if self.observer_share == 0.:
+      if self.observer.stamp is not None:
+        self.observer.clear_history()
+      return self._short_fit_rate(heading_speed, lateral)
+
+    state = self.observer.update(
+      self.tick_now, self.stamp, self.speed, self.wheel, self.offset, heading_speed, self.frames,
+      trusted=self.hysteresis is None, restart=self.seen is None, remember=self.REMEMBER, push_limit=self.PUSH_LIMIT)
+    if self.observer_share < 1.:
+      rate = self._short_fit_rate(heading_speed, lateral)
+      return rate + self.observer_share*(state[1]-rate)
+    self.estimate, self.drift, self.neutral, self.rate_error = state
+    self.seen, self.tick, self.arc_seen = self.stamp, self.tick_now, self.near_arc
+    self.push = self.applied_push = self.neutral-self.observer.under
+    return self.drift
+
+  def _goal(self, wheel):
+    share = self.observer_share
+    if share == 0.:
+      return super()._goal(wheel)
+    prior = super()._goal(wheel) if share < 1. else 0.
+    forward, arriving, arc = self.observer.predict(self.tick_now, self.speed, self.prior, wheel)
+    # A biased heading can predict a return before the measured midpoint
+    # moves. Retain the rate damping but give position more weight.
+    feedback = 1.2*forward + 2.*arriving
+    goal = _bound(arc + _bound(feedback, self.LIMIT), self.CEILING)
+    self.projected += share*(forward-self.projected)
+    self.projected_rate += share*(arriving-self.projected_rate)
+    self.feedforward += share*(arc-self.feedforward)
+    self.feedback += share*(feedback-self.feedback)
+    self.arc_trim *= 1.-share
+    x = min(1., max(0., (abs(self.projected)-.05)/.15)) if self.offset*self.projected > 0. else 0.
+    self.recovery_gain = x*x*(3.-2.*x)
+    return prior + share*(goal-prior)
 
   def _motion_correction(self, share):
     self.arc_trim = 0.
@@ -536,6 +603,10 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
   def _clear_tracking(self):
     # Clearing seen restarts the estimate from the observed medians. The
     # learned push outlasts a short interruption.
+    if self.observer is not None:
+      self.observer.clear_history()
+      self.lines.reset()
+      self.observer_share = 0.
     self.seen = self.ramped = self.last_direct = self.disputed_at = None
     self.weight = 0.
 
@@ -575,7 +646,48 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     self.width_clear = None
     return False
 
+  @property
+  def following_boundary(self):
+    return self.lines is not None and bool(self.lines.side)
+
+  def _boundary_target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
+    f = recovery.feedback
+    current = (self.active and speed >= 10. and self.clearance_allowed and paired and not blocked and
+               f.fresh_return and f.can_keep_observation and f.previous_exact and f.latest and
+               f.returned_can is not None and f.checked_at == now and self.floor == recovery.recovery.confidence_floor
+               and recovery.frame == model.frameId and recovery.previous_stamp == stamp
+               and self.frame is not None and (model.frameId == self.frame and stamp == self.stamp or
+                    model.frameId == self.frame+1 and .01 <= stamp-self.stamp <= .10))
+    previous_side = self.lines.side
+    fit = self.lines.update(self, model, speed, stamp, recovery.geometry, self.floor) if current else None
+    if fit is None:
+      if previous_side and (self.lines.side or not current or self.good != 7):
+        self._reset()
+        return 'line_lost'
+      if not current:
+        self.lines.reset()
+      return None
+    if self.frame != model.frameId:
+      self.frames.append((stamp, *fit))
+      self.frame, self.stamp = model.frameId, stamp
+      # Inferred centers are motion measurements only. They never count
+      # as a verified pair or update the lane width.
+      self.good = 0
+      self.widths.clear()
+      self.before_widths.clear()
+    return self._track_measurements(speed, measured, stamp, 0.)
+
   def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
+    reason = None
+    if self.lines is not None:
+      reason = self._boundary_target(model, speed, stamp, now, recovery, paired, blocked, measured)
+    if reason is None:
+      reason = self._pair_target(model, speed, stamp, now, recovery, paired, blocked, measured)
+    if reason != 'lane':
+      return reason
+    return self._acquire(model, speed, stamp)
+
+  def _pair_target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
     reason = super()._target(model, speed, stamp, now, recovery, paired, blocked, measured)
     if reason not in ('lane', recovery.feedback.blocked_by or 'feedback'):
       return reason
@@ -627,9 +739,9 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     # observation window before starting another acquisition ramp.
     if self._width_unsettled(stamp, reason == 'lane'):
       return 'changing_width' if self.opening else 'width_confirming'
-    if reason != 'lane':
-      return reason
+    return reason
 
+  def _acquire(self, model, speed, stamp):
     model_accel = model.action.desiredCurvature * speed**2
     self.lane_goal = self.goal
     self.disagreement = abs(self.lane_goal-model_accel)
@@ -663,6 +775,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
 
   def choose(self, model, speed, stamp, now, recovery, **kwargs):
     self.disagreement = self.lane_goal = None
+    self.clearance_allowed = kwargs.get('clearance', False)
     self.prior = kwargs['previous']
     self._read_wheel(kwargs.get('measured', 0.), speed, now)
     selected = super().choose(model, speed, stamp, now, recovery, **kwargs)
@@ -688,6 +801,16 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       disputed_at = self.disputed_at if self.reason == 'disagreement' else None
       self._clear_tracking()
       self.disputed_at = disputed_at
+    if self.observer is not None:
+      source = self.lines.source or 'midpoint'
+      if self.active:
+        self.lines.counts[source] += 1
+        if self.lines.side:
+          recovery.status.update(centering_reference=source, lane_reference_side='left' if self.lines.side == 1 else 'right',
+                                 lane_reference_width_m=self.lines.width)
+      recovery.status.update(lane_reference_source=source if self.active else 'model',
+                             lane_reference_source_ticks=self.lines.counts.copy())
+      recovery.status.update(lane_reference_observer='uni', lane_reference_observer_share=self.observer_share if self.active else 0.)
     recovery.status.update(
       lane_reference_weight=self._lane_weight(speed) if self.active else 0., lane_reference_holding=self.holding,
       lane_reference_disagreement_mps2=self.disagreement,
@@ -758,8 +881,8 @@ class LowSpeedApex(LaneMidpointController):
             and abs(median(arc for _, _, arc in recent)-preview) <= .0006
             and all(abs(prior.lane_width-g.lane_width) <= .10 for _, prior, _ in recent))
 
-  def __init__(self):
-    super().__init__()
+  def __init__(self, *, observer=None):
+    super().__init__(observer=observer)
     self._clear_low_speed()
 
   def _reset(self):

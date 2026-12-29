@@ -58,6 +58,9 @@ class CamryLaneReference:
   MAX_SPEED = 25.
   CEILING = .85  # maximum selected lateral acceleration, m/s²
 
+  road_fit = False
+  following_boundary = False
+
   def __init__(self, *, bend_entry=False):
     self.bend_entry = bend_entry
     self.entry_weight = self.heading_speed = 0.
@@ -101,7 +104,7 @@ class CamryLaneReference:
     if self.frame is not None and (model.frameId != self.frame+1 or not .01 <= stamp-self.stamp <= .10):
       self._reset()
 
-    g = lane_geometry(model, speed, confidence_floor=floor, lane_only=True, continuing=self._continuing(stamp))
+    g = lane_geometry(model, speed, confidence_floor=floor, lane_only=True, continuing=self._continuing(stamp), road_fit=self.road_fit)
     if not (g.valid and not (g.wide and g.wide.opening) and 2.7 <= g.min_width_m <= g.max_width_m <= 3.85
             and g.max_width_m-g.min_width_m <= .15 and abs(g.lane_slope) <= .025 and abs(g.lane_offset) < .50
             and min(map(abs, g.near_lines)) >= 1. and abs(g.lane_curvature)*speed**2 <= .85
@@ -208,6 +211,10 @@ class CamryLaneReference:
     if self.precise_pair and not self.active and now-self.paired_since < .10-1e-6:
       return 'confirming'
 
+    return self._track_measurements(speed, measured, stamp, width_change)
+
+  def _track_measurements(self, speed, measured, stamp, width_change):
+    h = self.frames
     samples = list(h)
     tail = samples[-3:]
     self.offset = median(t[1].lane_offset for t in tail)
@@ -379,8 +386,9 @@ class CamryLaneReference:
     self.hysteresis = None
     self.precise_pair = False
     wide = recovery.wide
+    choosing = wide.opened is not None and not self.following_boundary
     self.ready = (ready and self.MIN_SPEED <= speed < self.MAX_SPEED and 0. <= now-stamp <= .10 and isfinite(previous) and isfinite(measured)
-                  and not (wide.side or wide.direction or recovery.wide_target or wide.opened is not None or wide.selected))
+                  and not (wide.side or wide.direction or recovery.wide_target or choosing or wide.selected))
     if self.ready:
       self.reason = self._target(model, speed, stamp, now, recovery, paired, blocked, measured)
     else:

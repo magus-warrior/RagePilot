@@ -667,9 +667,10 @@ class LaneGeometry:
   forward_midpoint: float | None = None
   slow_drift: bool = False
   max_line_std: float = math.inf
+  road_curvature: float = 0.
 
 
-def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90, lane_only=False, continuing=False):
+def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90, lane_only=False, continuing=False, road_fit=False):
   """Fit the lane boundaries. A lane-only fit never samples the predicted path."""
   try:
     probabilities = [float(model.laneLineProbs[i]) for i in (1, 2)]
@@ -811,9 +812,17 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90, lane
         tangent = sum((x-5.)*y for x, y in zip(near, ys)) / 62.5 - 10.*q
         return 2.*q / math.hypot(1., tangent)**3
       curves = (boundary_curvature(0), boundary_curvature(1))
+    road_curvature = 0.
+    if road_fit:
+      # Keep the original ten-metre fit for the evidence gates. Fit the
+      # longer arc from the same publication for the motion observer.
+      span = min(25., max(10., .8*speed))
+      middle = [.5*(sample(left, span*i/4.) + sample(right, span*i/4.)) for i in range(5)]
+      arc = sum(w*y for w, y in zip((2., -1., -2., -1., 2.), middle)) / (.875*span**2)
+      road_curvature = 2.*arc / math.hypot(1., slope)**3
     return LaneGeometry(True, offset, bias, widths[0], confidence, slope, curvature, condition, wide,
                         strong and stable_shape, stable_shape, curves, parallel, clear_midpoint, max_bias <= 1e-6,
-                        min(widths), max(widths), boundaries[0], centers[-1]+camera_offset, slow_drift, max(uncertainty))
+                        min(widths), max(widths), boundaries[0], centers[-1]+camera_offset, slow_drift, max(uncertainty), road_curvature)
   except (AttributeError, TypeError, ValueError, IndexError, OverflowError):
     return LaneGeometry()
 

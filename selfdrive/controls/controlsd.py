@@ -957,7 +957,10 @@ class Controls:
     # A veto can clear the selected side in update(). Do not transfer
     # its observations to ordinary centering on that same tick.
     wide = self.starpilot_path_recovery.wide
-    was_choosing = bool(wide.side or wide.direction or wide.opened is not None or self.starpilot_path_recovery.wide_target)
+    # A prompt alone does not cancel a verified boundary. A gesture,
+    # manual selection and all driver vetoes still take priority.
+    prompt = wide.opened is not None and not getattr(getattr(self, 'camry_lane', None), 'following_boundary', False)
+    was_choosing = bool(wide.side or wide.direction or prompt or self.starpilot_path_recovery.wide_target)
     prior_loss = self.starpilot_path_recovery.last_midpoint_loss
     result = self.starpilot_path_recovery.update(
       model, speed=CS.vEgo, curvature=model.action.desiredCurvature, now=now,

@@ -1,0 +1,150 @@
+"""Select the lane measurement before Apex estimates motion.
+
+A measured pair establishes width. A single continuing marking can supply a
+target at half that width, never a width observation or a second real line.
+"""
+from collections import deque
+from math import hypot
+from statistics import median
+
+from openpilot.selfdrive.toad_modeld.camry_lane_reference import _preview
+from openpilot.selfdrive.toad_modeld.path_recovery import LaneGeometry, lane_geometry
+from openpilot.selfdrive.toad_modeld.single_line_clearance import check_boundary, samples
+
+
+class ApexLines:
+  def __init__(self):
+    self.strength = deque(maxlen=5)
+    self.pairs = deque(maxlen=8)
+    self.counts = dict(midpoint=0, single=0, widening=0)
+    self.reset()
+
+  def reset(self):
+    self.strength.clear()
+    self.pairs.clear()
+    self.frame = self.stamp = self.measurement = None
+    self.source = self.reason = None
+    self.side = 0
+    self.width = self.learned = None
+
+  def _select(self, model, speed, stamp, lane, g, floor):
+    probs, stds = model.laneLineProbs, model.laneLineStds
+    if not all(0. <= probs[i] <= 1. and 0. <= stds[i] < float('inf') for i in (1, 2)):
+      return None
+    self.strength.append(tuple(probs[i]-stds[i] for i in (1, 2)))
+    single = min(probs[1], probs[2]) <= .50
+    if not self.side:
+      # Only use a width measured from a full second of real pairs.
+      # Keep the section preceding a widening, not its moving edge.
+      if len(lane.widths) < 20 or len(self.strength) < 5 or lane.weight < 1.:
+        return None
+      history = list(lane.widths)
+      base = [w for _, w, _ in history[:20]]
+      if not (2.7 <= min(base) <= max(base) <= 3.60 and max(base)-min(base) <= .15
+              and all(.01 <= b[0]-a[0] <= .10 for a, b in zip(history, history[1:]))):
+        return None
+      width = median(base)
+      recent_width = median([w for _, w, _ in history[-2:]] + [g.lane_width])
+      if not single and (not g.valid or g.lane_width-width <= .12 or recent_width-width <= .12):
+        return None
+      self.width, self.learned = width, history[19][0]
+    if not 0. <= stamp-self.learned <= 10.:
+      self.reason = 'width_expired'
+      return None
+
+    width = self.width
+    # An opening across the forward view can be an exit. Never select a
+    # branch from its probability, even when it is the brighter marking.
+    ds = (0., 5., 10., min(32., max(15., 1.25*speed)))
+    left, right = (samples(model.laneLines[i], ds) for i in (1, 2))
+    widths = [r-l for l, r in zip(left, right)]
+    if not (max(widths)-min(widths) <= .15 and min(widths) >= width-.15 and max(widths) <= 4.20
+            and widths[-1]-widths[0] <= .06):
+      self.reason = 'diverging'
+      return None
+    if not single and not g.valid:
+      return None
+
+    # Project each boundary back to the remembered center. A strong
+    # marking leaving the established corridor cannot become the reference.
+    errors = [abs(left[0]+.04+width/2.-lane.offset), abs(right[0]+.04-width/2.-lane.offset)]
+    if self.side:
+      side = self.side
+    elif single:
+      side = 1 if probs[1] > probs[2] else 2
+    else:
+      quality = median(a-b for a, b in self.strength)
+      closer = 1 if errors[0] < errors[1] else 2
+      side = (1 if quality > 0. else 2) if abs(quality) >= .05 else closer
+      if errors[side-1] > errors[2-side]+.025:
+        side = closer
+      if abs(quality) < .05 and abs(errors[0]-errors[1]) < .025:
+        self.reason = 'ambiguous'
+        return None
+    if (probs[side] < max(.90, floor) or stds[side] > .16 or errors[side-1] > .08
+        or (self.side and single and probs[side] <= .5)):
+      self.reason = 'line_evidence'
+      return None
+    boundary, self.reason = check_boundary(model, speed, .04, width, confidence_floor=max(.90, floor), chosen_side=side)
+    if boundary is None or boundary.partial:
+      return None
+
+    # Use the actual marking for heading, curvature and preview. The
+    # remembered width translates its position by a constant only.
+    line = model.laneLines[side]
+    span = min(25., max(10., .8*speed))
+    near = samples(line, [0., 2.5, 5., 7.5, 10.])
+    far = samples(line, [span*i/4. for i in range(5)])
+    def quadratic(values, length):
+      return sum(w*y for w, y in zip((2., -1., -2., -1., 2.), values))/(.875*length**2)
+    q = quadratic(near, 10.)
+    slope = sum((i*2.5-5.)*y for i, y in enumerate(near))/62.5 - 10.*q
+    offset = sum(near)/5. - 5.*slope - 37.5*q + .04 + boundary.direction*width*.5
+    curve = 2.*q/hypot(1., slope)**3
+    arc = 2.*quadratic(far, span)/hypot(1., slope)**3
+    preview = samples(line, [0., ds[-1]*.5, ds[-1]])
+    bend = 4.*(preview[0]-2.*preview[1]+preview[2])/ds[-1]**2
+    if not (abs(offset) < .50 and abs(offset-lane.offset) <= .08 and abs(slope) <= .025 and
+            max(abs(curve), abs(bend), abs(arc))*speed**2 <= .85 and max(abs(curve), abs(bend)) <= .004):
+      self.reason = 'line_fit'
+      return None
+    self.side = side
+    self.source = 'single' if single else self.source or 'widening'
+    measurement = LaneGeometry(lane_offset=offset, lane_width=width, confidence=probs[side], max_line_std=stds[side],
+                               lane_slope=slope, lane_curvature=curve, road_curvature=arc, condition=self.source)
+    return measurement, bend
+
+  def update(self, lane, model, speed, stamp, g, floor):
+    if model.frameId == self.frame:
+      return self.measurement if stamp == self.stamp else None
+    if self.frame is not None and (model.frameId != self.frame+1 or not .01 <= stamp-self.stamp <= .10):
+      self.reset()
+      return None
+    self.frame, self.stamp = model.frameId, stamp
+    self.measurement = self.reason = None
+    try:
+      if self.side:
+        # Rebuild the ordinary history solely from fresh real pairs.
+        pair = lane_geometry(model, speed, confidence_floor=floor, lane_only=True, road_fit=True)
+        if (pair.valid and pair.clear_midpoint and pair.confidence >= .90 and pair.max_line_std <= .16
+            and max(abs(pair.min_width_m-self.width), abs(pair.max_width_m-self.width)) <= .05
+            and max(map(abs, pair.boundary_curvatures)) <= .004 and abs(pair.lane_curvature)*speed**2 <= .85
+            and abs(pair.lane_offset-lane.offset) <= .08 and abs(pair.lane_slope) <= .025
+            and min(map(abs, pair.near_lines)) >= 1.):
+          preview = _preview(model, speed, pair)
+          if preview is not None and abs(preview)*speed**2 <= .85:
+            self.pairs.append((stamp, pair, preview))
+          else:
+            self.pairs.clear()
+        else:
+          self.pairs.clear()
+        if len(self.pairs) == self.pairs.maxlen:
+          lane.frames.clear()
+          lane.frames.extend(list(self.pairs)[:-1])
+          lane.good = len(lane.frames)
+          self.reset()
+          return None
+      self.measurement = self._select(model, speed, stamp, lane, g, floor)
+    except (IndexError, TypeError, ValueError, AttributeError, OverflowError):
+      self.reason = 'invalid_geometry'
+    return self.measurement
