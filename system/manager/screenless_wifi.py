@@ -1,6 +1,7 @@
-"""Read-only phone display on the current private Wi-Fi interface."""
+"""HTTPS cockpit on the current private Wi-Fi interface."""
 from datetime import datetime, timezone
 from ipaddress import IPv4Address, IPv4Network
+import os
 import socket
 import ssl
 import time
@@ -16,6 +17,7 @@ def wifi_display(app, address, subnet, hostname=None):
   """Mark Wi-Fi requests internally. A Host header cannot select the local settings interface."""
   from werkzeug.wrappers import Response
 
+  network_access = os.environ.get('RAGEPILOT_REQUIRE_PAIRING', '0') == '0'
   hosts = {f'{address}:8443'}
   if hostname:
     hosts.add(f'{hostname}:8443')
@@ -24,7 +26,9 @@ def wifi_display(app, address, subnet, hostname=None):
     if (environ.get('HTTP_HOST', '').lower() not in hosts or environ['wsgi.url_scheme'] != 'https' or
         IPv4Address(environ['REMOTE_ADDR']) not in subnet):
       return Response('Use the current Wi-Fi address.', status=403)(environ, start_response)
+    # Set this only after checking the actual peer on the wlan0 HTTPS listener.
     environ['ragepilot.wifi'] = True
+    environ['ragepilot.network_access'] = network_access
     return app(environ, start_response)
   return display
 
