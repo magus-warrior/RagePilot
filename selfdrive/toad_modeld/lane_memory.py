@@ -127,6 +127,11 @@ class LaneMemory:
       through_lane = sum(kept for _, _, kept in self.settled) > len(widths)/2
       if not self.ambiguous and width <= ordinary and (width <= self.width+.12 or not through_lane):
         return True
+      # A dispute ends on the evidence that would have prevented it. Accept
+      # the remembered width again, or a slightly wider pair once the path
+      # stops following the old half-width. A paused exit still has both.
+      if self.ambiguous and width <= min(ordinary, self.width+(.12 if through_lane else .20)):
+        return True
       if max(widths) <= self.width or all(ok for _, ok, _ in self.settled):
         self.width = width
         self.width_frames = len(widths)
