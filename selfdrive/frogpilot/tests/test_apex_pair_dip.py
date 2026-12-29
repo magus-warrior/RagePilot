@@ -1,41 +1,86 @@
-"""Confidence hysteresis uses fresh lane geometry on each camera frame."""
+"""Confidence dips on an established pair follow the measured lines, not the probability alone."""
 import pytest
 
 from openpilot.selfdrive.frogpilot.tests.test_steering_modes import lane, record, setup_mode, tick
 
 
-@pytest.mark.parametrize('side', [1, 2])
-@pytest.mark.parametrize('case', ['recover', 'floor', 'expire', 'preview', 'weak', 'uncertain', 'driver', 'feedback'])
-def test_pair_dip(monkeypatch, side, case):
+def run(monkeypatch, side, edit, frames=20, driver=False, stale=False):
+  """Thirty clean camera frames, then edit(model, frames into the dip). Returns the exit in frames, or None."""
   monkeypatch.setenv('RAGEPILOT_APEX_OBSERVER', 'uni')
   c, cs = setup_mode('apex')
   cs.vEgo = 18.
-  for i in range(176):
+  for i in range(5*(30+frames)):
     frame = i//5
     m = lane(frame, .04, width=3.25)
     if frame >= 30:
-      p = [.799, .80, .75, .851, .799, .86][frame-30]
-      m.laneLineProbs[side] = .749 if case == 'floor' else .55 if case == 'weak' else .79 if case == 'expire' else p
       m.laneLineProbs[3-side] = .88
-      if case == 'preview':
-        edge = m.laneLines[side]
-        edge.y = [y+(1 if side == 2 else -1)*.09*max(0., x-15.)/7.5 for x, y in zip(edge.x, edge.y)]
-      if case == 'uncertain':
-        m.laneLineStds[side] = .14
-      cs.steeringPressed = case == 'driver'
-    c.desired_curvature = tick(monkeypatch, c, cs, i, m, stale=frame>=30 and case=='feedback')
+      edit(m, frame-30)
+      cs.steeringPressed = driver
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m, stale=frame >= 30 and stale)
     record(c, i)
     ref = c.camry_lane
     if i == 149:
       assert ref.active and ref.weight == 1.
       trusted = ref.trusted_at
-    if i >= 150:
-      if case == 'recover':
-        assert ref.active and ref.runs == 1 and ref.weight == 1.
-        if frame < 33:
-          assert ref.trusted_at == trusted
-      elif case == 'expire' and frame < 33:
-        assert ref.active and ref.trusted_at == trusted
-      else:
-        assert not ref.active
-        break
+    if i >= 150 and not ref.active:
+      return frame-30, ref
+    if frame >= 31 and m.laneLineProbs[side] < .80:
+      assert ref.trusted_at == trusted, 'a dip must never renew trust'
+  assert ref.runs == 1
+  return None, ref
+
+
+def move(m, side, near, far=None):
+  """Move one line outward."""
+  edge, sign = m.laneLines[side], 1 if side == 2 else -1
+  edge.y = [y+sign*(near if far is None else near+(far-near)*min(1., x/25.)) for x, y in zip(edge.x, edge.y)]
+
+
+@pytest.mark.parametrize('side', [1, 2])
+@pytest.mark.parametrize('low, std, other', [(.79, .05, .88), (.749, .05, .88), (.62, .05, .88), (.70, .14, .88),
+                                             (.72, .05, .76), (.70, .30, .95)])
+def test_shallow_dip_keeps_the_pair(monkeypatch, side, low, std, other):
+  def dip(m, n):
+    if n < 10:
+      m.laneLineProbs[side], m.laneLineProbs[3-side], m.laneLineStds[side] = low, other, std
+    else:
+      m.laneLineProbs[1] = m.laneLineProbs[2] = .95
+  ended, ref = run(monkeypatch, side, dip)
+  assert ended is None and ref.weight == 1. and ref.hysteresis is None
+
+
+@pytest.mark.parametrize('side', [1, 2])
+def test_dip_has_a_time_limit(monkeypatch, side):
+  def dip(m, n):
+    m.laneLineProbs[side] = .70
+  ended, ref = run(monkeypatch, side, dip, frames=30)
+  assert ended is not None and 17 <= ended <= 21
+
+
+@pytest.mark.parametrize('side', [1, 2])
+@pytest.mark.parametrize('case', ['both_weak', 'both_uncertain', 'jump', 'preview', 'driver', 'feedback'])
+def test_contradicted_dip_releases(monkeypatch, side, case):
+  def dip(m, n):
+    m.laneLineProbs[side] = .70
+    if case == 'both_weak':
+      m.laneLineProbs[1] = m.laneLineProbs[2] = .68
+    elif case == 'both_uncertain':
+      m.laneLineStds[1] = m.laneLineStds[2] = .20
+    elif case == 'jump':
+      move(m, side, .12)
+    elif case == 'preview':
+      move(m, side, 0., .09)
+  ended, _ = run(monkeypatch, side, dip, driver=case == 'driver', stale=case == 'feedback')
+  assert ended is not None and ended <= 1
+
+
+@pytest.mark.parametrize('side', [1, 2])
+@pytest.mark.parametrize('spread', [0., .01])
+def test_split_during_a_dip_releases(monkeypatch, side, spread):
+  # One line moves out 2 cm per frame. The trusted width stays fixed
+  # through the dip, so the moving line cannot become its own baseline.
+  def split(m, n):
+    m.laneLineProbs[side] = .70
+    move(m, side, .02*(n+1), .02*(n+1)+spread*(n+1))
+  ended, _ = run(monkeypatch, side, split)
+  assert ended is not None and ended <= 6

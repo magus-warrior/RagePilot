@@ -101,7 +101,8 @@ def test_apex_immediate_veto(monkeypatch, veto):
 def test_apex_tracks_current_lines_through_a_brief_paired_dip(monkeypatch, side):
   c, cs = setup_mode('apex')
   ref = c.camry_lane
-  for i in range(165):
+  # Matching lines hold the pair for one second after the last trusted frame.
+  for i in range(240):
     m = lane(i//5, offset=side*(.17 if i < 150 else .15), width=3.5)
     m.action.desiredCurvature = -side*.054/cs.vEgo**2
     if i >= 150:
@@ -114,9 +115,12 @@ def test_apex_tracks_current_lines_through_a_brief_paired_dip(monkeypatch, side)
       assert ref.active and ref.hysteresis == 'confidence' and ref.trusted_at == trusted
       assert ref.weight == 1. and ref.runs == 1 and c.desired_curvature*side > 0.
   assert ref.offset == pytest.approx(.15*side)
-  m = lane(33, offset=side*.15, width=3.5)
-  m.laneLineProbs[1:] = [.83, .89]
-  assert tick(monkeypatch, c, cs, 165, m) == m.action.desiredCurvature
+  for i in range(240, 251):
+    m = lane(i//5, offset=side*.15, width=3.5)
+    m.laneLineProbs[1:] = [.83, .89]
+    c.desired_curvature = tick(monkeypatch, c, cs, i, m)
+    record(c, i)
+  assert c.desired_curvature == m.action.desiredCurvature
   assert not ref.active and not ref.holding
 
 
@@ -135,9 +139,9 @@ def test_apex_paired_dip_requires_recent_trusted_tracking(monkeypatch, veto):
   m = lane(12, offset=.17, width=3.66 if veto == 'width' else 3.5)
   m.laneLineProbs[1:] = [.83, .89]
   if veto == 'weak':
-    m.laneLineProbs[1] = .79
+    m.laneLineProbs[1:] = [.69, .69]
   elif veto == 'uncertain':
-    m.laneLineStds[2] = .13
+    m.laneLineStds[1:] = [.16, .16]
   elif veto == 'spread':
     edge = m.laneLines[2]
     edge.y = [y + .005*x for x, y in zip(edge.x, edge.y)]
@@ -209,7 +213,7 @@ def test_precise_pair_requires_full_history_and_normal_permission(monkeypatch, v
 def test_precise_pair_dip_cannot_start_or_extend_tracking(monkeypatch):
   c, cs = setup_mode('apex')
   ref = c.camry_lane
-  for i in range(81):
+  for i in range(171):
     m = precise_pair(i//5)
     if 35 <= i < 40 or i >= 65:
       m.laneLineProbs[1] = .72
@@ -219,7 +223,8 @@ def test_precise_pair_dip_cannot_start_or_extend_tracking(monkeypatch):
       trusted = ref.trusted_at
     if i >= 65:
       assert ref.trusted_at == trusted
-    assert ref.active == (40 <= i < 80)
+    if i < 155 or i >= 165:
+      assert ref.active == (40 <= i < 155)
   assert ref.reason == 'confidence'
   assert not c.starpilot_path_recovery.status['lane_reference_precise_pair']
 

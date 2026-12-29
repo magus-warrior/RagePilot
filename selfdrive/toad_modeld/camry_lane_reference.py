@@ -60,6 +60,7 @@ class CamryLaneReference:
 
   road_fit = False
   following_boundary = False
+  DIP = 1.
 
   def __init__(self, *, bend_entry=False):
     self.bend_entry = bend_entry
@@ -77,12 +78,13 @@ class CamryLaneReference:
     self.paired_since = None
     self.handoff_until = 0.
     self.last_end = None
-    self.trusted_at = self.hysteresis = None
+    self.trusted_at = self.trusted_width = self.hysteresis = None
+    self.measured_pair = False
     self.hysteresis_ticks = 0
     self.projected = self.recovery_gain = 0.
 
   def _reset(self):
-    self.trusted_at = None
+    self.trusted_at = self.trusted_width = None
     self.paired_since = None
     self.frames.clear()
     self.stamp = self.frame = None
@@ -90,25 +92,31 @@ class CamryLaneReference:
 
   def _continuing(self, now):
     # Repeated controller ticks cannot extend the camera's grace period.
-    return self.active and self.trusted_at is not None and 0. <= now-self.trusted_at <= .20
+    # Measured agreement extends the limit without renewing trust.
+    limit = self.DIP if self.measured_pair else .20
+    return self.active and self.trusted_at is not None and 0. <= now-self.trusted_at <= limit
 
-  def _continuous_pair(self, model, speed, median_confidence, width_span):
-    # Retain a trusted pair across a probability dip only while both
-    # current fits agree with the same corridor at the car and ahead.
+  def _continuous_pair(self, model, speed, width_span):
+    # A marking's probability can dip while its position stays correct.
+    # Keep an established pair on measured agreement: both lines continue
+    # from the last frame, at the last trusted width, here and ahead.
     h = self.frames
     g = h[-1][1]
-    if not (self.road_fit and self.active and speed >= 10. and self.good >= 16
-            and .75 <= g.confidence < .80 and median_confidence >= .80 and width_span <= .08
-            and all(f.confidence >= .70 and f.max_line_std <= .12 and f.max_width_m-f.min_width_m <= .05
-                    for _, f, _ in h)):
+    probs, stds = model.laneLineProbs, model.laneLineStds
+    if not (self.road_fit and self.active and speed >= 10. and self.good >= len(h) and self.trusted_width is not None
+            and g.confidence >= .60 and max(probs[1], probs[2]) >= .70 and min(stds[1], stds[2]) <= .15
+            and (max(stds[1], stds[2]) <= .25 or max(probs[1], probs[2]) >= .90)
+            and width_span <= .18 and g.max_width_m-g.min_width_m <= .10
+            and abs(g.lane_width-self.trusted_width) <= .12):
       return False
     prev = h[-2][1]
-    if max(abs(a-b) for a, b in zip(prev.near_lines, g.near_lines)) > .04:
+    if max(abs(a-b) for a, b in zip(prev.near_lines, g.near_lines)) > .08:
       return False
     far = min(32., 1.25*speed)
     for d in (5., 10., far):
       left, right = (_sample(model.laneLines[i], d) for i in (1, 2))
-      if abs(right-left-g.lane_width) > .05:
+      # Widening ahead can be the start of a split.
+      if not -.10 <= right-left-g.lane_width <= .05:
         return False
     return True
 
@@ -161,6 +169,7 @@ class CamryLaneReference:
     elif self.paired_since is None:
       self.paired_since = now
 
+    self.measured_pair = False
     issue = self._observe(model, speed, stamp, recovery.recovery.confidence_floor)
     if issue:
       return issue
@@ -226,11 +235,14 @@ class CamryLaneReference:
         balanced = (self.BALANCED_LINES and g.confidence >= .80 and uncertainty <= .12 and width_span <= .15)
         supported = (g.confidence >= .70 and uncertainty <= .27 and
                      any(probs[i] >= .90 and stds[i] <= .20 for i in (1, 2)))
-        if spread > .05 or not (balanced or supported or self._continuous_pair(model, speed, median_confidence, width_span)):
+        if (spread > .05 or not (balanced or supported)) and not self._continuous_pair(model, speed, width_span):
           return 'confidence'
         self.hysteresis = 'confidence'
     if g.max_width_m > 3.6 and uncertainty > .20:
       self.hysteresis = 'precision'
+    # A width change keeps the short limit even while confidence dips.
+    self.measured_pair = (self.hysteresis == 'confidence' and abs(width_change) <= .12
+                          and self._continuous_pair(model, speed, width_span))
     if self.hysteresis and not self._continuing(now):
       return self.hysteresis
 
@@ -258,6 +270,7 @@ class CamryLaneReference:
     self.rate = self._tracking_rate(heading_speed, lateral)
     if self.hysteresis is None:
       self.trusted_at = stamp
+      self.trusted_width = median(t[1].lane_width for t in tail)
     else:
       self.hysteresis_ticks += 1
     self.goal = self._goal(measured * speed**2)
