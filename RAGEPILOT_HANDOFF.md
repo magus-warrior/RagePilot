@@ -1,25 +1,20 @@
-# Camry Apex handoff for Claude · 28 December 2026
+# Camry unified Apex handoff · 28 December 2026
 
-**Start with the 23 later resets and the swing in run 80.** The driver reported better driving but intermittent Apex/Lateral labels, poor settling and a cruise MAX refusal about fresh data. The display fix is installed. Steering remains v67. The later replay ruled out the proposed width change as a general fix. No steering experiment was installed.
+## Closed-lot evaluation
 
-Read [the comparison](/data/toadpilot/web-apex-UvUJoI3l/RESULTS.md) and [the steering traces](/data/toadpilot/drive-toxzqovx/check/FINDINGS.md). Follow [AGENTS.md](/data/openpilot/AGENTS.md) and [/data/AGENTS.md](/data/AGENTS.md). The user wants a correction at the first incorrect decision, with measured results and brief updates.
+The owner requested installation and restart of the experimental uni build. The steering code is in `cc075c97`, following changes in `26b06717` and steering diagnostics in `f13997bb`. The source and screenless checkouts have matching runtime changes. Claude’s v68 experiment `4b538485` is deprecated and remains in Git history.
 
-## What actually ran
+The screenless service restarted at 19:19 PST on boot `975a4f7e-3c73-47c6-8a68-4de07d84db53`. Manager PID 86794 started from `/data/ragepilot-bench` with toad-pop-v2. The cockpit PID 86858 inherited the FrogPilot planner preference. The office check showed ignition off, no CAN traffic and no controls process. The controller selection was verified by importing the installed module. Confirm fresh controlsd and plannerd processes on ignition. Check the status fields `lane_reference_observer` (uni), `lane_reference_source`, `lane_reference_source_ticks`, `lane_reference_observer_share`, Apex mode and 60 percent confidence. PathRecovery retains version 67.
 
-- The recording in `/data/toadpilot/drive-toxzqovx` covers boot seconds 246.7–2754.1 on boot `46c5325f-7201-4776-ad51-ec808520d190`. Controls PID 1697 started at 14:53:13 PST from `/data/ragepilot-bench`. Fresh reports identified RagePilotController, Apex v67, toad-pop-v2 and 60% confidence. Preserve activation.txt, session.json, samples.zst, steering.zst and evidence/. Capture stopped at 15:38:52 PST at the storage limit.
-- At 16:50 PST the device was offroad on boot `975a4f7e-3c73-47c6-8a68-4de07d84db53`, with no controlsd or active recorder. Web PID 1488 ran from `/data/ragepilot-bench`. Recheck the process, boot, start time, cwd and fresh status on the next drive.
-- Source `/data/openpilot` was on RagePilot at `5e50e233`. The local tracking ref origin/RagePilot pointed to `4b538485` (v68). Both installed trees matched v67 controller SHA-256 prefix `7b87440d5d99` and lane reference `7095a5e99e47`. Backups are `baseline.py` and `baseref.py` in `/data/toadpilot/apex-ch4-XkPGmQxl`. The device checkout stays on the v67 steering files. Pulling the remote branch also installs the v68 experiment.
+The opt-in file `/data/toadpilot/apex-observer` contains `uni`. Removing it before the next controller start selects v67. Baseline files, checksums, replay results and the rollback script are under `/data/toadpilot/observer-check-6ej6Zv2W`. Restore the exact prior steering files while offroad with `python3 /data/toadpilot/observer-check-6ej6Zv2W/install.py rollback`. Preserve recordings.
 
-## v68 · paint memory and width thresholds in the controller
+In closed-loop replay of the original 27 toxzqovx windows the installed build reduced mean absolute offset from 8.16 to 4.29 cm. At 524.82–533.57 s it still leaned right and averaged 7.43 cm against 5.08 for v67. On the broader 40-window set the time on the model increased from 0.22 to 0.83 seconds of sampled ticks. Inspect the first width exits and the actual strong-line choice before any further rollout. A new recording is needed to check single-line steering, genuine forks, torque and the return to two lines. Leave the map gate and vehicle limits in place.
 
-Revision `4b538485` is on the remote branch. The recorded drive used v67. The v68 comparison simulated curvature selection without steering torque or rack motion.
+## Aggressive following and stops
 
-- **Cause.** One bad camera frame cleared the lane history and the Apex weight. Recovery took 0.4 s of confirmation and a 1 s ramp. The paint memory written for this (`ApexLaneMemory`) stayed in tools/ragepilot_offline and never ran in the car. The width check used one 12 cm threshold to leave and resume, then an extra eight-frame wait before resuming.
-- **Paint memory.** From 10 m/s, a fully established track keeps its history through at most three consecutive unusable frames and four per second (`paint_gap`). It holds the last request for up to 0.17 s and only eases toward the model. Driver input, signals, brake, stale or unmatched feedback, road edges, an opening ahead and tight bends still release at once.
-- **Width.** Release above 12 cm of one-sided growth for three frames, or at once above 18 cm. Resume below 8 cm for three frames. Widths seen in the last 12 s and paint that moves once and stops do not count as a split.
-- **Ramp.** Full weight returns in about 0.33 s when tracking was full within the last 2 s. It stays 1 s after driver input or an excluded state.
-- **Check on the next drive.** `path_recovery_version` 68. Count `lane_reference_last_end.reason` by type, especially `paint_gap`, `changing_width`, `width`, `confirming` and `geometry`, and compare time beyond 10 cm with the v67 baseline. In the earlier simulation, slow openings released 0.1–0.25 s later, and a 5 cm/s opening hidden in 3 cm of width wander usually was not detected within five seconds.
-- The continuous swing in run 80 remains unresolved.
+Aggressive is still 1.00 s, with 0.01 s adjustments. The shared manager latch runs at startup on both screen and screenless devices. Check the planner child on ignition.
+
+See the [measurements and rollback](/data/toadpilot/spacing-en0Z2hlT/RESULTS.md). Check matched-speed radar range, acceleration changes on approach, final clearance and time from positive output to motion. Replay and simulation improved spacing consistency. Creeping starts remain mixed. Both paths reached contact in the simulated 4.0 m/s² lead stop without intervention. No vehicle performance claim or change to braking limits.
 
 ## First decisions to investigate
 
