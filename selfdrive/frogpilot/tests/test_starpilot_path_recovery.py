@@ -641,6 +641,10 @@ def test_camry_single_line_control_and_immediate_veto(monkeypatch, sign, veto):
     if i == 169:
       assert sign*request > 0.
       assert ctrl.starpilot_path_recovery.status['path_recovery_active']
+  if veto in ('left_bsm', 'right_bsm'):
+    # The blind-spot sensor only gates lane changes.
+    assert sign*request > 0. and ctrl.starpilot_path_recovery.status['path_recovery_active']
+    return
   assert request == 0.
   assert not ctrl.starpilot_path_recovery.status['path_recovery_active']
 
@@ -758,6 +762,10 @@ def test_camry_wide_choice_requires_live_vehicle_and_clear_junction(monkeypatch,
     if tick == 259:
       assert side*request < 0.
       assert ctrl.starpilot_path_recovery.status['wide_lane_source'] == 'tug'
+  if veto == 'blindspot':
+    # The blind-spot sensor only gates lane changes.
+    assert side*request < 0. and ctrl.starpilot_path_recovery.status['wide_lane_side'] is not None
+    return
   assert not request and ctrl.starpilot_path_recovery.status['wide_lane_side'] is None
 
 
@@ -1366,7 +1374,7 @@ def test_camry_crawl_requires_continuous_two_line_evidence(monkeypatch, side, ve
       assert request == 0.
     if i == 99:
       assert 0. < request*side <= .0015 and r.status['path_recovery_active']
-  assert (request*side > 0.) == (veto == 'none')
+  assert (request*side > 0.) == (veto in ('none', 'blind'))
 
 
 def test_crawl_pause_requires_reconfirmation_without_reusing_a_command():

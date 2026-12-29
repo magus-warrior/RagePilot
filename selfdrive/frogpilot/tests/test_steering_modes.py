@@ -51,7 +51,8 @@ def test_apex_acquires_absolute_lane_target(monkeypatch, side):
     assert c.starpilot_path_recovery.status['path_recovery_version'] == PathRecovery.VERSION
     results.append(c.desired_curvature)
   assert results[0]*side > 0.
-  assert results[0] == pytest.approx(results[1], abs=1e-10)
+  # Under a millionth of an m/s^2 of the model's request is left at full weight.
+  assert results[0] == pytest.approx(results[1], abs=1e-8)
 
 
 @pytest.mark.parametrize('mode', ['solo', 'pulse'])

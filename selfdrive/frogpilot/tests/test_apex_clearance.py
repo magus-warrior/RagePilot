@@ -91,7 +91,7 @@ def test_never_steers_toward_the_marking(monkeypatch, side):
 
 
 @pytest.mark.parametrize('side', [1, 2])
-@pytest.mark.parametrize('veto', ['driver', 'signal', 'blind', 'brake', 'junction', 'stale', 'loss', 'weak', 'edge', 'fork', 'paint'])
+@pytest.mark.parametrize('veto', ['driver', 'signal', 'brake', 'junction', 'stale', 'loss', 'weak', 'edge', 'fork', 'paint'])
 def test_vetoes_before_command(monkeypatch, side, veto):
   c, cs = begin(monkeypatch)
   for i in range(200):
@@ -100,7 +100,6 @@ def test_vetoes_before_command(monkeypatch, side, veto):
   m = scene(200, side)
   if veto == 'driver': cs.steeringPressed = True
   if veto == 'signal': cs.leftBlinker = True
-  if veto == 'blind': cs.rightBlindspot = True
   if veto == 'brake': cs.brakePressed = True
   if veto == 'junction': c.no_junction_until = 0.
   if veto == 'loss': m.frameId += 2

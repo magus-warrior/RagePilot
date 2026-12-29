@@ -57,7 +57,7 @@ def test_apex_partial(monkeypatch, side):
   m = road(side)
   for i in range(180):
     m.frameId = i//5
-    cs.rightBlindspot = i == 170
+    cs.leftBlinker = i >= 170
     value = camry.tick(monkeypatch, c, cs, i, m)
     camry.record(c, i)
     if i < 100 or i >= 170:
@@ -96,7 +96,7 @@ def test_partial_release(monkeypatch, cause):
 
 
 @pytest.mark.parametrize('side', [-1, 1])
-@pytest.mark.parametrize('cause', ['none', 'driver', 'brake', 'signal', 'junction', 'stale', 'blind', 'obstruction'])
+@pytest.mark.parametrize('cause', ['none', 'driver', 'brake', 'signal', 'junction', 'stale', 'obstruction'])
 def test_apex_takes_the_line(monkeypatch, cause, side):
   c, cs = camry.setup()
   c.LaC = RagePilotController(fixture()[0], None)
@@ -109,7 +109,6 @@ def test_apex_takes_the_line(monkeypatch, cause, side):
       cs.steeringPressed = cause == 'driver'
       cs.brakePressed = cause == 'brake'
       cs.leftBlinker = cause == 'signal'
-      cs.leftBlindspot = cs.rightBlindspot = cause == 'blind'
       if cause == 'junction':
         c.no_junction_until = 0.
       if cause == 'obstruction':

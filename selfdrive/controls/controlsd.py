@@ -942,16 +942,16 @@ class Controls:
       self.starpilot_path_recovery.feedback.can_keep_observation = False
     # Distinguish a failed localization check from one skipped by an earlier veto.
     location_ok = None
-    # A side warning prevents choosing space on either side. It does
-    # not invalidate an ordinary pair of lane boundaries.
+    # The blind-spot sensor only gates lane changes, in DesireHelper.
+    # Holding the current lane never depends on it.
     midpoint_allowed = (valid and lateral_active and not fault and CS.vEgo >= 5.
                         and now < getattr(self, 'no_junction_until', 0.) and CS.gearShifter == 'drive'
                         and (location_ok := localizer_ready(self.sm, now)))
-    clearance_allowed = midpoint_allowed and not (CS.leftBlindspot or CS.rightBlindspot)
+    clearance_allowed = midpoint_allowed
     # Only ordinary two-line centering can qualify at walking speeds.
     # Single-line and wide-lane logic still require the junction check.
     traffic_centering = (2. <= CS.vEgo < 5. and valid and lateral_active and not fault and
-                         getattr(CS, 'gearShifter', None) == 'drive' and not (CS.leftBlindspot or CS.rightBlindspot) and
+                         getattr(CS, 'gearShifter', None) == 'drive' and
                          not (CS.standstill or CS.gasPressed or CS.brakePressed) and
                          (location_ok := localizer_ready(self.sm, now)))
     # A veto can clear the selected side in update(). Do not transfer
@@ -985,14 +985,13 @@ class Controls:
                         or CS.leftBlinker or CS.rightBlinker or self.LaC.driver_hold_frames or self.LaC.return_limit is not None)
                and str(model.meta.laneChangeState) == 'off' and str(model.meta.turnDirection) == 'none'
                and math.isfinite(CS.steeringTorqueEps) and math.isfinite(model.action.desiredCurvature))
-      # A neighboring vehicle affects side choices and lane changes.
-      # Keep the current lane's two-line midpoint independent of those checks.
+      # Recorded for diagnosis only.
       status.update(lane_reference_left_blindspot=CS.leftBlindspot, lane_reference_right_blindspot=CS.rightBlindspot,
                     lane_reference_gas_pressed=CS.gasPressed)
       result = lane.choose(model, CS.vEgo, self.sm.logMonoTime['modelV2'] * 1e-9, now, self.starpilot_path_recovery,
                            ready=ready, paired=paired, blocked=limited,
                            previous=self.desired_curvature, measured=self.curvature, fallback=result, clearance=clearance_allowed)
-    # The status heartbeat can arrive after a blind spot or junction veto
+    # The status heartbeat can arrive after a junction veto
     # has cleared. Attach the inputs once, on the tick that lost the lane.
     loss = status.get('centering_last_midpoint_loss')
     if loss is not None and loss is not prior_loss:
@@ -1027,7 +1026,7 @@ class Controls:
       paused=limited or CS.brakePressed or CS.standstill, camera_offset=CAMERA_OFFSET,
       clear_road=(time.monotonic() < self.no_junction_until and CS.gearShifter == 'drive' and
                   localizer_ready(self.sm, time.monotonic())),
-      blindspot=CS.leftBlindspot or CS.rightBlindspot, driver_time=self.camry_driver_time, torque=CS.steeringTorque)
+      driver_time=self.camry_driver_time, torque=CS.steeringTorque)
     if self.sm.frame % round(.2 / DT_CTRL) == 0:
       # Drive the same lane icons and tug prompt as the Camry display.
       params_memory.put_nonblocking(RAGEPILOT_STEERING_STATUS_KEY, json.dumps(dict(

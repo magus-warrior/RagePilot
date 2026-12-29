@@ -168,12 +168,12 @@ def test_midpoint_loss_records_inputs_only_at_exit(monkeypatch, speed, veto):
     if i == 99:
       assert request > 0. and r.status['centering_reference'] == 'midpoint'
     if event:
-      if speed >= 5. and veto in ('left', 'right'):
+      if veto in ('left', 'right'):
         assert request > 0. and r.last_midpoint_loss is None
-        assert r.status['centering_reference'] == 'midpoint' and r.status['centering_midpoint_check']['side_warning']
+        assert r.status['centering_reference'] == 'midpoint'
         assert r.status['wide_lane_side'] is None and not r.status['one_line_request_ticks']
         return
-      if speed < 5. and veto == 'junction':
+      if speed < 5. and veto in ('both', 'junction'):
         assert request > 0. and r.last_midpoint_loss is None
         return
       if veto == 'gas' and speed >= 5.:

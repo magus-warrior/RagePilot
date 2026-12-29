@@ -69,7 +69,7 @@ def test_widening_keeps_the_continuing_edge(monkeypatch, side):
 
 
 @pytest.mark.parametrize('side', [1, 2])
-@pytest.mark.parametrize('veto', ['driver', 'signal', 'feedback', 'blind', 'weak', 'stale', 'junction', 'edge', 'fork', 'loss', 'brake'])
+@pytest.mark.parametrize('veto', ['driver', 'signal', 'feedback', 'weak', 'stale', 'junction', 'edge', 'fork', 'loss', 'brake'])
 def test_boundary_veto_before_command(monkeypatch, side, veto):
   c, cs = start(monkeypatch, side)
   for i in range(200, 220):
@@ -78,7 +78,6 @@ def test_boundary_veto_before_command(monkeypatch, side, veto):
   m = scene(220, 0., side, single=True, fork=veto=='fork')
   if veto == 'driver': cs.steeringPressed = True
   if veto == 'signal': cs.leftBlinker = True
-  if veto == 'blind': cs.rightBlindspot = True
   if veto == 'brake': cs.brakePressed = True
   if veto == 'weak': m.laneLineProbs[side] = .6
   if veto == 'junction': c.no_junction_until = 0.
@@ -125,7 +124,7 @@ def test_uncertain_paint_selects_continuing_line_before_pair_exits(monkeypatch, 
 
 
 @pytest.mark.parametrize('side', [1, 2])
-@pytest.mark.parametrize('veto', ['diverging', 'edge', 'direction', 'uncertain', 'shift', 'blind', 'stale', 'driver', 'feedback'])
+@pytest.mark.parametrize('veto', ['diverging', 'edge', 'direction', 'uncertain', 'shift', 'stale', 'driver', 'feedback'])
 def test_uncertain_paint_cannot_bypass_boundary_checks(monkeypatch, side, veto):
   c, cs = start(monkeypatch, side, .06)
   m = scene(200, .06, side, fork=veto=='diverging')
@@ -135,7 +134,6 @@ def test_uncertain_paint_cannot_bypass_boundary_checks(monkeypatch, side, veto):
   if veto == 'direction': cs.leftBlinker = True
   if veto == 'uncertain': m.laneLineStds[side] = .161
   if veto == 'shift': m.laneLines[side].y = [y+.10 for y in m.laneLines[side].y]
-  if veto == 'blind': cs.rightBlindspot = True
   if veto == 'driver': cs.steeringPressed = True
   ref = step(monkeypatch, c, cs, 200, m, stale=veto=='stale', returned=25 if veto=='feedback' else 0)
   assert not ref.active and not ref.following_boundary
