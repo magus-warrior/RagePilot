@@ -51,6 +51,10 @@ class ApexObserver:
       y, rate, _, heading_error = self.state
       residual = np.array([_bound(frame.lane_offset-y, .10), _bound(frame.lane_slope*speed-rate-heading_error, .30)])
       noise = np.diag([.04**2, (.003*max(speed, 10.))**2])
+      if frame.condition == 'single':
+        # Where the other marking faded, one line and a remembered width
+        # measure half as precisely. In a split the steady one leads.
+        noise *= 4.
       projected = self.H @ cov
       gain = np.linalg.solve(projected @ self.H.T + noise, projected).T
       self.state += gain @ residual

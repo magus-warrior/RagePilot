@@ -55,9 +55,9 @@ def test_short_gap_in_both_markings_is_bridged_then_released(monkeypatch, side):
   gap = lambda n: lambda f: road(f, side, near=.02, other=.02) if 40 <= f < 40+n else road(f, side)
   rows, _ = drive(monkeypatch, gap(5), 70)
   assert all(r[0] for r in rows[200:])
-  rows, _ = drive(monkeypatch, gap(30), 60)
+  rows, _ = drive(monkeypatch, gap(40), 78)
   end = next(i for i, r in enumerate(rows) if i >= 200 and not r[0])
-  assert end <= 200+5*14
+  assert end <= 200+5*26  # authority fades over 1.2 s of missing paint
 
 
 @pytest.mark.parametrize('side', [1, 2])
@@ -290,7 +290,7 @@ def test_no_new_authority_from_coast(monkeypatch, side):
   c, cs = setup_mode('apex')
   cs.vEgo = 20.
   lost = False
-  for i in range(260):
+  for i in range(360):
     p = .95 if i < 200 else .05
     m = road(i//5, 2, offset=.12*side, other=p, near=p)
     if i >= 245:

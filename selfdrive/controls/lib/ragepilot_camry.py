@@ -513,6 +513,12 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
   MAX_SPEED = 35.
   RESPONSE = .70  # rad/s, critically damped
   MEMORY = True   # weigh both markings into one remembered lane
+  CENTER = (.03, .12)  # gentle inside, full effort outside, meters off center
+  CENTER_SHARE = .25   # share of the position effort kept at the center
+  CENTER_GAIN = (1.45, 2.25)  # full position and drift effort, 1/s² and 1/s
+  BREATH_M = .30  # largest width change that camera bounce explains
+  BREATH_SHARE = .35  # midpoint shift per metre of width, one-sided is .5
+  COAST_FADE = .85  # authority given back per second in a paint gap
   RELEASE = .15   # maximum withdrawal on fresh but unmatched feedback
 
   def __init__(self, *, observer=None):
@@ -530,6 +536,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     self.bend_entry = False
     self.widths = deque()
     self.previews = deque(maxlen=41)
+    self.travel_history = deque(maxlen=41)
     self.before_widths = deque(maxlen=5)
     self.last_opening = None
     self.width_clear = None
@@ -578,9 +585,18 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       return super()._goal(wheel)
     prior = super()._goal(wheel) if share < 1. else 0.
     forward, arriving, arc = self.observer.predict(self.tick_now, self.speed, self.prior, wheel)
-    # A biased heading can predict a return before the measured midpoint
-    # moves. Retain the rate damping but give position more weight.
-    position, damping, limit = (1.6, 2.4, .30) if self.memory is not None else (1.2, 2., self.LIMIT)
+    if self.memory is not None:
+      # Lane measurements jitter by a centimetre or two. Answer that
+      # gently and build to full effort as the car leaves the center.
+      # Damping follows the square root so the response does not ring.
+      error = max(abs(forward), abs(self.offset))
+      x = min(1., max(0., (error-self.CENTER[0])/(self.CENTER[1]-self.CENTER[0])))
+      effort = self.CENTER_SHARE + (1.-self.CENTER_SHARE)*x*x*(3.-2.*x)
+      position, damping, limit = self.CENTER_GAIN[0]*effort, self.CENTER_GAIN[1]*sqrt(effort), .30
+    else:
+      # A biased heading can predict a return before the measured midpoint
+      # moves. Retain the rate damping but give position more weight.
+      position, damping, limit = 1.2, 2., self.LIMIT
     feedback = position*forward + damping*arriving
     goal = _bound(arc + _bound(feedback, limit), self.CEILING)
     self.projected += share*(forward-self.projected)
@@ -643,6 +659,7 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     super()._reset()
     self.widths.clear()
     self.previews.clear()
+    self.travel_history.clear()
     self.before_widths.clear()
     self.last_opening = self.width_clear = None
     self.was_opening = False
@@ -833,10 +850,20 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     return reason
 
   def _split(self, model, speed, stamp, g):
+    if not self.widths:
+      self.travel_history.clear()
+      self.before_widths.clear()
+    # The drift estimate is from the previous tick, before this image
+    # gets a vote. Integrate once per camera frame.
+    distance = 0.
+    if self.travel_history:
+      t, previous = self.travel_history[-1]
+      distance = previous + self.drift*(stamp-t)
+    self.travel_history.append((stamp, distance))
     self.widths.append((stamp, g.lane_width, g.lane_offset))
     self.previews.append((stamp, preview_growth(model, speed)))
     while len(self.widths) > 41 or stamp-self.widths[0][0] > 2.:
-      self.widths.popleft()
+      self.before_widths.append(self.widths.popleft())
     history = list(self.widths)
     if len(history) < 10:
       return False
@@ -844,8 +871,27 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
     growth = median(row[1] for row in new) - median(row[1] for row in old)
     shift = median(row[2] for row in new) - median(row[2] for row in old)
     self.opening = (growth > .12 and abs(abs(shift) - .5*growth) < .06 and not parallel_spread(self, old, new, model, speed, g)
-                    and not parallel_jitter(self, history, model, speed, growth))
+                    and not parallel_jitter(self, history, model, speed, growth)
+                    and not self._breathing(history, g.lane_width, growth))
     return self.opening
+
+  def _breathing(self, history, width, growth):
+    """Both markings moved apart. Camera bounce does that, a split moves one."""
+    # Compare the ends of the window and a small change passes the test
+    # above even when it is symmetric. Fit how far the midpoint moved per
+    # metre of width over every frame, less the car's own motion. One
+    # departing marking gives a half. A larger opening is always a split.
+    motion = list(self.travel_history)[-len(history):]
+    if growth > self.BREATH_M or width > 3.75 or len(motion) != len(history) or motion[0][0] != history[0][0]:
+      return False
+    # A real opening is wider ahead before the car reaches it.
+    ahead = [view[0] for _, view in list(self.previews)[-5:] if view is not None]
+    if not ahead or median(ahead) > .5*growth:
+      return False
+    centers = [y-travel for (_, _, y), (_, travel) in zip(history, motion)]
+    middle, mean = sum(centers)/len(centers), sum(w for _, w, _ in history)/len(history)
+    variance = sum((w-mean)**2 for _, w, _ in history)
+    return abs(sum((w-mean)*(y-middle) for (_, w, _), y in zip(history, centers))) < self.BREATH_SHARE*variance
 
   def _target(self, model, speed, stamp, now, recovery, paired, blocked, measured):
     reason = None
@@ -960,7 +1006,11 @@ class LaneMidpointController(LaneMotion, DriftLaneReference):
       else:
         # Authority follows the evidence in both directions.
         level = ramp(self.memory.trust, .10, .55)
-        self.frame_weight = min(level, self.weight + 2.*dt) if level >= self.weight else max(level, self.weight - 2.*dt)
+        # Through a gap in the paint, hand over gradually. The estimate
+        # still follows the wheel, so a returning marking simply resumes.
+        # A split has no settled lane to resume, so it keeps the fast release.
+        fall = self.COAST_FADE if self.hysteresis == 'coast' and self.memory.left_out is None else 2.
+        self.frame_weight = min(level, self.weight + 2.*dt) if level >= self.weight else max(level, self.weight - fall*dt)
     if self.memory is not None:
       # At low speed the same acceleration step asks for much more
       # curvature. Spread the approved increase over the control ticks.

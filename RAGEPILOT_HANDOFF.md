@@ -1,5 +1,9 @@
 # Camry unified Apex handoff · 28 December 2026
 
+## 29 December · Steering micro-corrections
+
+The driver wants the centered path to stay steady, like earlier comma lane planning. Measure actual wheel reversals during continuous Apex tracking. Evaluate the measured midpoint separately from single-stripe steering with remembered width and clearance. Compare the reference [lane planner](https://github.com/commaai/openpilot/blob/v0.7.10/selfdrive/controls/lib/lane_planner.py) and [torque controller](https://github.com/commaai/openpilot/blob/master/openpilot/selfdrive/controls/lib/latcontrol_torque.py). The latest path and timing trials regressed in replay and remain isolated. See [measurements and rollback files](/data/toadpilot/wobble-VY5DcTiH/delay/RESULTS.md). No activation or installation of these trials.
+
 ## Closed-lot evaluation
 
 The owner requested installation and restart of the experimental uni build. The steering code is in `cc075c97`, following changes in `26b06717` and steering diagnostics in `f13997bb`. The source and screenless checkouts have matching runtime changes. Claude’s v68 experiment `4b538485` is deprecated and remains in Git history.

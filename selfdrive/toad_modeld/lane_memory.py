@@ -26,7 +26,8 @@ def _quadratic(values, length):
 
 class LaneMemory:
   START = 5           # consecutive agreeing camera frames before steering
-  COAST_S = .60       # longest prediction without a usable marking
+  COAST_S = 1.2       # longest prediction without a usable marking
+  SPLIT_COAST_S = .60  # the same while one marking leaves the lane
   WIDTH_S = 3.        # time constant of the remembered width
   KEEP_S = 30.        # how long a measured width stays usable
 
@@ -50,6 +51,7 @@ class LaneMemory:
     self.settled = deque(maxlen=20)
     self.edge_stds = deque(maxlen=5)
     self.recent = deque(maxlen=8)
+    self.single_arc_errors = deque(maxlen=self.recent.maxlen)
 
   def update(self, model, speed, stamp, predicted, typical):
     """Add one camera frame. predicted is the tracked (offset, slope), or None before tracking."""
@@ -63,10 +65,11 @@ class LaneMemory:
     except (IndexError, TypeError, ValueError, AttributeError, OverflowError):
       fit, self.reason = None, 'invalid_geometry'
     if fit is None:
+      self.single_arc_errors.clear()
       if self.reason != 'ambiguous_width':
         self.settled.clear()
       self.trust, self.pair = 0., None
-      if predicted is None or not self.recent or stamp-self.seen_at > self.COAST_S:
+      if predicted is None or not self.recent or stamp-self.seen_at > (self.COAST_S if self.left_out is None else self.SPLIT_COAST_S):
         self.recent.clear()
         return
       # Carry the last shape at the predicted position. The motion
@@ -81,6 +84,7 @@ class LaneMemory:
 
   def follow_steady(self, moved, width):
     """Stop listening to a marking that is leaving the lane."""
+    self.single_arc_errors.clear()
     self.left_out = moved
     self.width = width
     self.settled.clear()
@@ -267,10 +271,24 @@ class LaneMemory:
     if max(abs(curve), abs(arc), abs(bend))*speed**2 > 1.0 or max(abs(arc), abs(bend)) > .006:
       self.reason = 'turn'
       return None
+    # A small bow in one stripe can reverse the short curvature fit.
+    # Keep the new preview for the bend itself. Average just the difference
+    # between the short and long fits on successive views of this stripe.
+    history = self.single_arc_errors
+    if not self.side or self.left_out is not None:
+      history.clear()
+    else:
+      if history and (self.side != history[-1][0] or not 0. < stamp-history[-1][1] <= .10):
+        history.clear()
+      history.append((self.side, stamp, arc-bend))
+      estimate = bend + sum(error for _, _, error in history)/len(history)
+      # Never extrapolate past either curvature measured on this frame.
+      arc = min(max(arc, bend), max(min(arc, bend), estimate))
+
     self.reason = None
     return LaneGeometry(valid=True, lane_offset=offset, lane_width=measured if self.pair else span_width, confidence=min(1., self.trust),
                         max_line_std=min(stds) if self.side else max(stds), lane_slope=slope, lane_curvature=curve, road_curvature=arc,
-                        min_width_m=min(widths[:10]), max_width_m=max(widths[:10]), condition='single' if self.side else 'consistent'), bend
+                        min_width_m=min(widths[:10]), max_width_m=max(widths[:10]), condition=('single' if self.left_out is None else 'split') if self.side else 'consistent'), bend
 
   def _room(self, model, line, side, ds, known):
     """Half width that still leaves the body reserve at a measured far edge."""

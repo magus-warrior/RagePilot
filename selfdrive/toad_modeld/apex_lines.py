@@ -26,9 +26,15 @@ def preview_growth(model, speed):
 def parallel_jitter(lane, history, model, speed, growth):
   # A moving car can make one edge appear stationary over two seconds.
   # Require reversals in both fitted edges and no spatial opening ahead.
+  # Above 16 m/s a two-second camera history covers more road than
+  # the 32 m preview. Use every overlapping view of the intervening
+  # road and compare the near fits by angle over their actual length.
+  highway = speed > 16.
+  span = min(25., max(10., .8*speed))
   if not (lane.road_fit and lane.active and lane.weight == 1. and lane.hysteresis is None
-          and 10. <= speed <= 16. and growth <= .17 and len(history) >= 38 and len(lane.frames) == 8
-          and all(g.confidence >= .80 and g.max_line_std <= .10 and g.max_width_m-g.min_width_m <= .05
+          and 10. <= speed <= 35. and growth <= .17 and len(history) >= 38 and len(lane.frames) == 8
+          and all(g.confidence >= (.90 if highway else .80) and g.max_line_std <= .10
+                  and g.max_width_m-g.min_width_m <= (.004*span if highway else .05)
                   for _, g, _ in lane.frames)):
     return False
   if any(not .01 <= b[0]-a[0] <= .10 for a, b in zip(history, history[1:])):
@@ -51,6 +57,36 @@ def parallel_jitter(lane, history, model, speed, growth):
   previews = [span for stamp, span in lane.previews if stamp >= history[0][0]]
   if len(previews) != len(history) or None in previews:
     return False
+  if highway:
+    if not all(g.condition == 'consistent' and 2.7 <= g.min_width_m <= g.max_width_m <= 3.6
+               for _, g, _ in lane.frames):
+      return False
+    # Fit the midpoint shift per metre of width change after removing
+    # the car's lateral motion. If one marking departs, the midpoint
+    # moves by half the width change. Keep that decision when one
+    # marking accounts for at least 90 percent of the measured growth.
+    motion = list(lane.travel_history)[-len(history):]
+    if len(motion) != len(history) or any(t != row[0] for (t, _), row in zip(motion, history)):
+      return False
+    mean_width = sum(w for _, w, _ in history)/len(history)
+    variance = sum((w-mean_width)**2 for _, w, _ in history)
+    covariance = sum((w-mean_width)*(y-distance) for (_, w, y), (_, distance) in zip(history, motion))
+    if not abs(covariance) < .40*variance:
+      # The oldest five samples can all be in a temporary narrowing.
+      # A previous normal width and the current width must agree.
+      before = lane.before_widths
+      if len(before) != 5 or history[-1][0]-before[0][0] > 2.30:
+        return False
+      original = median(w for _, w, _ in before)
+      if (abs(original-median(w for _, w, _ in history[-5:])) > .03 or
+          abs(original-median(w for _, w, _ in history[8:13])) > .03):
+        return False
+    # A true opening at the measured rate should be visible in the
+    # preview before the car reaches it, even if parallel by now.
+    expected = growth*min(1., 32./(speed*(history[-3][0]-history[2][0])))
+    return (all(change <= .06 and spread <= .10 for change, spread in previews)
+            and median(change for change, _ in previews) < .5*expected
+            and median(spread for _, spread in previews) <= .05)
   current = preview_growth(model, speed)
   return (current is not None and current[1] <= .06 and median(p[1] for p in previews) <= .05
           and median(p[0] for p in previews[:10]) <= .5*growth)
