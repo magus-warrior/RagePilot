@@ -113,12 +113,20 @@ class PhoneSettings:
             return jsonify(error=str(e)), 400
           if key in change:
             self.pending = None
+        elif 'steering_mode' in change:
+          # Only persist the preference. controlsd owns the MAIN-off handoff.
+          from openpilot.selfdrive.frogpilot.fleetmanager import device_settings
+          try:
+            device_settings.write(self.fleet.params, 'steering_mode', change['steering_mode'])
+          except ValueError as e:
+            return jsonify(error=str(e)), 400
+          state = self.fleet.cockpit_controls(device=True)
         elif key in change and type(change[key]) is bool and self.cruise_off():
           self.pending = change[key] if change[key] != state['values'][key] else None
           self.deadline = time.monotonic() + 600
         else:
           return jsonify(error='Turn cruise MAIN off or wait for offroad mode.'), 409
         self.error = ''
-      state.update(screenless=True, writable=self.offroad(), staging=self.cruise_off(),
+      state.update(screenless=True, steering_preference='steering_mode' in state['values'], writable=self.offroad(), staging=self.cruise_off(),
                    queued={key:self.pending} if self.pending is not None else {}, notice=self.error)
       return jsonify(state)

@@ -33,3 +33,19 @@ def test_aggressive_follow_settings(tmp_path, monkeypatch):
         patch.setitem(saved.values, key, value)
         assert 'aggressive_follow' not in phone.handle(CONTROLS).json['values']
         assert phone.handle(CONTROLS, {'aggressive_follow': 1.25})[1] == 400
+
+
+def test_onroad_steering_preference(tmp_path, monkeypatch):
+  saved = MemoryParams({'CarModel': 'TOYOTA_CAMRY_TSS2', 'RagePilotSteeringMode': 'apex'})
+  monkeypatch.setattr(helpers, 'params', saved)
+  monkeypatch.setattr(helpers, 'params_memory', MemoryParams())
+  phone = PhoneSettings(helpers, lambda: False, lambda: False, tmp_path)
+  with Flask(__name__).app_context():
+    for mode in ('solo', 'apex'):
+      result = phone.handle(CONTROLS, {'steering_mode': mode})
+      assert result.json['values']['steering_mode'] == mode
+      assert not result.json['writable']
+    assert phone.handle(CONTROLS, {'steering_mode': 'invalid'})[1] == 400
+    assert phone.handle(CONTROLS, {'confidence': 60})[1] == 409
+    assert phone.handle(CONTROLS, {'steering_mode': 'solo', 'confidence': 60})[1] == 400
+    assert saved.get('RagePilotSteeringMode') == b'apex'

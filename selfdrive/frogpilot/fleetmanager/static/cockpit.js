@@ -40,6 +40,7 @@
   const wifi=document.body.hasAttribute('data-wifi');
   const authorize=wifi?read('/ragepilot/phone',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(()=>null):null;
   const canStage=(state,h)=>state?.staging && h?.cruise_off && h?.fresh;
+  const canSelectMode=(state,h)=>state?.steering_preference && h?.fresh && h.onroad===true;
   const canSave=(state,h)=>state?.writable && h?.fresh && h.onroad===false;
   const queuedNote='Queued for offroad for up to 10 minutes. Rebooting first cancels.';
   $('controls-display').onclick=()=>$('road-options').click();
@@ -142,8 +143,8 @@
     set('record',!ok?'No live data':h.screenless && !h.manager?'Recorder off':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
     set('assist',!ok?'Waiting for fresh device readings.':h.observer?(h.stopped?.length?'Stopped · '+h.stopped.join(', '):h.alert || (h.started?'Passive · Manual driving':'Passive · Ignition monitor')):h.screenless && !h.manager?'AGNOS '+h.agnos+' · Screenless · Vehicle controls off':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
     graph(ok?h:null);
-    if (settings) set('lock',canSave(settings,h)?'Offroad · editable':canStage(settings,h)?'Cruise off · next start':'Read only');
-    for (const b of $('switches').querySelectorAll('button')) b.disabled=writing || !(canSave(settings,h) || (canStage(settings,h) && b.dataset.key==='speed_limit_controller'));
+    if (settings) set('lock',canSave(settings,h)?'Offroad · editable':canSelectMode(settings,h)?'Steering preference':canStage(settings,h)?'Cruise off · next start':'Read only');
+    for (const b of $('switches').querySelectorAll('button')) b.disabled=writing || !(canSave(settings,h) || (canSelectMode(settings,h) && b.dataset.key==='steering_mode') || (canStage(settings,h) && b.dataset.key==='speed_limit_controller'));
   }
   async function read(path, options={}) {
     const timeout = new AbortController(), handle=setTimeout(()=>timeout.abort(),3500);
@@ -550,7 +551,7 @@
     if (stats) devicePanel.totals('settings-totals',stats,last,metric());
     set('saved',settings.notice || (settings.queued?.speed_limit_controller!==undefined?queuedNote:settings.staging?
       'Cruise MAIN is off. Queue Speed Limit Controller for offroad.':settings.writable?
-      'Saved device settings · Refreshing every second':'Read only · Edit offroad.'));
+      'Saved device settings · Refreshing every second':canSelectMode(settings,last)?'Choose steering mode now. It applies with MAIN off and controls inactive.':'Read only · Edit offroad.'));
     devicePanel.paint(settings);
     render(last);
   }
@@ -581,7 +582,7 @@
     }
   }
   async function save(key,value,name) {
-    if (writing || !(canSave(settings,last) || (key==='speed_limit_controller' && canStage(settings,last)))) return;
+    if (writing || !(canSave(settings,last) || (key==='steering_mode' && canSelectMode(settings,last)) || (key==='speed_limit_controller' && canStage(settings,last)))) return;
     const token=++generation;
     writing=true;
     render(last);
@@ -590,7 +591,7 @@
       const result=await read('/ragepilot/controls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({[key]:value})});
       if (token!==generation) return;
       showSettings(result);
-      set('saved',result.queued?.[key]!==undefined?queuedNote:result.values[key]===value?name+' saved.':'Value did not match. Check the device.');
+      set('saved',result.queued?.[key]!==undefined?queuedNote:result.values[key]===value?(key==='steering_mode'?'Preference saved. Switches with MAIN off and controls inactive.':name+' saved.'):'Value did not match. Check the device.');
     } catch(e) {
       if (token===generation) {
         set('saved',name+' could not be verified. Refreshing…');
