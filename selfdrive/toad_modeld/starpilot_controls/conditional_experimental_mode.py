@@ -294,6 +294,45 @@ class ConditionalExperimentalMode:
     lead_distance = float(getattr(lead, "dRel", float("inf")))
     return lead_distance < max(40.0, float(v_ego) * self.SLOW_LEAD_CONTINUITY_MAX_DISTANCE_TIME)
 
+  def _continuing_departure(self, sm):
+    # Only prevent a new length-only trigger after the normal stop
+    # detector has released. A held stop must clear on its own.
+    radar = sm.get("radarState")
+    if radar is None or self.prev_standstill_stop_hold or not self.standstill_stop_release_pending or radar.radarErrors:
+      return False
+
+    cs, controls, command = sm["carState"], sm["controlsState"], sm["carControl"]
+    cp, fc, model = sm["carParams"], sm["starpilotCarState"], sm["modelV2"]
+    toggles = self.starpilot_planner.toggles
+    cruise = self.starpilot_planner.frogpilot_vcruise
+    if not (cp.carFingerprint == "TOYOTA_CAMRY_TSS2" and cp.openpilotLongitudinalControl and
+            getattr(toggles, "ragepilot_responsive_takeoff", False) and getattr(toggles, "ragepilot_improved_stop_and_go", False) and
+            controls.enabled and controls.personality == "aggressive" and controls.longControlState == "pid" and
+            not (controls.experimentalMode or controls.forceDecel or fc.forceCoast) and fc.trafficModeEnabled and
+            command.longActive and 0. < command.actuators.accel <= 2. and cs.canValid and cs.gearShifter == "drive" and
+            cs.standstill and abs(cs.vEgo) < .05 and abs(cs.steeringAngleDeg) <= 20. and
+            not (cs.brakePressed or cs.parkingBrake or cs.brakeHoldActive or cs.steeringPressed or cs.leftBlinker or cs.rightBlinker) and
+            not cruise.forcing_stop and not (cruise.map_stop_constraint is not None and cruise.map_stop_constraint.active)):
+      return False
+
+    # Despite a short total path, both final intervals must show
+    # continued travel and the planner must already be moving off.
+    x, t = model.position.x, ModelConstants.T_IDXS
+    action = model.action
+    if not (action.longitudinalValid and not action.shouldStop and .05 < action.desiredAcceleration <= 2. and
+            abs(action.desiredCurvature) <= .004 and model.meta.turnDirection == "none" and model.meta.laneChangeState == "off" and
+            len(x) == len(t) and 30. <= x[-1] < 50. and all(5. <= (x[i]-x[i-1])/(t[i]-t[i-1]) <= 20. for i in (-2, -1))):
+      return False
+
+    # Vision may alternate between two radar returns. Check every
+    # occupied slot independently, including the closest obstacle.
+    leads = [lead for lead in (radar.leadOne, radar.leadTwo) if lead.status]
+    return (any(lead.modelProb >= .95 for lead in leads) and
+            all(lead.radar and lead.radarTrackId >= 0 and 0. <= lead.modelProb <= 1. and
+                4. <= lead.dRel <= 10. and (lead.dRel >= 4.5 or lead.modelProb >= .95) and
+                abs(lead.yRel) <= .75 and .75 <= lead.vLead <= 4. and
+                abs(lead.vRel-lead.vLead) <= .15 and 0. <= lead.aLeadK <= 3. for lead in leads))
+
   def get_standstill_stop_hold(self, sm, model_stop_enabled):
     dash_stop_sign = (
       bool(getattr(self.starpilot_planner.starpilot_vcruise, "stop_sign_confirmed", False)) or
@@ -301,13 +340,13 @@ class ConditionalExperimentalMode:
     )
     force_stop_active = bool(getattr(self.starpilot_planner.starpilot_vcruise, "forcing_stop", False))
     model_stopped = bool(getattr(self.starpilot_planner, "model_stopped", False))
-    predicted_stop = model_stop_enabled and (self.stop_light_detected or model_stopped)
     pedal_override = bool(getattr(sm["carState"], "gasPressed", False) or getattr(sm["starpilotCarState"], "accelPressed", False))
 
     if pedal_override or not bool(sm["carState"].standstill):
       self.standstill_stop_reason = None
       return False
 
+    predicted_stop = model_stop_enabled and (self.stop_light_detected or (model_stopped and not self._continuing_departure(sm)))
     if dash_stop_sign:
       self.standstill_stop_reason = "sign"
     elif force_stop_active or predicted_stop:

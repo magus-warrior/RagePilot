@@ -38,7 +38,7 @@ class StarPilotControls:
   def __getattr__(self, name):
     return getattr(self.parent, name)
 
-  def prepare(self, car_state, controls, frogcar, navigation, model, car_control, toggles):
+  def prepare(self, car_state, controls, frogcar, navigation, model, car_control, toggles, *, fresh_radar=None):
     if car_control is None:
       car_control = NS(longActive=controls.enabled)
     self.sm = dict(carState=View(car_state, vCruise=controls.vCruise,
@@ -47,7 +47,7 @@ class StarPilotControls:
                    starpilotCarState=View(frogcar, trafficModeEnabled=frogcar.trafficMode,
                                          dashboardStopSign=0,
                                          alwaysOnLateralEnabled=getattr(frogcar, 'alwaysOnLateral', False)),
-                   modelV2=model, carParams=self.cp, frogpilotNavigation=navigation)
+                   modelV2=model, radarState=fresh_radar, carParams=self.cp, frogpilotNavigation=navigation)
     self.params_memory.manual_enabled = toggles.experimental_mode_via_press
     # Unavailable optional inputs are explicitly disabled, not fabricated.
     self.toggles = View(toggles, curve_speed_controller=toggles.vision_turn_speed_controller,

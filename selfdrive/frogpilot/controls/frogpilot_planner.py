@@ -142,7 +142,8 @@ class FrogPilotPlanner:
       self.tracking_lead = self.set_lead_status()
       self.frogpilot_following.update(carState.aEgo, controlsState, frogpilotCarState, self.lead_one.dRel, v_ego, frogpilot_toggles)
       self.starpilot_controls.prepare(carState, controlsState, frogpilotCarState, frogpilotNavigation,
-                                     modelData, carControl, frogpilot_toggles)
+                                     modelData, carControl, frogpilot_toggles,
+                                     fresh_radar=radarState if cruise_inputs_valid and not radarless_model and carControl is not None else None)
     elif self.starpilot_controls is not None:
       self.starpilot_controls.close()
       self.starpilot_controls = None
