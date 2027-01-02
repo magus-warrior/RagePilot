@@ -53,10 +53,12 @@ def _preview(model, speed, geometry):
 class CamryLaneReference:
   """Keep camera history separate from the per-tick permission to steer."""
   BALANCED_LINES = False
+  MOTOR_MEMORY = .05
   MIN_SPEED = 10.
   MAX_BOUNDARY_CURVATURE = .003
   MAX_SPEED = 25.
   CEILING = .85  # maximum selected lateral acceleration, m/s²
+  firm = False   # two precise lines support a bend past .85 m/s²
 
   road_fit = False
   following_boundary = False
@@ -77,6 +79,7 @@ class CamryLaneReference:
     self.precise_pair = False
     self.paired_since = None
     self.handoff_until = 0.
+    self.motor = deque()
     self.last_end = None
     self.trusted_at = self.trusted_width = self.hysteresis = None
     self.measured_pair = False
@@ -260,7 +263,7 @@ class CamryLaneReference:
     self.offset = median(t[1].lane_offset for t in tail)
     heading_speed = median(t[1].lane_slope for t in tail) * speed
     self.arc = median(t[2] for t in tail) * speed**2
-    if abs(self.arc) > .85:
+    if abs(self.arc) > .85 and not self.firm:
       self._reset()
       return 'bend'
     # Discount apparent movement from a single boundary changing the width.
@@ -492,7 +495,8 @@ class CamryLaneReference:
                   lane_reference_precise_pair=self.active and self.precise_pair,
                   lane_reference_goal_mps2=self.goal if self.active else None, lane_reference_arc_mps2=self.arc if self.active else None,
                   lane_reference_rate_mps=self.rate if self.active else None, lane_reference_checks=f.lane_checks,
-                  lane_reference_misses=f.lane_misses, lane_reference_hysteresis=self.hysteresis if self.active else None,
+                  lane_reference_misses=f.lane_misses, lane_reference_motor_limits=f.motor_checks,
+                  lane_reference_hysteresis=self.hysteresis if self.active else None,
                   lane_reference_hysteresis_ticks=self.hysteresis_ticks)
     # A separate last-choice path. Never write the midpoint history, its
     # feedback state, torque allowance, or the wide-lane selection.
@@ -538,12 +542,18 @@ class CamryLaneReference:
     if self.handoff_until <= 0. or now > self.handoff_until:
       return steer
     pending = round(f.latest[1]*SCALE)
-    # EPS torque can change while a request is in flight. Pace the next
-    # command from the reachable pending step. Only the return confirms it.
+    # card limits the pending request with this same motor torque, so its
+    # next return is known. Pace the following command from that value.
+    # Only the return confirms it.
     achievable = apply_meas_steer_torque_limits(pending, f.returned_can, eps, limits)
     raw = request = round(steer*SCALE)
     if self.active:
-      support = max(0., copysign(1., request)*eps)
+      # Motor torque can drop out for 10 to 40 ms and come straight back.
+      # Size the allowance from its recent support, not one low reading.
+      while self.motor and not 0. <= now-self.motor[0][0] <= self.MOTOR_MEMORY:
+        self.motor.popleft()
+      self.motor.append((now, eps))
+      support = max(0., max(copysign(1., request)*m for _, m in self.motor))
       returning = request*self.rate > 0. and request*self.offset <= 0. and abs(self.rate) > abs(self.offset)*.85
       reserve = limits.STEER_DELTA_DOWN if returning else 2*limits.STEER_DELTA_DOWN
       # Only a request toward center can use extra steering. Allow a
@@ -556,9 +566,15 @@ class CamryLaneReference:
       arc = max(0., copysign(1., request)*hold*SCALE) if isfinite(hold) else 0.
       tracking = max(2*reserve, round(support)+reserve, min(limits.STEER_ERROR_MAX, round(arc)+reserve))
       extra = max(0, limits.STEER_ERROR_MAX-tracking) if request*self.offset < 0. else 0
+      # Level off below the largest request that feedback can confirm.
       allowance = tracking + round(self.recovery_gain*extra)
+      if f.max_steer > f.MAX_STEER:
+        allowance = min(1400, allowance)
       request = _bound(request, allowance)
-    step = apply_meas_steer_torque_limits(request, achievable, eps, limits)
+    # The motor torque that will limit this request is not measured yet.
+    # Take the rate step only. card applies the motor limit to the actual
+    # command, and the return check recomputes it from the same inputs.
+    step = apply_meas_steer_torque_limits(request, achievable, request if self.active else eps, limits)
     # The fallback can itself be stepping toward the midpoint after a
     # feedback gap. Require fresh lane evidence, a reachable pending command
     # and two exact returns before resuming. Never carry the earlier demand.

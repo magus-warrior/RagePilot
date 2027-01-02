@@ -17,6 +17,8 @@
   const note=text=>{ if (!text && performance.now()<noticeUntil) return; if ($('view-note').textContent!==text) $('view-note').textContent=text; };
   let driving=false, visible=false, video=false, stream=null, lastImage=0, lastSample=0;
   const screenless=document.body.hasAttribute('data-screenless');
+  const wideButton=$('wide-view');
+  let wide=false;
   let previewReady=false, encoderReady=false, wantCamera=false, autoOpened=false;
   let lastDemo=0, currentHealth=null, metric=false;
   const canStream=()=>screenless?(previewReady || encoderReady):driving;
@@ -115,14 +117,16 @@
     canvas.hidden=false;
     scene.dataset.live='true';
     // Draw on an enlarged canvas so projected lines stay sharp on high-DPI phones.
-    const scale=canvas.clientWidth>frame.displayWidth*.8?2:1;
-    const w=scale*frame.displayWidth,h=scale*frame.displayHeight;
+    const width=frame.displayWidth || frame.width, height=frame.displayHeight || frame.height;
+    const scale=canvas.clientWidth>width*.8?2:1;
+    const w=scale*width,h=scale*height;
     if (canvas.width!==w || canvas.height!==h) { canvas.width=w; canvas.height=h; }
 
     ctx.setTransform(1,0,0,1,0,0);
     ctx.drawImage(frame,0,0,w,h);
     lastImage=performance.now();
-    if (previewReady) return note('Preview · Model off');
+    if (wide) return note('Wide camera');
+    if (previewReady) return note('Preview · Driving model off');
     if (lastImage-received>500) inset.hidden=true;
     if (hud.path()==='off' && !layers.lanes && !layers.edges && !layers.lead) return note('');
     if (!target || lastImage-received>500) return note('Camera · waiting for road telemetry');
@@ -149,15 +153,45 @@
     if (stream || !video || !visible || document.hidden || !canStream()) return;
     const controller=stream=new AbortController();
     const {signal}=controller;
+    const pane=screenless && !wide && $('apex-analysis');
+    const apex=pane && window.apexVision?.(pane.querySelector('canvas'));
+    let clock, clockTimer;
+    // Clock sample is generated after the phone starts its request. Using
+    // request start bounds result age conservatively even on a slow network.
+    async function calibrate() {
+      const start=performance.now();
+      try {
+        const res=await fetch('/road/clock',{signal,method:'HEAD',headers:{'X-Apex-Vision':'1'},cache:'no-store'});
+        const ns=res.headers.get('X-Apex-Time');
+        if (signal.aborted) return;
+        if (res.ok && /^[1-9][0-9]{0,19}$/.test(ns)) clock={start,ns:BigInt(ns)};
+        else { clock=null; apex.clear(); }
+      } catch { if (!signal.aborted) { clock=null; apex.clear(); } }
+    }
+    if (apex) {
+      signal.addEventListener('abort',()=>{clearInterval(clockTimer);apex.clear();},{once:true});
+      calibrate();
+      clockTimer=setInterval(calibrate,15000);
+    }
     let decoder, buffer=new Uint8Array(0), sync=false;
     lastImage=performance.now();
-    note('Connecting to road camera…');
+    note(wide?'Connecting to wide camera…':'Connecting to road camera…');
     const timeout=setInterval(()=>{
       if (!signal.aborted && performance.now()-lastImage>(sync?750:5200)) fallback('Camera timed out · 3D selected');
     },300);
     try {
-      const res=await fetch(screenless && driving?'/road/drive':'/road/live',{method:'POST',headers:screenless && driving?{'X-Road-Overlay':'1'}:{},signal,cache:'no-store'});
-      if (signal.aborted) return;
+      const url=wide?'/road/drive?camera=wide':screenless && driving?'/road/drive':'/road/live';
+      const headers=screenless && driving && !wide?{'X-Road-Overlay':'1'}:{};
+      if (apex) headers['X-Apex-Vision']='1';
+      // The previous stream releases its single-client lock on the next write.
+      let res;
+      for (let attempt=0; ; attempt++) {
+        res=await fetch(url,{method:'POST',headers,signal,cache:'no-store'});
+        if (signal.aborted) return;
+        if (res.status!==409 || !encoderReady || attempt>=6) break;
+        await res.body?.cancel();
+        await new Promise(resolve=>setTimeout(resolve,150));
+      }
       if (screenless && !res.ok) {
         const detail=await res.json().catch(()=>null);
         if (!signal.aborted) fallback(detail?.error || 'Camera unavailable');
@@ -166,11 +200,14 @@
       if (res.status===403) return fallback('Pair this phone in Cruise first');
       if (!res.ok) throw Error();
       const overlays=new Map(), text=new TextDecoder();
-      decoder=new VideoDecoder({
-        output(frame) { try { if (!signal.aborted) image(frame,overlays.get(frame.timestamp)); } finally { overlays.delete(frame.timestamp); frame.close(); } },
+      if (!wide) decoder=new VideoDecoder({
+        output(frame) { try { if (!signal.aborted) {
+          image(frame,overlays.get(frame.timestamp));
+          if (apex) { try { apex.remember(frame); } catch { apex.clear(); } }
+        } } finally { overlays.delete(frame.timestamp); frame.close(); } },
         error() { if (!signal.aborted) fallback('H.264 playback unavailable · 3D selected'); }
       });
-      decoder.configure({codec:'avc1.64001f',optimizeForLatency:true});
+      decoder?.configure({codec:'avc1.64001f',optimizeForLatency:true});
       const reader=res.body.getReader();
       while (!signal.aborted) {
         const {done,value}=await reader.read();
@@ -183,11 +220,28 @@
           const size=header.getUint32(0), id=header.getUint32(4), key=header.getUint8(8);
           if (!size || size>1024*1024) throw Error();
           if (buffer.length<9+size) break;
-          if (key===2) {
+          if (wide) {
+            if (key!==3) throw Error();
+            const bitmap=await createImageBitmap(new Blob([buffer.subarray(9,9+size)],{type:'image/jpeg'}));
+            try { if (!signal.aborted) { image(bitmap); sync=true; } } finally { bitmap.close(); }
+            if (signal.aborted) return;
+          } else if (key===4) {
+            if (apex && !signal.aborted) {
+              try {
+                if (!clock || performance.now()-clock.start>30000 || size>25600) throw Error();
+                const m=JSON.parse(text.decode(buffer.subarray(9,9+size)));
+                const elapsed=Math.ceil((performance.now()-clock.start)*1000)+5000;
+                const age=stamp=>elapsed+Number((clock.ns-BigInt(stamp))/1000n);
+                m.age_us=Math.max(m.age_us,age(m.timestamp_eof_ns));
+                m.result_age_us=Math.max(m.result_age_us,age(m.result.timestamp_eof_ns));
+                if (apex.metadata(id,m)) pane.querySelector('span').textContent='Apex Vision · '+(m.link==='usb'?'USB':'Wi-Fi');
+              } catch { apex.clear(); }
+            }
+          } else if (key===2) {
             const data=JSON.parse(text.decode(buffer.subarray(9,9+size)));
             overlays.set(id,{data,time:performance.now()});
             if (overlays.size>8) overlays.delete(overlays.keys().next().value);
-          } else if (decoder.decodeQueueSize>4) sync=false;
+          } else if (key>1 || decoder.decodeQueueSize>4) {sync=false; if (apex) apex.clear();}
           else if (key || sync) {
             sync=true;
             decoder.decode(new EncodedVideoChunk({type:key?'key':'delta', timestamp:id,data:buffer.subarray(9,9+size)}));
@@ -199,21 +253,25 @@
       if (!signal.aborted) fallback('Camera unavailable · 3D selected');
     } finally {
       clearInterval(timeout);
+      clearInterval(clockTimer);
+      if (apex && !signal.aborted) apex.clear();
       if (decoder && decoder.state!=='closed') decoder.close();
     }
   }
-  function choose(useVideo) {
+  function choose(useVideo,useWide=false) {
     noticeUntil=0;
     if (useVideo && screenless && !canStream()) return note(driving?'Waiting for onroad encoder':'Waiting for camera');
     if (useVideo && !screenless && !secure) { location.href='https://'+location.hostname+':8443/#drive'; return; }
-    if (useVideo && !window.VideoDecoder) return fallback('Camera needs a browser supporting WebCodecs');
-    if (video!==useVideo) {stopStream();clear();}
+    if (useVideo && !useWide && !window.VideoDecoder) return fallback('Camera needs a browser supporting WebCodecs');
+    if (video!==useVideo || wide!==useWide) {stopStream();clear();}
+    wide=useWide;
+    wideButton?.setAttribute('aria-pressed',String(wide));
     video=useVideo;
     scene.dataset.preview=String(previewReady && video);
     $('video-view').textContent=previewReady && video?'Stop':'Camera';
     scene.dataset.video=String(video);
     $('graphics').setAttribute('aria-pressed',String(!video));
-    $('video-view').setAttribute('aria-pressed',String(video));
+    $('video-view').setAttribute('aria-pressed',String(video && !wide));
     note(screenless || driving?'':'Waiting for an active drive');
     if (video) camera();
     if (!video && driving && !raf && target) raf=requestAnimationFrame(animate);
@@ -221,8 +279,14 @@
   $('graphics').onclick=()=>{wantCamera=false;setDemo(false);choose(false);};
   $('video-view').onclick=()=>{
     setDemo(false);
-    wantCamera=!video;
+    wantCamera=!video || wide;
     choose(wantCamera);
+  };
+  if (wideButton) wideButton.onclick=()=>{
+    if (!encoderReady) return;
+    setDemo(false);
+    wantCamera=true;
+    choose(true,!wide);
   };
   const standby=$('standby');
   async function standbySetting(body) {
@@ -274,6 +338,7 @@
       driving=onroad;
       previewReady=screenless && parked && !onroad;
       encoderReady=screenless && onroad && h?.camera===true;
+      if (wideButton) wideButton.hidden=!encoderReady;
       if (screenless && video && (!canStream() || wasPreview!==previewReady)) {
         if (!wasPreview) wantCamera=false;
         choose(false);
@@ -311,7 +376,7 @@
         note(video?'Waiting for an active drive':'');
         return;
       }
-      inset.hidden=!(layers.dual && video && d?.road);
+      inset.hidden=!(layers.dual && video && !wide && d?.road);
       if (!d?.road) {
         previous=target=null;
         if (video) camera();

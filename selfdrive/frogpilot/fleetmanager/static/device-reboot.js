@@ -2,7 +2,7 @@
 (() => {
   const button=document.getElementById('device-reboot');
   const status=document.getElementById('power-note');
-  const rule='Available in Drive with cruise MAIN off and steering and acceleration control inactive. Cancel alone leaves MAIN on.';
+  const rule='Confirm once, even in Drive. For up to two minutes the comma waits for cruise MAIN off and inactive steering and acceleration, then reboots automatically. Cancel alone leaves MAIN on.';
   button.setAttribute('aria-describedby','power-note');
   status.textContent=rule;
   async function send(body) {
@@ -13,26 +13,38 @@
     if (!response.ok) throw new Error(state.error || 'Reboot unavailable.');
     return state;
   }
+  let waiting=false, timer;
+  function display(result) {
+    waiting=result.pending && result.model===null;
+    button.textContent=waiting?'Cancel pending reboot':'Reboot device';
+    status.textContent=result.message || rule;
+    if (waiting) timer=setTimeout(poll,1000);
+    if (result.state==='rebooting') {
+      button.disabled=true;
+      status.textContent='Rebooting… The app will disconnect briefly.';
+    }
+  }
+  async function poll() {
+    try { display(await send({action:'status'})); }
+    catch { status.textContent='Checking reboot status…'; timer=setTimeout(poll,2000); }
+  }
   button.onclick=async()=>{
-    let restarting=false;
+    clearTimeout(timer);
     button.disabled=true;
-    status.textContent=rule;
     try {
-      const {ticket}=await send({action:'review'});
-      if (!ticket || !window.confirm('Reboot this comma now? '+rule+' The app will disconnect briefly.')) return;
-      status.textContent='Checking cruise MAIN is off and controls are disengaged…';
-      const result=await send({confirm:ticket});
-      status.textContent=result.message || 'Reboot requested.';
-      if (result.state==='rebooting') {
-        restarting=true;
-        status.textContent='Rebooting… The app will reconnect when the device is ready.';
+      if (waiting) {
+        display(await send({action:'cancel'}));
         return;
       }
+      status.textContent=rule;
+      const {ticket}=await send({action:'review'});
+      if (!ticket || !window.confirm('Request a reboot? '+rule+' The app will disconnect briefly.')) return;
+      display(await send({confirm:ticket}));
     } catch (e) {
-      status.textContent=e instanceof TypeError?'Connection lost. Check the device before retrying.':e.message;
+      status.textContent=e instanceof TypeError?'Connection lost. Checking reboot status…':e.message;
+      if (waiting || e instanceof TypeError) timer=setTimeout(poll,1500);
     } finally {
-      if (restarting) setTimeout(()=>{button.disabled=false;status.textContent=rule;},30000);
-      else button.disabled=false;
+      if (!status.textContent.startsWith('Rebooting…')) button.disabled=false;
     }
   };
 })();

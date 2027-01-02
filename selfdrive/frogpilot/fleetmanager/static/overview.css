@@ -41,19 +41,20 @@
 .totals>div{font-size:14px;color:var(--muted)}
 .totals b{display:block;color:white;margin-top:6px;font-size:clamp(16px,2vw,24px)}
 .totals:empty{display:none}
-#switches h2{grid-column:1/-1;margin:16px 0 0;font-size:20px;color:#c6c9ff}
+#switches h2{grid-column:1/-1;margin:20px 2px 0;font-size:13px;font-weight:650;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
 #switches article.choice{flex-direction:column;align-items:stretch;justify-content:flex-start}
 #switches .choices{display:flex;gap:6px;margin-top:auto}
 #switches .choices button{flex:1;min-width:0;font-size:14px;padding:6px;overflow-wrap:anywhere}
-#switches .choices [aria-pressed=true]{background:linear-gradient(110deg,#78f4ed,#7adaff,#d1a9ff);color:#091325}
+#switches .choices{background:#0a1120;border-radius:16px;padding:4px;margin-top:6px}
+#switches .choices button{background:none}
+#switches .choices [aria-pressed=true]{background:var(--ice);color:#091325}
 #switches article{flex-wrap:wrap}
 #switches article>div:first-child{flex:1 1 140px}
 #switches article.choice>div:first-child{flex:auto}
 #switches .stepper{margin-left:auto}
-#switches .stepper b{text-align:center;min-width:62px}
-#switches article.choice{background:linear-gradient(120deg,#161537,#261944);border-color:#57437d}
-#controls .shortcuts{display:flex;gap:8px;overflow-x:auto;margin:14px 0}
-.shortcuts button{background:#1d2643;color:#b8ebff;border-radius:12px;padding:12px;white-space:nowrap;font-weight:600}
+#switches .stepper b{text-align:center;min-width:72px;font-size:17px}
+#controls .shortcuts{display:flex;gap:8px;overflow-x:auto;margin:12px 0 0;scrollbar-width:none}
+.shortcuts button{background:#1d2643;color:#b8ebff;border-radius:20px;padding:0 16px;min-height:44px;white-space:nowrap;font-weight:600}
 #saved{position:sticky;top:0;z-index:2;background:var(--bg);padding:8px 0}
 @media(max-width:710px){#library{grid-template-columns:minmax(0,1fr)}.totals{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.totals>div{padding:10px}#review{padding:10px}}
 #device-power{display:flex;align-items:center;gap:12px;margin:12px 0;color:var(--muted);font-size:14px}

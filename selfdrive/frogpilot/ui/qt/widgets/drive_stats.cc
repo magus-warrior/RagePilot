@@ -36,7 +36,7 @@ DriveStats::DriveStats(QWidget *parent) : QFrame(parent) {
   };
   addPeriod(1, tr("All time"), all);
   addPeriod(3, tr("Past week"), week);
-  addPeriod(5, QStringLiteral("RAGE PILOT"), frogPilot);
+  addPeriod(5, QStringLiteral("RagePilot"), frogPilot);
   layout->addLayout(table);
   layout->addStretch();
 
@@ -49,12 +49,12 @@ DriveStats::DriveStats(QWidget *parent) : QFrame(parent) {
   }
 
   setStyleSheet(R"(
-    DriveStats { background: #1b1731; border: 2px solid #443951; border-radius: 20px; }
-    QFrame#statsRule { background: #443951; }
-    QLabel[type="heading"] { font-size: 42px; font-weight: 600; color: #f4eaff; }
-    QLabel[type="period"] { font-size: 31px; color: #e3d9ef; }
+    DriveStats { background: #101a2b; border: 2px solid #27364c; border-radius: 20px; }
+    QFrame#statsRule { background: #27364c; }
+    QLabel[type="heading"] { font-size: 42px; font-weight: 600; color: #f0f7ff; }
+    QLabel[type="period"] { font-size: 31px; color: #d1dced; }
     QLabel[type="number"] { font-size: 41px; font-weight: 600; color: #f7f5ff; }
-    QLabel[type="unit"] { font-size: 27px; color: #c4b2da; }
+    QLabel[type="unit"] { font-size: 27px; color: #97afcc; }
   )");
 }
 

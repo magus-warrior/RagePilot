@@ -154,13 +154,21 @@ class ModelReboot:
         if not self.state['pending']:
           continue
         generation = self.generation
+        device = self.state['model'] is None
       try:
         if sm is None:
-          sm = messaging.SubMaster(['deviceState', *SERVICES], poll='frogpilotCarState')
+          sm = messaging.SubMaster(['deviceState', 'managerState', 'pandaStates', 'carState', *SERVICES], poll='frogpilotCarState')
+        if device:
+          from openpilot.common.params import Params
+          from openpilot.selfdrive.frogpilot.fleetmanager.device_reboot import ready as device_ready
+          shared = Params('/dev/shm/params')
         while True:
           sm.update(100)
           now = self.clock()
-          ready, message = disengagement_snapshot(sm, now, self.params)
+          if device:
+            ready, message = device_ready(sm, now, self.params, shared)
+          else:
+            ready, message = disengagement_snapshot(sm, now, self.params)
           if not self.step(generation, ready, message, now):
             break
           time.sleep(.04)

@@ -2,13 +2,14 @@
 
 #include <QHBoxLayout>
 #include <QMouseEvent>
+#include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
 #include "selfdrive/ui/qt/offroad/experimental_mode.h"
-#include "selfdrive/ui/qt/offroad/synthwave.h"
+#include "selfdrive/ui/qt/onroad/view_selector.h"
 #include "selfdrive/ui/qt/util.h"
 #include "selfdrive/ui/qt/widgets/prime.h"
 
@@ -134,45 +135,33 @@ namespace {
 class RagePilotTitle : public QWidget {
 public:
   explicit RagePilotTitle(QWidget *parent) : QWidget(parent) {
-    setFixedSize(830, 64);
-    setAccessibleName("RAGE PILOT by Abrasax Technologies");
+    setFixedSize(780, 74);
+    setAccessibleName("RagePilot by Abrasax Technologies");
+    QImageReader reader("../frogpilot/fleetmanager/static/abrasax.svg");
+    reader.setScaledSize({116, 61});
+    prism = QPixmap::fromImage(reader.read());
   }
 
-protected:
+private:
+  QPixmap prism;
+
   void paintEvent(QPaintEvent *) override {
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.save();
-    p.translate(0, 54);
-    p.shear(-.21, 0);
-    for (const char *color : {"#54f6ff", "#a672ff", "#ff459e"}) {
-      p.fillRect(0, -44, 10, 44, QColor(color));
-      p.translate(16, 0);
-    }
-    QFont title = InterFont(60, QFont::Black);
-    title.setLetterSpacing(QFont::AbsoluteSpacing, -2);
-    QPainterPath rage;
-    rage.setFillRule(Qt::WindingFill);
-    rage.addText(5, 0, title, "RAGE");
-    QLinearGradient fire(0, -44, 0, 0);
-    fire.setColorAt(0, QColor("#ffe998"));
-    fire.setColorAt(.46, QColor("#ff7a59"));
-    fire.setColorAt(1, QColor("#ff289c"));
-    p.fillPath(rage, fire);
-    QPainterPath pilot;
-    pilot.setFillRule(Qt::WindingFill);
-    pilot.addText(rage.boundingRect().right() + 12, 0, title, "PILOT");
-    QLinearGradient sky(0, -44, 0, 0);
-    sky.setColorAt(0., QColor("#ffffff"));
-    sky.setColorAt(.67, QColor("#63fbff"));
-    sky.setColorAt(1., QColor("#9587ff"));
-    p.fillPath(pilot, sky);
-    const int divider = qRound(p.transform().map(pilot.boundingRect().topRight()).x()) + 24;
-    p.restore();
-    p.fillRect(divider, 12, 2, 40, QColor("#544864"));
-    p.setFont(InterFont(29, QFont::Bold));
-    p.setPen(QColor("#f1e9ff"));
-    p.drawText(rect().adjusted(divider + 24, 0, 0, 0), Qt::AlignLeft | Qt::AlignVCenter, "Abrasax Technologies");
+    p.drawPixmap(0, 6, prism);
+    p.setPen(QColor("#f0f7ff"));
+    p.setFont(InterFont(53, QFont::ExtraBold));
+    p.drawText(138, 56, "RAGE");
+    const int x = 142 + p.fontMetrics().horizontalAdvance("RAGE");
+    p.setFont(InterFont(53));
+    p.setPen(QColor("#d1dced"));
+    p.drawText(x, 56, "PILOT");
+    const int end = x + p.fontMetrics().horizontalAdvance("PILOT");
+    p.fillRect(end + 28, 16, 2, 44, QColor("#30405a"));
+    QFont sub = InterFont(26, QFont::DemiBold);
+    sub.setLetterSpacing(QFont::AbsoluteSpacing, 7);
+    p.setFont(sub);
+    p.setPen(QColor("#a0b1cb"));
+    p.drawText(end + 60, 47, "ABRASAX");
   }
 };
 
@@ -184,15 +173,13 @@ public:
     });
   }
 
-protected:
+private:
+  QPixmap art;
+
   void showEvent(QShowEvent *event) override {
     QFrame::showEvent(event);
-    const auto path = Params().get("RainbowPath");
-    if (art.isNull() || path != lastPath) {
-      lastPath = path;
-      art = path == "1" ? sunsetBanner(road::Style::Rainbow) :
-            path == "2" ? sunsetBanner(road::Style::Rage) :
-            QPixmap::fromImage(QImage("../frogpilot/assets/toad_neon/rainbow-circuit.jpg"));
+    if (art.isNull()) {
+      art = loadPixmap("../frogpilot/assets/toad_neon/camry-night.png", {height() * 3, height()});
     }
   }
 
@@ -200,33 +187,18 @@ protected:
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     QPainterPath outline;
-    outline.addRoundedRect(rect(), 24, 24);
+    outline.addRoundedRect(rect().adjusted(1,1,-1,-1), 32, 32);
     p.setClipPath(outline);
-    p.fillRect(rect(), QColor("#0b091f"));
-    const int artWidth = art.isNull() ? width() : qRound(height() * art.width() / double(art.height()));
-    const int artLeft = width() - artWidth;
-    if (!art.isNull()) {
-      p.setRenderHint(QPainter::SmoothPixmapTransform);
-      p.drawPixmap(QRect(artLeft, 0, artWidth, height()), art);
-    }
-    QLinearGradient shade(qMax(0, artLeft), 0, qMax(0, artLeft) + artWidth * .36, 0);
-    shade.setColorAt(0, QColor(11, 9, 31));
-    shade.setColorAt(.55, QColor(11, 9, 31, 155));
-    shade.setColorAt(1, QColor(11, 9, 31, 0));
+    p.fillRect(rect(), QColor("#101e34"));
+    const int x = width() - art.width();
+    p.drawPixmap(x, 0, art);
+    QLinearGradient shade(x, 0, x + art.width() * .42, 0);
+    shade.setColorAt(0, QColor("#101e34"));
+    shade.setColorAt(1, QColor(16,30,52,0));
     p.fillRect(rect(), shade);
-    QLinearGradient spectrum(0, 0, width(), 0);
-    spectrum.setColorAt(0, QColor("#ff58b3"));
-    spectrum.setColorAt(.23, QColor("#ffae51"));
-    spectrum.setColorAt(.42, QColor("#e5f775"));
-    spectrum.setColorAt(.62, QColor("#48f5cf"));
-    spectrum.setColorAt(.82, QColor("#56a6ff"));
-    spectrum.setColorAt(1, QColor("#b676ff"));
-    p.fillRect(QRect(0, height() - 5, width(), 5), spectrum);
+    p.setPen(QPen(QColor("#293b56"), 2));
+    p.drawPath(outline);
   }
-
-private:
-  QPixmap art;
-  std::string lastPath;
 };
 }
 
@@ -266,9 +238,9 @@ OffroadHome::OffroadHome(QWidget* parent) : QFrame(parent) {
     dashboard->setContentsMargins(0, 0, 0, 0);
     dashboard->setSpacing(22);
     auto *banner = new DashboardBanner(home_widget);
-    banner->setFixedHeight(364);
+    banner->setFixedHeight(392);
     auto *hero = new QVBoxLayout(banner);
-    hero->setContentsMargins(44, 24, 44, 24);
+    hero->setContentsMargins(48, 32, 48, 34);
     hero->setSpacing(5);
     auto *modelLabel = new QLabel(tr("Driving model"), banner);
     modelLabel->setObjectName("modelCaption");
@@ -276,13 +248,13 @@ OffroadHome::OffroadHome(QWidget* parent) : QFrame(parent) {
     modelName = new ElidedLabel();
     modelName->setObjectName("modelDisplayName");
     modelName->setMinimumWidth(1);
-    modelName->setMaximumWidth(1040);
+    modelName->setMaximumWidth(940);
     hero->addWidget(modelName);
     vehicleName = new QLabel(banner);
     vehicleName->setObjectName("vehicleName");
     hero->addWidget(vehicleName);
     hero->addStretch();
-    gasBrake = new QPushButton(tr("Gas / Brake  →"), banner);
+    gasBrake = new QPushButton(tr("Gas / Brake"), banner);
     gasBrake->setObjectName("dashboardGasBrake");
     connect(gasBrake, &QPushButton::clicked, this, [this] { emit openSettings(4, "DrivingResponse"); });
     auto *driving = new QPushButton(tr("Driving controls"), banner);
@@ -320,7 +292,18 @@ OffroadHome::OffroadHome(QWidget* parent) : QFrame(parent) {
       left_widget->setCurrentIndex(2);
     });
 
-    home_layout->addWidget(left_widget, 6);
+    auto *leftColumn = new QVBoxLayout;
+    leftColumn->setSpacing(20);
+    leftColumn->addWidget(left_widget, 1);
+    auto *viewRow = new QHBoxLayout;
+    auto *viewTitle = new QLabel(tr("Drive view"));
+    viewTitle->setStyleSheet("font-size: 33px; font-weight: 600; color: #c9dbf4;");
+    viewRow->addWidget(viewTitle);
+    auto *views = new lcd::ViewSelector(home_widget);
+    views->setFixedSize(760, 104);
+    viewRow->addWidget(views);
+    leftColumn->addLayout(viewRow);
+    home_layout->addLayout(leftColumn, 6);
 
     // right: ExperimentalModeButton, SetupWidget
     QWidget* right_widget = new QWidget(this);
@@ -360,18 +343,18 @@ OffroadHome::OffroadHome(QWidget* parent) : QFrame(parent) {
     * {
       color: white;
     }
-    OffroadHome { background-color: #0c0a1a; }
-    QLabel#dashboardDate { font-size: 30px; color: #c4bbda; }
-    QLabel#modelCaption { font-size: 29px; color: #6af6ff; font-weight: 600; }
+    OffroadHome { background-color: #070b14; }
+    QLabel#dashboardDate { font-size: 30px; color: #a0b1cb; }
+    QLabel#modelCaption { font-size: 29px; color: #7aeaff; font-weight: 600; }
     QLabel#modelDisplayName { font-size: 70px; color: white; font-weight: 700; }
-    QLabel#vehicleName { font-size: 25px; color: #d4cde8; }
+    QLabel#vehicleName { font-size: 30px; color: #c4d4e9; }
     QPushButton#dashboardGasBrake, QPushButton#dashboardDriving {
-      padding: 14px 26px; min-height: 46px; border-radius: 14px; font-size: 32px; font-weight: 600;
+      padding: 14px 32px; min-height: 56px; border-radius: 20px; font-size: 32px; font-weight: 600;
     }
     QPushButton#dashboardGasBrake { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #85fff0, stop:1 #59d9ff);
       color: #130b28; border: 2px solid #9efaff; }
-    QPushButton#dashboardDriving { background: #2e1245; color: #ffefff; border: 2px solid #f261d4; }
-    QPushButton#dashboardGasBrake:pressed, QPushButton#dashboardDriving:pressed { color: #130c24; background: #d9b0ff; }
+    QPushButton#dashboardDriving { background: #1b304c; color: #edf6ff; border: 2px solid #385675; }
+    QPushButton#dashboardGasBrake:pressed, QPushButton#dashboardDriving:pressed { color: #130c24; background: #91c6ff; }
     OffroadHome > QPushButton { padding: 12px 24px; border-radius: 12px; font-size: 32px; font-weight: 600; }
   )");
 }

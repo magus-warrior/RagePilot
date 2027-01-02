@@ -47,7 +47,7 @@ def warm(mode='apex'):
 
 
 @pytest.mark.parametrize('key', ['steeringPressed', 'leftBlinker', 'rightBlinker', 'steerFaultTemporary', 'steerFaultPermanent',
-                                 'brakePressed', 'gasPressed', 'standstill', 'canValid', 'gearShifter', 'steeringTorqueEps'])
+                                 'brakePressed', 'standstill', 'canValid', 'gearShifter', 'steeringTorqueEps'])
 def test_invalid_vehicle_sample_resets(key):
   c, cs, sample = warm()
   setattr(cs, key, {'gearShifter': 'park', 'canValid': False, 'steeringTorqueEps': float('nan')}.get(key, True))
@@ -412,7 +412,7 @@ def test_final_publication_matches_smoothed_step_on_both_sides(sign):
   assert f.returned_can == sign*100 and f.latest[1] == sign*100/1500
 
 
-@pytest.mark.parametrize('bad', ['inactive', 'stale', 'gas', 'brake', 'fault', 'driver', 'wide', 'reset', 'unobserved'])
+@pytest.mark.parametrize('bad', ['inactive', 'stale', 'brake', 'fault', 'driver', 'wide', 'reset', 'unobserved'])
 def test_controller_forgets_the_group_immediately(bad):
   c, cs, _ = warm()
   l, f = c.lane, c.recovery.feedback
@@ -427,7 +427,7 @@ def test_controller_forgets_the_group_immediately(bad):
   else:
     f.latest = (now-.01, 100/1500)
     f.checked_at, f.output_time = now, now-.004
-    cs.gasPressed, cs.brakePressed = bad == 'gas', bad == 'brake'
+    cs.brakePressed = bad == 'brake'
     cs.steeringPressed, cs.steerFaultPermanent = bad == 'driver', bad == 'fault'
     if bad == 'wide':
       c.recovery.wide.selected = 1
@@ -557,6 +557,9 @@ def test_controls_runs_one_cycle_per_return_and_clears_motion(monkeypatch, sign,
       json.dumps(c.starpilot_path_recovery.status, allow_nan=False)
   if stop == 'steady':
     assert not observed and not c.LaC.motion and c.camry_lane.active
+  elif stop == 'gas' and mode == 'apex':
+    # Apex steers through an accelerator press without losing its state.
+    assert observed[-1] >= 90 and c.camry_lane.active and c.LaC.response.history
   else:
     assert observed and observed[-1] == 89
     assert not c.camry_lane.active and not c.LaC.response.history and not c.LaC.nearby.changes

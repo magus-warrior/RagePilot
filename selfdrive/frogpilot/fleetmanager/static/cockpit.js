@@ -42,7 +42,7 @@
   const canStage=(state,h)=>state?.staging && h?.cruise_off && h?.fresh;
   const canSelectMode=(state,h)=>state?.steering_preference && h?.fresh && h.onroad===true;
   const canSave=(state,h)=>state?.writable && h?.fresh && h.onroad===false;
-  const queuedNote='Queued for offroad for up to 10 minutes. Rebooting first cancels.';
+  const queuedNote='Saved for when you disengage. Nothing else to tap.';
   $('controls-display').onclick=()=>$('road-options').click();
   $('controls-model').onclick=()=>$('model-tile').click();
   $('controls-max').onclick=$('road-max').onclick=$('cruise-tile').onclick=()=>window.openCruise(metric()?'km/h':'mph');
@@ -113,8 +113,9 @@
       if (remaining<=0) return stale();
       apexExpiry=setTimeout(stale,Math.ceil(remaining));
       const acquiring=Number.isFinite(d.apex_weight) && d.apex_weight<1;
-      return acquiring?show('acquiring','Apex '+Math.floor(d.apex_weight*100)+'%'):show('active','Apex active');
+      return acquiring?show('acquiring','Apex '+Math.floor(d.apex_weight*100)+'%'):show('active',d.apex_side?'Apex · '+d.apex_side+' line':'Apex active');
     }
+    if (d.steering_source==='model') return show('off','Model steering');
     const name=['pulse','solo'].includes(d.mode)?d.mode[0].toUpperCase()+d.mode.slice(1):'Lateral';
     show('off',name+' active');
   }
@@ -143,8 +144,8 @@
     set('record',!ok?'No live data':h.screenless && !h.manager?'Recorder off':h.error?'Recorder error':h.recording?'Recording':h.recording_enabled?'Recorder ready':'Recording off');
     set('assist',!ok?'Waiting for fresh device readings.':h.observer?(h.stopped?.length?'Stopped · '+h.stopped.join(', '):h.alert || (h.started?'Passive · Manual driving':'Passive · Ignition monitor')):h.screenless && !h.manager?'AGNOS '+h.agnos+' · Screenless · Vehicle controls off':(h.onroad?'Onroad':'Offroad')+' · '+modelName(h.model)+' · '+(h.samples||0)+' samples · Last minute');
     graph(ok?h:null);
-    if (settings) set('lock',canSave(settings,h)?'Offroad · editable':canSelectMode(settings,h)?'Steering preference':canStage(settings,h)?'Cruise off · next start':'Read only');
-    for (const b of $('switches').querySelectorAll('button')) b.disabled=writing || !(canSave(settings,h) || (canSelectMode(settings,h) && b.dataset.key==='steering_mode') || (canStage(settings,h) && b.dataset.key==='speed_limit_controller'));
+    if (settings) set('lock',settings.live?'':canSave(settings,h)?'Offroad · editable':canSelectMode(settings,h)?'Steering preference':canStage(settings,h)?'Cruise off · next start':'Read only');
+    for (const b of $('switches').querySelectorAll('button')) b.disabled=settings?.live?false:writing || !(canSave(settings,h) || (canSelectMode(settings,h) && b.dataset.key==='steering_mode') || (canStage(settings,h) && b.dataset.key==='speed_limit_controller'));
   }
   async function read(path, options={}) {
     const timeout = new AbortController(), handle=setTimeout(()=>timeout.abort(),3500);
@@ -549,7 +550,7 @@
     settings=result;
     if (same) return;
     if (stats) devicePanel.totals('settings-totals',stats,last,metric());
-    set('saved',settings.notice || (settings.queued?.speed_limit_controller!==undefined?queuedNote:settings.staging?
+    set('saved',settings.notice || (settings.live?(Object.keys(settings.queued || {}).length?queuedNote:'Changes save as you tap.'):settings.queued?.speed_limit_controller!==undefined?queuedNote:settings.staging?
       'Cruise MAIN is off. Queue Speed Limit Controller for offroad.':settings.writable?
       'Saved device settings · Refreshing every second':canSelectMode(settings,last)?'Choose steering mode now. It applies with MAIN off and controls inactive.':'Read only · Edit offroad.'));
     devicePanel.paint(settings);
@@ -581,8 +582,10 @@
       if (token!==generation && !writing) refreshView();
     }
   }
+  let nextSave;
   async function save(key,value,name) {
-    if (writing || !(canSave(settings,last) || (key==='steering_mode' && canSelectMode(settings,last)) || (key==='speed_limit_controller' && canStage(settings,last)))) return;
+    if (writing) {nextSave=[key,value,name];return;}
+    if (!(settings?.live || canSave(settings,last) || (key==='steering_mode' && canSelectMode(settings,last)) || (key==='speed_limit_controller' && canStage(settings,last)))) return;
     const token=++generation;
     writing=true;
     render(last);
@@ -598,7 +601,13 @@
         settings=null;
         set('lock','Read only');
       }
-    } finally {writing=false;render(last);}
+    } finally {
+      writing=false;
+      render(last);
+      const next=nextSave;
+      nextSave=null;
+      if (next && settings) save(...next);
+    }
   }
   $('controls-drives').onclick=()=>{location.hash='trips';};
   if ($('secure-drives')) $('secure-drives').href='https://'+address+':8443/#trips';

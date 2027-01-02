@@ -90,18 +90,23 @@
   const reason={geometry:'Geometry',width:'Width',changing_width:'Width shift',confirming:'Acquiring',
     low_speed_confirming:'Checking lanes',low_speed_confidence:'Low signal',low_speed_turn:'Turn',
     width_confirming:'Checking width',confirming_width:'Checking width',pending_step:'Steering feedback',sustained_limit:'Steering limit',
-    confidence:'Low signal',path_bias:'Path bias',excluded:'Paused'};
+    confidence:'Low signal',path_bias:'Path bias',excluded:'Paused',
+    faint_lines:'Faint lines',no_room:'Tight lane',ambiguous_width:'Checking width',both_diverge:'Lanes split',
+    off_lane:'Off center',turn:'Turn',bend:'Bend',disagreement:'Path differs',lane_step_miss:'Steering feedback',
+    feedback:'Steering feedback',invalid_geometry:'Geometry',line_lost:'Line lost'};
   const laneSource=document.createElement('span');
   laneSource.id='lane-source';
   $('hud-offset').after(laneSource);
   const sourceLabels={active:'◆ APEX',acquiring:'APEX acquiring',stale:'Status stale'};
   function updateSource(d=last) {
     const status=!demo && sourceLabels[scene.dataset.apex];
-    if (status) return text('lane-source',status);
+    if (status) return text('lane-source',scene.dataset.apex==='active' && d?.apex_side?'◆ APEX '+d.apex_side[0].toUpperCase():status);
     if (d?.lateral!==true) return text('lane-source',d?.lateral===false?'Manual':'Unavailable');
     const weak=['left','right'].filter(k=>grade(d[k],d.lane_floor)==='weak');
-    const fallback=weak.length===2?'Weak lanes':weak.length?(weak[0]==='left'?'Weak L':'Weak R'):reason[d.lane_reason];
-    text('lane-source',d.mode==='apex' && fallback || 'Lateral');
+    const seen=weak.length===2?'Weak lanes':weak.length?(weak[0]==='left'?'Weak L':'Weak R'):null;
+    // One weak line does not stop Apex. Prefer the reason it reported.
+    const fallback=reason[d.lane_reason] || seen;
+    text('lane-source',d.mode==='apex' && fallback || (d.steering_source==='model'?'Model':'Lateral'));
   }
   function display(d) {
     const [label,edge,ink]=mode(d);

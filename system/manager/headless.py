@@ -57,7 +57,13 @@ def configure(app, parked, status=None, phone=None):
   def authorized():
     return request.environ.get('ragepilot.network_access') is True or phone.paired(request.cookies.get(COOKIE))
 
-  register_preview(app, parked, onroad_camera)
+  def apex_access():
+    if not request.environ.get('ragepilot.wifi') or request.environ.get('ragepilot.network_access') is True:
+      return lambda: True
+    token = request.cookies.get(COOKIE)
+    return lambda: bool(phone and phone.paired(token))
+
+  register_preview(app, parked, onroad_camera, apex_access)
   if phone:
     from openpilot.selfdrive.frogpilot.window_control.voice import register as register_windows
     register_windows(app, authorized)
@@ -70,6 +76,10 @@ def configure(app, parked, status=None, phone=None):
 
   @app.before_request
   def check_request():
+    if request.endpoint == 'clock' and request.method == 'HEAD':
+      if not request.environ.get('ragepilot.wifi') and request.host.partition(':')[0] not in ('127.0.0.1', 'localhost'):
+        return jsonify(error='Local only.'), 403
+      return None
     if request.environ.get('ragepilot.wifi'):
       if request.endpoint == 'cockpit_navigation':
         return None  # The endpoint validates access and origin on every write.
@@ -110,7 +120,7 @@ def configure(app, parked, status=None, phone=None):
         # In optional pairing mode a remembered phone still has read-only settings.
         if not access and request.method == 'GET' and request.path in (MODELS, CONTROLS) and phone.recognized(request.remote_addr):
           data = phone.handle(request.path).get_json()
-          data.update(recognized=True, writable=False, staging=False, model_reboot=False,
+          data.update(recognized=True, writable=False, live=False, staging=False, model_reboot=False,
                       notice='Recognized phone · Open your paired browser to make changes.')
           return jsonify(data)
         if not access or request.path == '/ragepilot/phone':
@@ -236,8 +246,12 @@ def main():
     quiet = (fresh('carState', .35) and fresh('carControl', .35) and fresh('controlsState', .35) and cs.canValid and
              cs._has('cruiseState') and not cs.cruiseState.enabled and not cs.cruiseState.available and
              not (cc.enabled or cc.latActive or cc.longActive or controls.enabled))
+    # A cancel is enough here. Always-On Lateral may keep steering with cruise disengaged.
+    disengaged = (fresh('carState', .35) and fresh('carControl', .35) and fresh('controlsState', .35) and cs.canValid and
+                  cs._has('cruiseState') and not cs.cruiseState.enabled and
+                  not (cc.enabled or cc.longActive or controls.enabled))
     targets = cruise_readback(cs, cc, controls, fresh('carState', .25) and fresh('carControl', .25) and fresh('controlsState', .25))
-    latest.update(cruise_targets=targets, quiet=quiet, missing=missing, ignition=ignition, started=device, checked=now, alert=alert,
+    latest.update(cruise_targets=targets, quiet=quiet, disengaged=disengaged, steering=bool(cc.latActive), missing=missing, ignition=ignition, started=device, checked=now, alert=alert,
                   sound=controls.alertSound.raw if fresh("controlsState", .35) else 0,
                   manager=fresh("managerState", 2), encoding=encoding)
 
@@ -246,6 +260,10 @@ def main():
   def cruise_off():
     return (latest.get('manager') is True and latest.get('quiet') is True and latest.get('started') is True and
             latest.get('ignition') is True and 0 <= time.monotonic() - latest['checked'] < .4)
+
+  def idle():
+    ready = latest.get('disengaged') is True and 0 <= time.monotonic() - latest['checked'] < .4
+    return ready, ready and latest['steering'] is False
 
   def status():
     return dict(observer=os.getenv("RAGEPILOT_OBSERVER") == "1", cruise_off=cruise_off(), camera=camera_ready(latest, time.monotonic()), stopped=latest.get("missing", []), ignition=latest.get("ignition"), started=latest.get("started"),
@@ -264,7 +282,7 @@ def main():
 
   if not observing:
     check()
-  phone = PhoneSettings(fleet, parked, cruise_off) if observing else None
+  phone = PhoneSettings(fleet, parked, cruise_off, idle=idle) if observing else None
   configure(app, parked, status if observing else None, phone)
   diagnostics = managed_processes["toad_diagnostics"]
   diagnostics.prepare()

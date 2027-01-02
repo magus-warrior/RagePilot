@@ -259,6 +259,117 @@ static void checkDriveIcons() {
 class HudPreview : public AnnotatedCameraWidget {
 public:
   HudPreview() : AnnotatedCameraWidget(VISION_STREAM_ROAD) {}
+  void checkLayouts(UIState &s, const lcd::RoadScene &roadScene) {
+    using lcd::View;
+    using lcd::layoutFor;
+    const auto camera = QImage(qEnvironmentVariable("TOADPILOT_PREVIEW_FRAME"));
+    resize(2100, 1020);
+    updateState(0,s);
+    check(!viewSelector->isHidden() && viewSelector->choice() == View::Inset, "Default to picture in picture");
+    const auto dock = viewSelector->geometry();
+    const auto inset = layoutFor(size(), View::Inset, true);
+    const auto split = layoutFor(size(), View::Split, true);
+    check(rect().contains(inset.scene) && !inset.scene.intersects(dock) && inset.scene.left() > width()/2, "Keep inset clear of the center and dock");
+    check(split.scene == QRect(1050,0,1050,1020) && split.cameraShift == -525, "Equal side-by-side panes");
+    check(layoutFor({980,1020}, View::Model, true).view == View::Camera, "Return to camera in narrow panes");
+    check(layoutFor(size(), View::Split, false).cameraShift == 0, "Unmatched frames must restore the whole camera");
+    check(driveLayout(false).scene.isEmpty(), "No 3D when the model is missing");
+    updateState(231,s);
+    check(viewSelector->isHidden() && driveLayout(true).view == View::Camera, "Reserve all the available space for alerts");
+    s.scene.map_open = true;
+    updateState(0,s);
+    check(viewSelector->isHidden() && driveLayout(true).scene.isEmpty(), "Map takes priority");
+    s.scene.map_open = false;
+    s.scene.camera_view = 1;
+    updateState(0,s);
+    check(viewSelector->isHidden() && driveLayout(true).scene.isEmpty(), "Driver stream stays independent");
+    s.scene.camera_view = 0;
+    s.scene.use_stock_colors = true;
+    s.scene.turn_signal_right = false;
+    updateState(0,s);
+
+    const auto buttons = viewSelector->findChildren<QAbstractButton *>();
+    check(buttons.size() == 4, "Four touch choices");
+    const QString preview = QCoreApplication::applicationDirPath() + "/../.native-preview/";
+    check(QDir().mkpath(preview), "Native view preview directory");
+    const auto before = Params().get("RagePilotSteeringMode");
+    for (auto mode : lcd::views) {
+      QTest::mouseClick(buttons[int(mode)], Qt::LeftButton);
+      lcd::ViewSelector parked(nullptr);
+      check(parked.choice() == mode && driveLayout(true).view == mode, "Parked and driving screens must agree after a tap");
+      display = layoutFor(size(), View::Camera, true);
+      updateFrameMat();
+      auto center = s.car_space_transform.map(QPointF(0,0));
+      float translation = frame_mat.v[3];
+      display = driveLayout(true);
+      updateFrameMat();
+      check(std::abs((frame_mat.v[3]-translation)*width()/2-display.cameraShift) < .01 &&
+            s.car_space_transform.map(QPointF(0,0)) == center + QPointF(display.cameraShift,0),
+            "The same translation must reach the GL camera and the calibrated overlays");
+
+      QImage frame(size(), QImage::Format_RGB32);
+      const QColor background("#617791");
+      frame.fill(background);
+      QPainter p(&frame);
+      p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform | QPainter::TextAntialiasing);
+      p.setPen(Qt::NoPen);
+      if (!camera.isNull()) {
+        const auto crop = size().scaled(camera.size(), Qt::KeepAspectRatio);
+        QRect source(QPoint(), crop);
+        source.moveCenter(camera.rect().center());
+        p.drawImage(rect().translated(display.cameraShift,0), camera, source);
+      }
+      // Simulated camera-space markings for the illustrative highway photograph.
+      auto stripe = [](double side, double half) {
+        auto at = [](double v, double y) { return QPointF(1040+v*(y-526)*.79,y); };
+        return QPolygonF({at(side+half,575),at(side+half,1020),at(side-half,1020),at(side-half,575)});
+      };
+      s.scene.track_vertices = stripe(0,.88);
+      s.scene.track_edge_vertices = stripe(0,.93);
+      for (int i = 0; i < 4; ++i) {
+        s.scene.lane_line_vertices[i] = stripe((i-1.5)*3.65,.037);
+        s.scene.lane_line_probs[i] = roadScene.lanes[i].strength;
+      }
+      p.save();
+      p.translate(display.cameraShift,0);
+      drawLaneLines(p,&s,19.);
+      p.restore();
+      const auto reference = frame.pixel(120,452);
+      lcd::drawScene(p, display, roadScene);
+      check((mode == View::Model) == (reference != frame.pixel(120,452)), "Only the full model covers the left camera");
+      if (mode != View::Camera) {
+        const QRect area = display.scene;
+        // Both rear lights must be visible and fully inside the lower pane.
+        for (int side : {-1,1}) {
+          int lit = 0;
+          for (int y = area.top()+area.height()*57/100; y < area.bottom(); ++y) {
+            for (int dx = 6; dx < area.width()/4; ++dx) {
+              const QColor pixel = frame.pixelColor(area.center().x()+side*dx, y);
+              if (pixel.red() > 210 && pixel.green() < 130 && pixel.blue() < 165) ++lit;
+            }
+          }
+          check(lit > 12, "Each 3D view includes both rear lamps");
+        }
+      }
+      drawHud(p);
+      auto *sign = findChild<QPushButton *>("speedLimitControllerButton");
+      if (!sign->isHidden()) sign->render(&p,sign->pos(),QRegion(),QWidget::DrawChildren);
+      viewSelector->render(&p,viewSelector->pos(),QRegion(),QWidget::DrawChildren);
+      p.drawPixmap(30,868,drive_status::icons(drive_status::Lane::Standby,drive_status::Speed::Lead,188,{},false,"PM2"));
+      p.end();
+      QImage lcdFrame(2160,1080,QImage::Format_RGB32);
+      lcdFrame.fill(bg_colors[STATUS_ENGAGED].rgb());
+      QPainter screen(&lcdFrame);
+      screen.drawImage(30,30,frame);
+      screen.end();
+      check(lcdFrame.save(preview+QString(lcd::name(mode)).toLower()+".jpg",nullptr,93), "Save native drive view");
+    }
+    check(before == Params().get("RagePilotSteeringMode"), "Display taps leave steering untouched");
+    lcd::Travel travel;
+    check(travel.advance(1,20) == 0 && std::abs(travel.advance(1.1,20)-2) < .001 &&
+          std::abs(travel.advance(3,20)-2) < .001, "Skip motion across pauses");
+  }
+
   QImage renderHud(const UIState &s, int alertHeight = 0, const QImage &road = {}) {
     updateState(alertHeight, s);
     QImage frame(size(), QImage::Format_RGB32);
@@ -376,6 +487,65 @@ static void checkOnroadAppearance() {
   check(alerts.alertHeight() == 0, "Return icons to lower position immediately after alert clears");
   scene.hide_alerts = scene.road_name_ui = false;
   heightFor(Size::NONE, Status::NORMAL);
+  // Use the native readers and the same time base as the onroad renderer.
+  MessageBuilder modelMsg, radarMsg, commandMsg;
+  auto modelEvent = modelMsg.initEvent(), radarEvent = radarMsg.initEvent(), commandEvent = commandMsg.initEvent();
+  auto model = modelEvent.initModelV2();
+  auto fill = [](cereal::XYZTData::Builder line, float lateral) {
+    auto x = line.initX(33), y = line.initY(33);
+    line.initZ(33);
+    for (int i = 0; i < 33; ++i) {
+      x.set(i, i*3.);
+      y.set(i, lateral + .0007*i*i);
+    }
+  };
+  fill(model.initPosition(),0);
+  auto lanes = model.initLaneLines(6), edges = model.initRoadEdges(2);
+  auto probs = model.initLaneLineProbs(4), stds = model.initRoadEdgeStds(2);
+  for (int i = 0; i < 4; ++i) {
+    fill(lanes[i], (i-1.5)*3.65);
+    probs.set(i, i == 1 || i == 2 ? .98 : .80);
+  }
+  for (int i = 0; i < 2; ++i) {
+    fill(edges[i], i ? 6.6 : -6.6);
+    stds.set(i,.1);
+  }
+  QPolygonF unused(QVector<QPointF>{{1,2},{3,4}});
+  update_line_data(s, lanes[4], .03, 0, &unused, 32, false);
+  check(unused.isEmpty(), "Empty adjacent paths must clear the old geometry");
+
+  auto radar = radarEvent.initRadarState();
+  auto lead = radar.initLeadOne(), leftLead = radar.initLeadLeft(), duplicate = radar.initLeadRight();
+  lead.setStatus(true); lead.setDRel(31);
+  leftLead.setStatus(true); leftLead.setDRel(12); leftLead.setYRel(3.6);
+  duplicate.setStatus(true); duplicate.setDRel(31);
+  commandEvent.initCarControl().setLatActive(true);
+  carEvent.getCarState().setCanValid(true);
+  const uint64_t now = nanos_since_boot();
+  for (auto builder : {modelEvent,carEvent,radarEvent,commandEvent,controlsEvent}) builder.setLogMonoTime(now);
+  s->sm->update_msgs(now,{{"modelV2",modelEvent},{"radarState",radarEvent},{"carControl",commandEvent},
+                          {"carState",carEvent},{"controlsState",controlsEvent},{"frogpilotPlan",planEvent}});
+  scene.speed_limit = 50. / MS_TO_MPH;
+  scene.started_frame = 0;
+  scene.lead_metrics = true;
+  auto read = [&](uint64_t stamp) { return lcd::readScene(*s,road::Guide::Normal,stamp); };
+  auto sample = read(now);
+  check(sample && sample->path.size() == 33 && sample->lateral && sample->lanes[1].points.first().y() < 0,
+        "Use live car state and measured road geometry");
+  check(sample->traffic.size() == 2 && sample->traffic[0].lead && sample->traffic[1].right < 0, "Keep radar side and remove duplicate leads");
+  check(!read(now+250000001) && !read(now-1), "Reject stale and future samples");
+  radarEvent.setLogMonoTime(now-300000000);
+  check(read(now) && read(now)->traffic.isEmpty(), "Stale radar drops traffic independently");
+  carEvent.getCarState().setCanValid(false);
+  check(!read(now), "Invalid CAN falls back to the camera");
+  carEvent.getCarState().setCanValid(true);
+  probs.set(0,.04f);
+  check(read(now)->lanes[0].points.isEmpty(), "No invented low-confidence lane");
+  model.getPosition().getY().set(4, NAN);
+  check(!read(now), "Non-finite model points drop the scene");
+  model.getPosition().getY().set(4, 0.f);
+  hud.checkLayouts(*s,*sample);
+
   check(QDir::setCurrent(savedCwd) && QDir().mkpath("../.native-preview") && screen.save("../.native-preview/onroad-hud.jpg", nullptr, 88),
         "Save driving HUD preview");
 }
@@ -654,5 +824,5 @@ int main(int argc, char **argv) {
   check(!curveSpeedLimited(255, true, 15, true, 15), "Unset cruise must not show");
   check(!curveSpeedLimited(78, true, 78 / 3.6f - .1f, false, 0), "Rounding noise must not show");
   checkOnroadAppearance();
-  std::cout << "Driving HUD, turn and blind-spot arrows, sidebar bookmark, sign glow and taps, camera and autocomplete passed\n";
+  std::cout << "Native four-view layouts, 3D inputs and fallback, driving HUD, turn and blind-spot arrows, sidebar bookmark, sign glow and taps, camera and autocomplete passed\n";
 }

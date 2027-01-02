@@ -94,6 +94,8 @@ void update_line_data(const UIState *s, const cereal::XYZTData::Reader &line,
   const auto line_x = line.getX(), line_y = line.getY(), line_z = line.getZ();
   QPointF left, right;
   pvd->clear();
+  // The model can leave both adjacent lane paths empty.
+  max_idx = std::min(max_idx, int(std::min({line_x.size(), line_y.size(), line_z.size()})) - 1);
   for (int i = 0; i <= max_idx; i++) {
     // highly negative x positions  are drawn above the frame and cause flickering, clip to zy plane of camera
     if (line_x[i] < 0) continue;
@@ -163,7 +165,7 @@ void update_model(UIState *s,
     if (lead_count > 0) {
       auto lead_one = model.getLeadsV3()[0];
 
-      if (lead_one.getProb() > scene.lead_detection_probability) {
+      if (lead_one.getProb() > scene.lead_detection_probability && lead_one.getX().size()) {
         const float lead_d = lead_one.getX()[0] * 2.;
         max_distance = std::clamp((float)(lead_d - fmin(lead_d * 0.35, 10.)), 0.0f, max_distance);
       }

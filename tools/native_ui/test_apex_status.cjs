@@ -71,15 +71,23 @@ async function testDrive(check) {
     assert.deepEqual(status(),['Lateral active','Checking width','off']);
     advance(680);
     assert.deepEqual(status(),['Lateral active','Checking width','off']);
+    // The reported reason wins over a single weak line.
+    const model={...tracking,apex_active:false,apex_age_s:null,steering_source:'model',right:.2};
+    await reply({...model,lane_reason:'no_room'});
+    assert.deepEqual(status(),['Model steering','Tight lane','off']);
+    advance(860);
+    await reply({...tracking,apex_side:'left',steering_source:'apex',right:.2});
+    assert.deepEqual(status(),['Apex · left line','◆ APEX L','active']);
+    advance(1040);
     await reply({lateral:false});
     assert.deepEqual(status(),['Manual steering','Manual','off']);
-    advance(860);
+    advance(1220);
     await reply({lateral:null});
     assert.deepEqual(status(),['Steering unavailable','Unavailable','off']);
-    advance(1040);
+    advance(1400);
     await reply({...tracking,apex_age_s:null});
     assert.deepEqual(status(),['Steering status stale','Status stale','stale']);
-    advance(1890);
+    advance(2250);
     assert.deepEqual(status(),['No live data','Unavailable','off']);
   });
   for (const latency of [120,150]) {

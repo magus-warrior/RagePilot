@@ -1,24 +1,20 @@
 'use strict';
 (() => {
   const el=id=>document.getElementById('max-'+id);
-  const dialog=el('dialog'), speed=el('speed'), submit=el('set');
+  const dialog=el('dialog');
   let session=0, timer, unit, proposed;
   const message=text=>{el('state').textContent=text;};
   function show(...ids) {
-    if (ids.length && !ids.includes('manual') && !ids.includes('secure') && !ids.includes('back')) ids.push('back');
     for (const child of dialog.querySelector('.actions').children) child.hidden=!ids.includes(child.id.slice(4));
   }
-  function presets(values, choose) {
+  function presets(values, current, choose) {
     const group=el('presets');
     group.replaceChildren();
     for (const n of values) {
       const b=document.createElement('button');
       b.textContent=n+' '+unit;
-      b.setAttribute('aria-pressed',String(n===proposed));
-      b.onclick=()=>{
-        for (const other of group.children) other.setAttribute('aria-pressed',String(other===b));
-        choose(n);
-      };
+      b.setAttribute('aria-pressed',String(n===current));
+      b.onclick=()=>choose(n);
       group.append(b);
     }
   }
@@ -33,8 +29,7 @@
     actions.append(button);
     return button;
   }
-  action('manual','Set cruise',()=>{proposed=null;run({action:'choices'});});
-  action('back','Back',menu);
+  action('back','Back',()=>{proposed=null;menu();});
   const controller=action('controller','Speed Limit Controller',()=>controllerState());
   async function controllerState(change) {
     const id=++session;
@@ -51,12 +46,12 @@
       const saved=state.values.speed_limit_controller, queued=state.queued?.speed_limit_controller;
       if (typeof saved!=='boolean') throw Error('Preference unavailable.');
       const next=!(queued??saved);
-      const writable=state.writable || state.staging;
+      const writable=state.live || state.writable || state.staging;
       const status='Speed Limit Controller is saved '+(saved?'on':'off')+'. ';
-      message(status+(queued!==undefined?'Queued '+(queued?'on':'off')+' for offroad for up to 10 minutes.':
+      message(status+(queued!==undefined?'Turns '+(queued?'on':'off')+' when you cancel cruise.':state.live?'Uses saved speed offsets.':
         writable?(state.writable?'Uses saved speed offsets.':'Changes queue for offroad for up to 10 minutes.'):
         state.notice || 'Change this setting offroad'+(screenless?' or queue it with cruise MAIN off.':'.')));
-      controller.textContent=queued!==undefined?'Cancel queued change':(state.writable?'Turn ':'Queue ')+(next?'on':'off')+' Speed Limit Controller';
+      controller.textContent=queued!==undefined?'Cancel waiting change':(state.live || state.writable?'Turn ':'Queue ')+(next?'on':'off')+' Speed Limit Controller';
       controller.onclick=()=>{if (id===session && dialog.open && !document.hidden) controllerState(next);};
       show(...(writable?['controller']:[]),'back');
     } catch(e) {
@@ -66,13 +61,9 @@
     }
   }
   function menu() {
-    session++;
-    clearTimeout(timer);
-    proposed=null;
     controller.textContent='Speed Limit Controller';
     controller.onclick=()=>controllerState();
-    message('Choose a speed option.');
-    show('controller','manual');
+    run({action:'choices'});
   }
   async function send(body) {
     const response=await fetch('/ragepilot/cruise',{method:'POST',cache:'no-store',redirect:'error',
@@ -81,11 +72,13 @@
     if (!response.ok) throw Error(data.error);
     return data;
   }
-  async function run(body) {
-    const id=++session, started=performance.now();
+  let offer;
+  // A quiet refresh leaves the speeds on screen and tappable.
+  async function run(body,quiet=false) {
+    const id=quiet?session:++session, started=performance.now();
     clearTimeout(timer);
-    show();
-    if (!body.token) message(body.ticket?'Checking MAX…':'Checking device…');
+    if (!quiet) { offer=null; show(); }
+    if (!body.token && !quiet) message(body.ticket?'Setting '+body.speed+' '+body.unit+'…':'Checking device…');
     let data;
     try {data=await send(body);}
     catch (e) {
@@ -103,39 +96,54 @@
       show('pair');
     } else if (data.applied) {
       message('MAX set to '+body.speed+' '+body.unit+'.');
-      show('refresh');
+      timer=setTimeout(()=>{if (id===session) dialog.close();},900);
     } else if (!data.available) {
-      message('Paired. Speed selection requires active Camry cruise and steady driving data.');
-      show('refresh',screenless?'back':'forget');
+      message('Engage cruise and hold a steady speed to change MAX here.');
+      show('refresh','controller',...(screenless?[]:['forget']));
     } else {
       const factor=unit==='mph'?1.609344:1;
       const current=Math.round(data.current/factor);
-      speed.replaceChildren(new Option('Choose speed',''));
-      for (let n=1;n<=145;n++) {
-        const kph=Math.round(n*factor*10)/10;
-        if (n!==current && kph>=data.low && kph<=data.high) speed.add(new Option(n+' '+unit,n));
+      const options=choices(data,unit), key=options.join()+'/'+current;
+      message((proposed && proposed!==current && !options.includes(proposed)?proposed+' '+unit+' is out of reach. MAX moves up to '+
+        (unit==='mph'?'5 mph':'8 km/h')+' at a time, within the posted limit. ':'')+'MAX is '+current+' '+unit+'. Tap a speed to set it.');
+      if (offer?.key===key) Object.assign(offer,{ticket:data.ticket,started});
+      else {
+        const shown=offer={key,ticket:data.ticket,started};
+        presets(options,current,n=>{
+          if (document.hidden || session!==id) return;
+          if (n===current) return dialog.close();
+          if (performance.now()-shown.started>=8000) return run({action:'choices'});
+          run({ticket:shown.ticket,speed:n,unit});
+        });
       }
-      speed.value=String(proposed || '');
-      speed.onchange=()=>{
-        submit.disabled=!speed.value;
-        submit.textContent=speed.value?'Set '+speed.value+' '+unit:'Set MAX';
-      };
-      speed.onchange();
-      message('Current MAX · '+current+' '+unit+'. '+(proposed && !speed.value?'Requested speed outside available choices. ':'')+'Confirm within eight seconds.');
-      const options=Array.from(speed.options).slice(1).map(o=>Number(o.value));
-      const quick=options.filter(n=>n%5===0 || Math.abs(current-n)===1);
-      presets(quick.length?quick:options,n=>{speed.value=String(n);speed.onchange();});
-      show('presets','speed','set',screenless?'back':'forget');
-      const expire=()=>{show('refresh');message('Selection expired. Refresh for current choices.');};
-      const remaining=8000-(performance.now()-started);
-      if (remaining<=0) return expire();
-      timer=setTimeout(expire,remaining);
-      submit.onclick=()=>{
-        if (!speed.value || document.hidden || session!==id || performance.now()-started>=8000) return expire();
-        run({ticket:data.ticket,speed:Number(speed.value),unit});
-      };
+      show('presets','controller',...(screenless?[]:['forget']));
+      // Tickets last eight seconds. Keep the open choices current.
+      timer=setTimeout(()=>run({action:'choices'},true),Math.max(0,6500-(performance.now()-started)));
     }
   }
+  function choices(data,units) {
+    const factor=units==='mph'?1.609344:1, current=Math.round(data.current/factor), values=[];
+    for (let n=1;n<=145;n++) {
+      const kph=Math.round(n*factor*10)/10;
+      if (n===current || (kph>=data.low && kph<=data.high)) values.push(n);
+    }
+    return values;
+  }
+  // A complete spoken or typed speed. The device allows one 5 mph step at a
+  // time, never above the posted limit. Returns null when a choice is needed.
+  window.setCruise=async(units,value,live)=>{
+    const started=performance.now();
+    let data;
+    try { data=await send({action:'choices'}); } catch { return null; }
+    if (!live()) return '';
+    if (!data.paired || !data.available || !data.ticket || performance.now()-started>4000) return null;
+    if (!choices(data,units).includes(value)) return null;
+    if (value===Math.round(data.current/(units==='mph'?1.609344:1))) return 'MAX is already '+value+' '+units+'.';
+    try {
+      const result=await send({ticket:data.ticket,speed:value,unit:units});
+      return result.applied?'MAX set to '+value+' '+units+'.':'MAX not confirmed. Check the display.';
+    } catch(e) { return e instanceof TypeError?'MAX not confirmed. Check the display.':e.message || 'MAX not confirmed. Check the display.'; }
+  };
   for (const target of document.querySelectorAll('.readout,.hud-speed')) {
     target.style.pointerEvents='auto';
     target.style.cursor='pointer';
@@ -163,7 +171,6 @@
       el('secure').href='https://'+location.hostname+':8443/';
       show('secure');return;
     }
-    if (!requested) return menu();
-    run({action:'choices'});
+    menu();
   };
 })();

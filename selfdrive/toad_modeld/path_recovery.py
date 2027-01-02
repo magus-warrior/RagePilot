@@ -827,12 +827,13 @@ def lane_geometry(model, speed, camera_offset=.04, *, confidence_floor=.90, lane
     return LaneGeometry()
 
 
-def _camry_output_error(output, age):
+def _camry_output_error(output, age, limit=.8):
   """Absolute target versus returned command error in one fresh Toyota packet."""
   try:
     target, sent = output.toadPilotHighTorqueTargetCan, output.steerOutputCan
     if (0. <= age <= .03 and output.toadPilotSteerRequest and math.isfinite(target) and math.isfinite(sent)
-        and abs(target) < .8 * TOYOTA_STEER_COMMAND_SCALE and math.isfinite(output.steer) and abs(output.steer) < .8):
+        and abs(target) < limit * TOYOTA_STEER_COMMAND_SCALE and math.isfinite(output.steer)
+        and abs(output.steer) < limit):
       return abs(target - sent) / TOYOTA_STEER_COMMAND_SCALE
   except (AttributeError, TypeError, ValueError):
     pass
@@ -850,8 +851,19 @@ class CamryCenteringFeedback:
   A newly computed request and that output are normally two ticks apart.
   Keep controlsd's general limit flag untouched for the torque controller.
   """
+  # Age of the matched request at the check. Normally about 19 ms. A control
+  # tick that runs late publishes its request late, so the next check can
+  # find it 12 to 14 ms old. The value, the order of the publications and
+  # their spacing identify the request. Age only bounds a stalled stream.
+  REQUEST_AGE_S = (.010, .026)
+  # Largest command that can confirm a return, as a share of full command.
+  # A firm bend can need 1200 of the 1500 units by itself, so Apex raises
+  # the limit while it follows one.
+  MAX_STEER, FIRM_STEER = .80, .95
+
   def __init__(self):
     self.older = self.latest = None
+    self.max_steer = self.MAX_STEER
     self.output_time = None
     self.previous_exact = self.previous_matched = False
     self.can_keep_observation = False
@@ -862,34 +874,72 @@ class CamryCenteringFeedback:
     self.expected_step = self.pending_lane = None
     self.lane_checks = self.lane_misses = 0
     self.release_checks = self.release_misses = 0
+    # The last returned packet with the motor torque of the same tick. card
+    # limits the next command from exactly these two values.
+    self.packet = None
+    self.motor_limited = False
+    self.motor_checks = 0
     self.checked_at = self.target_can = self.returned_can = self.blocked_by = None
 
   def record(self, stamp, steer, active):
-    if not active or not math.isfinite(steer) or abs(steer) >= .8:
+    if not active or not math.isfinite(steer) or abs(steer) >= self.max_steer:
       self.older = self.latest = None
     else:
       self.older, self.latest = self.latest, (stamp, steer)
 
-  def check(self, output, stamp, now, valid, limited):
+  def _motor_limit(self, target, sent, previous, limits):
+    """Did Toyota's motor torque limit alone produce this lower return?
+
+    The motor can fall behind after a request was published. card then
+    steps the command back instead of up. The same calculation on the same
+    inputs must give the returned integer. A request that was already out
+    of reach of the rate limit is not explained, except for the one that
+    was in flight when the motor limit stepped in.
+    """
+    was_limited, self.motor_limited = self.motor_limited, False
+    if previous is None or limits is None or target == sent or target != round(target) or sent != round(sent):
+      return False
+    _, last, motor = previous
+    rate_only = apply_meas_steer_torque_limits(target, last, target, limits)
+    if apply_meas_steer_torque_limits(target, last, motor, limits) != sent or not (rate_only == target or was_limited):
+      return False
+    self.motor_limited = sent != rate_only
+    return True
+
+  def check(self, output, stamp, now, valid, limited, motor=None, limits=None):
     advancing = self.output_time is None or stamp > self.output_time
-    error = _camry_output_error(output, now-stamp)
+    error = _camry_output_error(output, now-stamp, self.max_steer)
     coherent = (valid and math.isfinite(error) and
                 abs(output.steer * TOYOTA_STEER_COMMAND_SCALE - output.steerOutputCan) < .001)
     matched = coherent and (advancing or stamp == self.output_time) and error <= .01
+    previous, self.packet = self.packet, None
+    if coherent and advancing and motor is not None and math.isfinite(motor):
+      self.packet = (stamp, output.steerOutputCan, motor)
     # Only the camera history can survive a short, fresh tracking error.
     # Never authorize a steering request using this looser comparison.
     self.fresh_return = coherent and advancing
-    self.can_keep_observation = self.fresh_return and error <= .03
-    paired = matched and self.previous_matched
-    exact = False
-    if matched and self.older is not None and self.output_time is not None:
+    exact = motor_limit = False
+    if coherent and self.older is not None and self.output_time is not None:
       # Require uninterrupted 100 Hz command and feedback streams. Never
       # infer a match from a repeated output or from similar torque alone.
       sent = output.steerOutputCan
-      exact = (0. < now - stamp <= .015 and .005 <= stamp - self.output_time <= .015 and
-               .005 <= self.latest[0] - self.older[0] <= .015 and
-               .014 <= now - self.older[0] <= .026 and self.latest[0] < stamp and
-               round(self.older[1] * TOYOTA_STEER_COMMAND_SCALE) == output.toadPilotHighTorqueTargetCan == sent)
+      target = output.toadPilotHighTorqueTargetCan
+      identified = (0. < now - stamp <= .015 and .005 <= stamp - self.output_time <= .015 and
+                    .005 <= self.latest[0] - self.older[0] <= .015 and
+                    self.REQUEST_AGE_S[0] <= now - self.older[0] <= self.REQUEST_AGE_S[1] and self.latest[0] < stamp and
+                    round(self.older[1] * TOYOTA_STEER_COMMAND_SCALE) == target)
+      exact = matched and identified and target == sent
+      if identified and not exact and self.previous_exact and previous is not None and previous[0] == self.output_time:
+        motor_limit = self._motor_limit(target, sent, previous, limits)
+    if motor_limit:
+      # The return is this request after a limit that can be recomputed.
+      # It is verified feedback. The next step starts from what was sent.
+      self.motor_checks += 1
+      matched = exact = True
+    else:
+      self.motor_limited = False
+    self.can_keep_observation = self.fresh_return and (error <= .03 or motor_limit)
+    paired = matched and self.previous_matched
     # A persistent discrepancy still stops centering even if individual
     # commands arrive on time.
     if limited and paired:
@@ -917,7 +967,9 @@ class CamryCenteringFeedback:
     if lane_miss:
       self.lane_misses += 1
       missed = True
-    if (limited and not missed and exact and self.previous_exact
+    if limited and not missed and motor_limit:
+      aligned = True
+    elif (limited and not missed and exact and self.previous_exact
         and predicted is not None and self.older == predicted[0]
         and round(self.latest[1] * TOYOTA_STEER_COMMAND_SCALE) == predicted[1]):
       self.pending_lane = self.latest

@@ -249,7 +249,7 @@ def test_approved_phone_cruise_off_settings(tmp_path, monkeypatch):
   fleet = Mock()
   fleet.get_ragepilot_models.side_effect = lambda: dict(models=[dict(id='one', installed=True), dict(id='two', installed=True)],
                                                        randomizer=False, selected='one', environment='private')
-  fleet.cockpit_controls.side_effect = lambda *a, device=False: dict(values=dict(speed_limit_controller=False,telemetry=True))
+  fleet.cockpit_controls.side_effect = lambda *a, device=False, live=False: dict(values=dict(speed_limit_controller=False,telemetry=True))
   offroad, quiet = False, True
   phone = sc.PhoneSettings(fleet, lambda:offroad, lambda:quiet, tmp_path)
   address = '192.168.4.3'
@@ -280,8 +280,11 @@ def test_approved_phone_cruise_off_settings(tmp_path, monkeypatch):
   monkeypatch.setattr(sc, 'neighbor', lambda ip: 'bb')
   assert reopen(sc.MODELS).status_code == 403
   monkeypatch.setattr(sc, 'neighbor', lambda ip: 'aa')
-  assert post(sc.CONTROLS, {'telemetry':False}).status_code == 409
-  assert post(sc.CONTROLS, {'speed_limit_controller':1}).status_code == 409
+  quiet = False
+  assert post(sc.CONTROLS, {'telemetry':False}).status_code == 200
+  fleet.cockpit_controls.assert_any_call({'telemetry':False}, device=True, live=True)
+  assert post(sc.CONTROLS, {'speed_limit_controller':1}).status_code == 400
+  fleet.cockpit_controls.reset_mock()
   assert post(sc.MODELS, {'model':'two'}, 'https://other').status_code == 403
   assert post('/ragepilot/cruise', {}).status_code == 403
   assert post('/ragepilot/model-reboot', {}).status_code == 400
@@ -293,18 +296,15 @@ def test_approved_phone_cruise_off_settings(tmp_path, monkeypatch):
   phone.tick()
   fleet.set_ragepilot_model.assert_not_called()
   assert all(not call.args for call in fleet.cockpit_controls.call_args_list)
-  phone.deadline = 0
-  phone.tick()
-  assert phone.pending is None
-  quiet = False
-  assert post(sc.CONTROLS, {'speed_limit_controller':True}).status_code == 409
+  # Choosing the current value again cancels the waiting change.
+  assert not post(sc.CONTROLS, {'speed_limit_controller':False}).json['queued']
+  assert post(sc.CONTROLS, {'speed_limit_controller':True}).json['queued']
   quiet = True
-  assert post(sc.CONTROLS, {'speed_limit_controller':True}).status_code == 200
+  phone.tick()
+  phone.tick()
+  fleet.cockpit_controls.assert_called_with({'speed_limit_controller':True}, device=True, live=True)
+  assert not phone.pending
   offroad, quiet = True, False
-  phone.tick()
-  phone.tick()
-  fleet.cockpit_controls.assert_called_with({'speed_limit_controller':True})
-  assert phone.pending is None
   assert post(sc.CONTROLS, {'telemetry':False}).status_code == 200
   fleet.cockpit_controls.assert_called_with({'telemetry':False}, device=True)
 

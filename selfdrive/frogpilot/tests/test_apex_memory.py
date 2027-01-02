@@ -123,7 +123,7 @@ def test_one_noisy_edge_frame_does_not_release_a_lone_marking(monkeypatch, side)
   assert not ref.active
 
 
-VETOES = dict(driver=('steeringPressed', True), gas=('gasPressed', True), brake=('brakePressed', True), signal=('leftBlinker', True),
+VETOES = dict(driver=('steeringPressed', True), brake=('brakePressed', True), signal=('leftBlinker', True),
               standstill=('standstill', True), gear=('gearShifter', 'reverse'), fault=('steerFaultTemporary', True))
 
 

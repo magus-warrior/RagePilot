@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apex Vision · Intersection replay</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#080d13;color:#f1f5f7;font:14px/1.45 system-ui,sans-serif;--mint:#72efcf;--dim:#a0b3c4;--line:#263443}
+main{margin:auto;max-width:1550px;padding:20px 3vw 45px}header,.bar,.split,.controls,.tabs,.time,.tag,.views{display:flex;align-items:center;gap:10px}header,.bar,.split{justify-content:space-between}header{margin:0 0 20px;padding:4px 0 15px;border-bottom:1px solid var(--line)}
+.brand{font-weight:760;letter-spacing:.11em;font-size:13px}.brand b{color:var(--mint)}.mark{display:inline-block;transform:skew(-25deg);background:var(--mint);width:6px;height:15px;box-shadow:9px 0 var(--mint);margin-right:19px;vertical-align:-2px}
+.tag,small,.eyebrow{color:var(--dim);font-size:11px;letter-spacing:.1em;text-transform:uppercase;font-weight:650}.tag{letter-spacing:.06em}.tag:before{content:"";width:7px;height:7px;background:#efb476;border-radius:50%}
+h1{font-size:clamp(21px,2.2vw,33px);letter-spacing:-.045em;line-height:1.15;margin:0 0 6px}p{margin:0;color:var(--dim)}.speed{font:600 30px ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}.speed small{margin-left:6px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:17px}
+.panel{border:1px solid var(--line);border-radius:13px;overflow:hidden;background:#101821;min-width:0}
+.bar{padding:10px 14px;min-height:51px;flex-wrap:wrap}.bar strong{font-size:14px}.badge{color:var(--mint);font:12px ui-monospace,monospace}
+.screen{position:relative;aspect-ratio:964/604;background:#090f16;overflow:hidden}
+video,canvas{display:block;width:100%;height:100%}#boxes{position:absolute;inset:0}#world{cursor:grab;touch-action:pan-y}#world:active{cursor:grabbing}
+.caption{font-size:12px;color:var(--dim);padding:10px 14px;min-height:39px}.caption b{color:#e0e8f3}.caption span+span{margin-left:15px}
+button,select{font:600 13px system-ui;color:#e6eef4;border:1px solid #334352;border-radius:7px;background:#192531;padding:8px 12px;cursor:pointer}button:hover,button:focus-visible,select:focus-visible{border-color:var(--mint)}button[aria-pressed=true],#play{color:#082521;background:var(--mint);border-color:var(--mint)}.tabs{gap:4px}.tabs button{font-size:12px;padding:5px 10px}
+#play{min-width:80px}.controls{flex-wrap:wrap;padding-bottom:10px}.time{font:13px ui-monospace,monospace}.time span{color:var(--dim)}
+.transport{margin-top:14px;padding:14px 16px}.timeline{display:flex;align-items:center;gap:12px;margin:3px 0}.timeline span{width:92px;flex:none;color:#b7c9d6;font:12px ui-monospace,monospace}.timeline canvas{width:calc(100% - 104px);height:13px;cursor:pointer;border-radius:3px}
+input[type=range]{accent-color:var(--mint);margin:0;width:100%;cursor:pointer}.markers{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.markers button{background:transparent;font-weight:500}.markers b{color:var(--mint);font:12px ui-monospace,monospace;margin-right:7px}
+.detail{display:grid;gap:14px;grid-template-columns:1fr 1fr;margin-top:14px}.info{padding:15px 17px}.info b{color:#ebf4fa}.info p{margin-top:6px;font-size:13px}.info .eyebrow{color:var(--mint)}.lights{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}.lights span{font:12px ui-monospace,monospace;padding:6px 9px;background:#080f18;border:1px solid #263443;border-radius:6px}
+.grow{flex:1}.mono{font:12px ui-monospace,monospace;color:#bdd0df}footer{display:flex;gap:14px;flex-wrap:wrap;margin-top:15px;color:var(--dim);font-size:12px}a{color:var(--mint)}.hint{min-height:19px}
+@media(max-width:820px){.grid,.detail{grid-template-columns:1fr}.grid{gap:10px}.bar{min-height:40px;padding:7px 10px}.caption{padding:7px 10px;min-height:30px}.controls{gap:6px}.controls .grow{display:none}main{padding:12px 12px 24px}.markers button{font-size:12px;padding:7px}header{margin-bottom:12px}.tag,.brand{font-size:10px}.speed{font-size:23px}.time{font-size:12px}.split{flex-wrap:wrap}.timeline span{width:70px}.timeline canvas{width:calc(100% - 82px)}}
+table{border-collapse:collapse;width:100%;text-align:right;font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums}th,td{padding:8px 10px;border-bottom:1px solid var(--line)}th{color:#adbed0;font-size:12px}th:first-child,td:first-child{text-align:left;padding-left:0}summary{cursor:pointer;font-weight:650;color:var(--mint)}
+
+#clips{display:flex;gap:8px;flex-wrap:wrap;margin-top:15px}
+#clips a{padding:7px 12px;background:#14202d;border:1px solid #27394a;border-radius:8px;font-weight:600;color:#b2c8da;text-decoration:none;font-size:13px}
+#clips a.selected{color:#a6ffdf;border-color:#57b9a8;background:#13342f}
+#smooth{padding:5px 9px;font-size:12px}
+#stage{margin-top:16px;background:#0e171f;border:1px solid #263745;border-radius:16px;overflow:hidden}
+#status{color:#f8bc7e}.toolbar,#readings,.hud,.key{display:flex;align-items:center;gap:10px}
+.toolbar{padding:10px 13px;flex-wrap:wrap}.toolbar .tabs{border-radius:9px;padding:3px;gap:1px;background:#070f17}
+.toolbar button,#smooth{padding:7px 12px;background:transparent;color:#b8cbda;border-color:transparent;font-weight:580}
+.toolbar button:hover{color:white;border-color:#486071}
+.toolbar button[aria-pressed=true]{background:#273e4f;color:white}
+.toolbar .layouts [aria-pressed=true]{color:#0c2324;background:var(--mint)}
+#expand{color:var(--mint)}
+.grid{margin:0;position:relative;gap:2px;background:#050b10}
+.screen{width:100%;min-width:0;min-height:0;isolation:isolate}
+#camera{align-self:center}
+#world{touch-action:none}
+.camtag,.hud,.key,#probe{position:absolute;pointer-events:none}
+.camtag,.key,#signals:not(:empty),#state,#probe{background:#09121dde;border:1px solid #9bb7cb29;backdrop-filter:blur(6px);border-radius:8px}
+.camtag,.key,#state,.micro{font-size:11px;font-weight:550;letter-spacing:.06em;color:#cadde9}
+.camtag,.key{left:14px;bottom:13px;padding:6px 10px}.key{letter-spacing:0;gap:6px;color:#cee2ee}
+.key i{background:#84b4ff;width:8px;height:8px;border-radius:2px}.key i+i{margin-left:6px;background:var(--mint)}.key i:nth-of-type(3){background:#ffc977;height:3px}.key i:last-of-type{background:transparent;border:1.5px solid #d1a5ff;transform:rotate(45deg);border-radius:1px}
+.hud{inset:14px 14px auto;justify-content:space-between;align-items:start;text-shadow:0 2px 5px #091422}
+.scale{font-size:clamp(26px,2.7vw,43px);font-weight:520;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}.scale small{letter-spacing:.07em;color:#dcf0f7}
+.micro{margin-top:7px;font-size:11px;color:#ffd18b}#state{padding:5px 8px;font-size:10px;white-space:nowrap}
+#signals{display:flex;align-items:center;flex-wrap:wrap;justify-content:center;gap:10px;max-width:50%;font:12px ui-monospace,monospace}
+#signals:not(:empty){padding:7px 11px}#signals span{white-space:nowrap}
+#signals i{display:inline-block;width:10px;height:10px;margin-right:5px;border-radius:50%;background:currentColor;box-shadow:0 0 9px currentColor}
+#probe{padding:7px 10px;left:14px;bottom:55px;font-size:12px;color:#dbeaf1;max-width:52%}
+#zoom{position:absolute;right:14px;bottom:13px;display:flex;gap:3px}
+#zoom button{background:#0d1722d6;font-size:19px;width:35px;height:34px;padding:0}
+#readings{color:var(--dim);font-size:12px;padding:8px 14px;justify-content:space-between;border-bottom:1px solid var(--line);flex-wrap:wrap}
+#readings span:empty{display:none}
+.transport{margin:0}.markers{margin:12px 0 0}#tracks{margin-top:14px}#tracks .split{margin-bottom:10px}
+[data-layout=solo] .grid,[data-layout=inset] .grid{grid-template-columns:1fr}
+#stage:not([data-layout=split]) #model{height:clamp(360px,65vh,900px);aspect-ratio:auto}
+#stage:not([data-layout=split]) #camera{position:absolute;right:15px;bottom:15px;z-index:2;width:clamp(180px,28%,470px);border-radius:12px;box-shadow:0 4px 24px #050a14b3;outline:1px solid #a5c7d341}
+#stage[data-layout=solo] #camera{opacity:0;width:2px;height:2px;pointer-events:none}
+[data-layout=inset] #zoom{bottom:auto;top:65px}
+#stage:not([data-layout=split]) #source{display:none}
+#stage.expanded{position:fixed;inset:0;z-index:30;height:100%;width:100%;margin:0;border:0;border-radius:0;display:flex;flex-direction:column;background:#09111a}
+#stage.expanded .grid{flex:1;min-height:0;grid-template-rows:minmax(0,1fr)}
+#stage.expanded #model{height:100%;aspect-ratio:auto}
+#stage.expanded[data-layout=split] #camera{width:min(100%,(100dvh - 156px)*1.596);justify-self:center}
+#stage.expanded #readings{display:none}#stage.expanded .transport{padding:9px 14px}
+body:has(.expanded){overflow:hidden}
+@media(max-width:820px){
+ #stage[data-layout=split] .grid{grid-template-columns:1fr}
+ #stage.expanded[data-layout=split] .grid{grid-template-rows:1fr 1fr}
+ #stage.expanded[data-layout=split] #camera{width:min(100%,(100dvh - 200px)*.798)}
+ #stage[data-layout=inset] #camera{width:38%;right:9px;bottom:9px}
+ #stage:not([data-layout=split]) #model{height:56vh}
+ .toolbar,.transport{padding:7px;gap:5px}.toolbar .grow{display:none}
+ .toolbar button,#smooth{font-size:11px;padding:6px 7px}
+ .toolbar{justify-content:space-between}
+ #readings,#frame{display:none}#time{font-size:11px}.controls button,.controls select{padding:7px}
+ .hud{inset:9px 9px auto}.key,.camtag{left:8px;bottom:8px;font-size:10px;gap:4px;padding:4px 6px}
+ #zoom{right:8px;bottom:8px}#zoom button{width:30px;height:28px}
+ #state,.micro{font-size:9px}#state{padding:4px}#signals{gap:6px;font-size:10px}#signals:not(:empty){padding:6px}
+ #probe{bottom:43px;left:8px;font-size:11px}
+ #clips{gap:5px}#clips a{font-size:12px;padding:6px 8px}
+}
+@media(max-width:560px){
+ .toolbar{justify-content:center}.toolbar .layouts,.toolbar .poses{flex:1}.toolbar button{flex:1;white-space:nowrap}
+ #stage[data-layout=inset] .camtag{display:none}
+ .info{padding:10px}.controls{gap:5px}.controls select{padding:6px 2px}#time{margin-left:auto}
+ .timeline span{width:61px}.timeline canvas{width:calc(100% - 73px)}
+ #stage[data-layout=inset] .key{display:grid;grid-template-columns:auto auto auto auto}
+ #probe{bottom:62px}
+}
+@media(orientation:landscape) and (max-height:560px){
+ #stage.expanded[data-layout=split] .grid{grid-template-columns:1fr 1fr;grid-template-rows:1fr}
+ #stage.expanded[data-layout=split] #camera{width:min(100%,(100dvh - 112px)*1.596)}
+ #stage.expanded .toolbar{padding:3px 6px}#stage.expanded .transport{display:flex;align-items:center;gap:12px;padding:5px}
+ #stage.expanded .controls{padding:0}#stage.expanded .timeline{flex:1}
+ #stage.expanded .timeline span,#stage.expanded #frame{display:none}
+}
+/* Full viewport always takes precedence over the in-page portrait height. */
+#stage.expanded:not([data-layout=split]) #model{height:100%}
+#stage.expanded #model{min-height:0}
+.readout .scale{display:flex;align-items:center;gap:6px}
+#limit{background:#dae7ee;color:#152335;text-shadow:none;letter-spacing:0;text-align:center;font-size:16px;line-height:1;font-weight:760;border-radius:4px;padding:3px 4px;margin-left:4px;box-shadow:inset 0 0 0 1px #fff,inset 0 0 0 2px #243544}
+#limit:before{content:'LIMIT';display:block;font-size:7px;letter-spacing:.05em;margin-bottom:1px}
+#stage .key{font-size:10px;padding:5px 8px}
+@media(max-width:1020px){
+ #stage[data-layout=split] #limit{display:none}
+ #stage[data-layout=split] #state{display:none}
+ .toolbar button,#smooth{padding:6px 8px}
+}
+@media(max-width:560px){
+ #limit{display:none}#stage .key{font-size:9px;gap:4px;bottom:5px;left:5px}
+ .toolbar button,#smooth{padding:5px 6px}
+ #stage .key i+i{margin-left:2px}
+ .toolbar .tabs{padding:2px}
+ #state{display:none}
+ .scale{font-size:23px}#signals{max-width:65%}
+}
+#jump{display:none}
+@media(min-width:840px) and (min-height:570px){#stage.expanded #jump{display:block}}
+#overlay{position:absolute;right:12px;bottom:12px;padding:6px 9px;font-size:11px;background:#09121ddd;color:#d6e8f1;border-color:#6b8b9a}
+#overlay[aria-pressed=false]{color:var(--mint);border-color:#448173}
+[data-layout=solo] #overlay{display:none}
+[data-layout=inset] #overlay{right:5px;bottom:5px;padding:3px 6px;font-size:10px}
+[data-layout=inset] .camtag{display:none}
+#review{margin-top:14px}
+#review .timeline{margin:8px 0}
+#review .metrics{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;font:12px ui-monospace,monospace;color:#c3d1df}
+#review #measured{color:var(--mint)}
+#review #requestKey{color:#cca6ff}
+#observations{height:18px}
+#acceleration{height:48px}
+#scale{font-size:11px}
+#contextBar:not([hidden]){display:grid;grid-template-columns:1fr 1fr 1.4fr;gap:1px;background:#243140;border-top:1px solid #243140}
+#contextBar>div{background:#0c151f;min-width:0;padding:10px 15px}
+#contextBar small{display:block;font-size:10px;color:#8ea5b8}
+#contextBar b{display:block;font-size:15px;letter-spacing:-.01em;margin:2px 0;font-variant-numeric:tabular-nums}
+#contextBar span{display:block;font-size:12px;color:#a6bbcd}
+#visual{color:var(--mint)}#logged{color:#ffca7d}#relation{color:#b5d7ff}
+#boost[aria-pressed=true]{color:#d4c2ff;border-color:#8b76b9;background:#291f3b}
+#comparisons{margin-bottom:10px}#comparisons .timeline canvas{height:14px}
+#comparisons p{font-size:12px}#comparisons b{color:#d4c2ff}
+@media(max-width:730px){
+ #contextBar:not([hidden]){grid-template-columns:1fr 1fr}
+ #contextBar>div{padding:6px 8px}#contextBar>div:last-child{grid-column:1/-1}
+ #contextBar b{font-size:13px}#contextBar small{font-size:9px}#contextBar span{font-size:11px}
+}
+#stage.expanded #contextBar>div{padding:5px 12px}
+#stage.expanded #contextBar span{display:none}
+@media(max-height:560px),(max-width:730px){#stage.expanded #contextBar:not([hidden]){display:none}}
+</style></head>
+<body><main>
+<header><div class="brand"><i class="mark"></i>APEX <b>VISION</b></div><div class="tag">Recorded drive · Offline analysis</div></header>
+<div class="split"><div><h1 id="title">Night intersection</h1><p id="subtitle">Approach, stop and departure in the rain</p></div><span id="status" role="status">Loading recording…</span></div>
+<nav id="clips" aria-label="Drive clips"></nav>
+<div id="stage" data-layout="split">
+<div class="toolbar">
+<div class="tabs layouts" aria-label="Screen layout"><button id="solo">3D only</button><button id="split">Split</button><button id="inset">Inset</button></div>
+<div class="tabs poses" aria-label="3D viewpoint"><button id="follow" aria-pressed="true">Follow</button><button id="top">Top</button><button id="angle">Orbit</button></div>
+<div class="grow"></div>
+<div class="tabs options"><button hidden id="boost" aria-pressed="true" title="Compare the full frame with extra Orange Pi crops">Pi detail ✓</button><button id="smooth" aria-pressed="true">Smooth ✓</button><button id="streets" aria-pressed="true">Map</button><button id="labels" aria-pressed="true">IDs</button><button id="expand" aria-pressed="false">Full screen</button></div>
+</div>
+<div class="grid">
+<section id="camera" class="screen"><video id="video" muted playsinline preload="auto"></video><canvas id="boxes" width="1280" height="802" aria-label="Road camera detections"></canvas><div class="camtag">ROAD CAMERA</div><button id="overlay" aria-pressed="true" aria-label="Camera boxes">Hide boxes</button></section>
+<section id="model" class="screen">
+<canvas id="world" width="1280" height="802" aria-label="Drag to orbit. Tap a vehicle to inspect the estimate."></canvas>
+<div class="hud">
+<div class="readout"><div class="scale"><span id="speed"></span> <small>mph</small><span id="limit" title="Recorded limit in mph" hidden></span></div><div class="micro" id="gap"></div></div>
+<div id="signals"></div>
+<div id="state">3D · REPLAY</div>
+</div>
+<div id="zoom"><button id="plus" aria-label="Zoom in">+</button><button id="minus" aria-label="Zoom out">−</button></div>
+<div id="probe" hidden></div>
+<div class="key"><i></i> You <i></i> Camera <i></i> Lead <i></i> Radar</div>
+</section></div>
+<div id="contextBar" hidden>
+  <div><small>Camera candidate</small><b id="visual"></b><span id="vehicleCue"></span></div>
+  <div><small>Recorded lead</small><b id="logged"></b><span id="leadCue"></span></div>
+  <div><small>People · estimated</small><b id="relation"></b><span id="relationCue"></span></div>
+</div>
+<div id="readings"><span id="source"></span><span id="geo"></span></div>
+<section class="transport">
+<div class="controls"><button id="play">▶ Play</button><button id="prev" aria-label="Previous frame">−1</button><button id="next" aria-label="Next frame">+1</button><select id="rate" aria-label="Playback speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><select id="jump" aria-label="Jump to a marked frame"><option value="">Moments</option></select><div class="time" id="time"></div><div class="grow"></div><div class="mono" id="frame"></div></div>
+<div class="timeline"><span>Playhead</span><input type="range" min="0" max="1199" value="330" step="1" id="seek" aria-label="Replay frame"></div>
+</section></div><section id="tracks" class="panel info"><div class="split"><div class="eyebrow">Review frames</div><div class="tabs"><button id="raw" aria-pressed="true">All observations</button><button id="two" aria-pressed="false">2 frames</button></div></div><div id="comparisons" hidden>
+<div class="timeline"><span>Camera</span><canvas id="imageLine" height="14" aria-label="Seek through image lead candidates"></canvas></div>
+<div class="timeline"><span>Lead</span><canvas id="logLine" height="14" aria-label="Seek through recorded leads"></canvas></div>
+<div class="timeline"><span>Detail</span><canvas id="addedLine" height="14" aria-label="Seek to additional person or bicycle boxes"></canvas></div>
+<p>Mint marks a camera candidate. Amber marks a radar-backed lead and blue a model-only lead. A gray line means the log is unavailable. <b>Violet</b> marks extra person or bike boxes from two enlarged crops. Tap a strip to seek.</p>
+</div>
+<div class="timeline"><span>Light 150</span><canvas id="tl0" width="1200" height="15"></canvas></div>
+<div class="timeline"><span>Light 106</span><canvas id="tl1" width="1200" height="15"></canvas></div>
+<div class="timeline"><span>Light 231</span><canvas id="tl2" width="1200" height="15"></canvas></div>
+<div class="markers"></div>
+</section>
+<section class="panel info" hidden id="review">
+<div class="split"><div class="eyebrow">People and bikes · Original full frame</div><span class="mono" id="counts"></span></div>
+<div class="timeline"><span>Detections</span><canvas id="observations" height="23" aria-label="Seek to person and bicycle observations"></canvas></div>
+<div class="metrics"><span id="measured"></span><span id="requestKey"></span><span id="pedals"></span><span id="assist"></span><span id="plan"></span></div>
+<div class="timeline"><span id="scale"></span><canvas id="acceleration" height="68" aria-label="Seek through the recorded vehicle acceleration"></canvas></div>
+<p id="reviewNote"></p><p>Pi detail adds dashed boxes after repeated detections. These strips always show the original recording and full-frame detector. A short amber bar means one person box. A tall bar means at least two. Blue marks bikes. Boxes can be wrong. The graph connects recorded samples. <span id="holdNote">The request can remain negative while the car holds still.</span> Tap either strip to seek.</p>
+</section>
+<div class="detail"><section class="panel info"><div class="eyebrow">Signal observations</div><div class="lights" id="lights"></div><p id="explain"></p><p>Dark gaps mean no observation. Gray means uncertain color. A green light may apply to a turn lane.</p></section>
+<section class="panel info"><div class="eyebrow">How to read the scene</div><p class="hint" id="inspect"></p><p>Drag to orbit. Select a car or camera box to inspect it. Smooth fits stable tracks using past and future frames. A dotted ring marks a gap of up to 0.2 s. A chevron marks the estimated front. Gray vehicles have uncertain facing. Map shows recorded junctions with illustrative widths. The blue ribbon follows the recorded model path. Amber marks the recorded lead. The camera estimates depth from ground contact. The lead gap uses a different origin. Approximate agreement does not establish identity or clearance. Violet diamonds are separate radar contacts. Signal colors follow camera order and have no assigned depth or lane.</p></section></div>
+<details class="panel info" style="margin-top:14px"><summary>Detection counts by speed</summary>
+<div style="overflow:auto"><table><thead><tr><th>Speed</th><th>Frames</th><th>3D estimates</th><th>Light boxes</th><th>Color assigned</th><th>2-frame colors</th></tr></thead><tbody id="bins"></tbody></table></div>
+<p>Repeated observations count each time. These counts measure coverage on this clip. Accuracy needs independent labels. The same intersection is farther away during the faster approach. Speeds use the nearest recorded road sample, within 150 ms.</p></details>
+<footer><span>YOLOX-S · RK3588 INT8 · 20 fps recording · <span id="count"></span> recorded frames</span><span>Replay only · Approximate poses on level ground · No vehicle commands.</span><span class="grow"></span><a href="replay.html" download="Apex-night-drive.html" id="download">Save offline replay ↓</a></footer>
+</main><script src="viewer.js"></script></body></html>

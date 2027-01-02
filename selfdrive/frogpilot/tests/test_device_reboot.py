@@ -115,3 +115,22 @@ def test_drive_reboot_requires_main_off_and_fresh_inactive_commands(device):
   sm.logMonoTime['carControl'] = int(9e9)
   assert not check()[0]
   assert not params.get_bool('DoReboot')
+
+
+def test_device_confirmation_queues_once_and_can_cancel_while_main_on():
+  app = Flask(__name__)
+  power.register(app, lambda: True)
+  client = app.test_client()
+  control = power.model_reboot.ModelReboot(Params(), lambda _: False)
+  origin = 'https://device.local:8443'
+
+  def post(**data):
+    return client.post('/ragepilot/device-reboot', base_url=origin, headers={'Origin': origin}, json=data)
+
+  with patch.object(power.model_reboot, 'coordinator', return_value=control), patch('threading.Thread.start') as start:
+    result = post(confirm=post(action='review').json['ticket'])
+    assert result.status_code == 202 and result.json['pending']
+    start.assert_called_once()
+    assert post(action='status').json['pending']
+    assert post(action='cancel').json['state'] == 'cancelled'
+    assert not control.params.get_bool('DoReboot')

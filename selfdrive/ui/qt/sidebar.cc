@@ -9,13 +9,13 @@
 void Sidebar::drawMetric(QPainter &p, const QPair<QString, QString> &label, QColor c, int y) {
   const QRect rect = {30, y, 240, 126};
 
-  p.setPen(QPen(onroad ? QColor("#35566d") : QColor("#463958"), 2));
-  p.setBrush(onroad ? QColor("#122c40") : QColor("#211b32"));
+  p.setPen(QPen(onroad ? QColor("#35566d") : QColor("#263950"), 2));
+  p.setBrush(onroad ? QColor("#122c40") : QColor("#101c2d"));
   p.drawRoundedRect(rect, 18, 18);
   p.setPen(Qt::NoPen);
   p.setBrush(c);
   p.drawEllipse(QPoint(rect.right() - 24, rect.top() + 26), onroad ? 10 : 7, onroad ? 10 : 7);
-  p.setPen(onroad ? QColor("#b6d5e5") : QColor("#c8bcdc"));
+  p.setPen(onroad ? QColor("#b6d5e5") : QColor("#a0b5cf"));
   p.setFont(InterFont(onroad ? 28 : 24, QFont::DemiBold));
   p.drawText(rect.adjusted(19, 10, onroad ? -40 : -27, -68), Qt::AlignLeft | Qt::AlignVCenter, label.first);
   p.setPen(Qt::white);
@@ -58,7 +58,7 @@ void Sidebar::showEvent(QShowEvent *event) {
 }
 
 void Sidebar::updateIcons() {
-  updateIcon(home_label, home_gif, QString(), home_btn, "../frogpilot/fleetmanager/static/abrasax-logo.png", isHomeGif);
+  updateIcon(home_label, home_gif, QString(), home_btn, "../frogpilot/fleetmanager/static/abrasax-logo-dark.png", isHomeGif);
   updateIcon(settings_label, settings_gif, settingsGifPath, settings_btn, settingsPngPath, isSettingsGif);
 }
 
@@ -354,7 +354,7 @@ void Sidebar::paintEvent(QPaintEvent *event) {
   p.setPen(Qt::NoPen);
   p.setRenderHint(QPainter::Antialiasing);
 
-  p.fillRect(rect(), onroad ? QColor("#0a1b2b") : QColor("#151123"));
+  p.fillRect(rect(), onroad ? QColor("#0a1b2b") : QColor("#0a111f"));
 
   // buttons
   if (onroad) {
@@ -382,7 +382,10 @@ void Sidebar::paintEvent(QPaintEvent *event) {
     p.drawText(home_btn.adjusted(3, 105, -3, -8), Qt::AlignCenter, tr("Mark event"));
   } else if (!isSettingsGif) {
     p.setOpacity(settings_pressed ? 0.65 : 1.0);
-    p.drawPixmap(settings_btn.x(), settings_btn.y(), settings_img);
+    p.setPen(QPen(QColor("#344d6c"), 2));
+    p.setBrush(QColor("#162a42"));
+    p.drawRoundedRect(settings_btn, 26, 26);
+    p.drawPixmap(settings_btn.center() - QPoint(40, 40), onroad_settings_img);
   }
   if (!onroad && !isHomeGif) {
     p.setOpacity(1.);
@@ -392,7 +395,7 @@ void Sidebar::paintEvent(QPaintEvent *event) {
 
   // network
   int x = 58;
-  const QColor inactiveBar = onroad ? QColor("#335269") : QColor("#545454");
+  const QColor inactiveBar = onroad ? QColor("#335269") : QColor("#253851");
   p.setPen(Qt::NoPen);
   p.setFont(InterFont(35));
 
@@ -405,14 +408,14 @@ void Sidebar::paintEvent(QPaintEvent *event) {
     p.restore();
   } else {
     for (int i = 0; i < 5; ++i) {
-      p.setBrush(i < net_strength ? Qt::white : inactiveBar);
-      p.drawEllipse(x, 196, 27, 27);
+      p.setBrush(i < net_strength ? QColor("#7de4ff") : inactiveBar);
+      p.drawRoundedRect(x, 214 - i*9, 24, 14 + i*9, 6, 6);
       x += 37;
     }
     p.setPen(QColor(0xff, 0xff, 0xff));
   }
 
-  const QRect r = QRect(50, 247, 100, 50);
+  const QRect r = QRect(20, 247, 260, 50);
   p.drawText(r, Qt::AlignCenter, net_type);
 
   // metrics

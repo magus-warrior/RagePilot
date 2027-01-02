@@ -94,3 +94,8 @@ Pipfile
 
 # Generated for AGNOS git-archive deployments
 /.ragepilot-commit
+
+# Local operations journals include pairing details, recordings and rollback paths.
+/APEX_HANDOFF.md
+/APEX_VISION_HANDOFF.md
+/ORANGE_PI_HANDOFF.md

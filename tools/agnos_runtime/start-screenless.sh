@@ -27,3 +27,9 @@ sudo -n systemd-run --collect --unit=ragepilot-headless --slice=app.slice --prop
   --property=StartLimitBurst=3 /usr/comma/run_in_app_group.sh /usr/bin/bash "$PWD/runtime.sh" "$mode"
 # AGNOS applies a global 128 MiB background drop-in after transient unit properties.
 sudo -n systemctl set-property --runtime ragepilot-headless.service MemoryMax="$memory"
+
+# Opt-in paired vision receiver. The separate unit waits for a service cable.
+if [[ $mode == observe && -f /data/ragepilot-vision/enabled ]]; then
+  sudo -n systemd-run --no-block --collect --unit=ragepilot-vision-wait --uid=comma \
+    /usr/bin/bash "$PWD/../orange_pi/start.sh" boot || echo "Could not launch USB vision. Screenless startup continues."
+fi

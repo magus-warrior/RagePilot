@@ -327,6 +327,7 @@ def driving_sample(sm, now, cs=None, confidence_pct=90):
     standstill=bool(cs.standstill), wheel_speed_mps=finite(cs.vEgoRaw),
     accel=finite(cs.aEgo), steering_pressed=bool(cs.steeringPressed), brake_pressed=bool(cs.brakePressed),
     steering_angle_deg=finite(cs.steeringAngleDeg), driver_torque=finite(cs.steeringTorque),
+    motor_torque=finite(getattr(cs, 'steeringTorqueEps', math.nan)),
     requested_curvature=finite(controls.desiredCurvature),
     measured_curvature=finite(controls.curvature), long_control_state=str(controls.longControlState),
     enabled=bool(controls.enabled), lat_active=bool(cc.latActive), long_active=bool(cc.longActive),
@@ -555,14 +556,24 @@ def cockpit_steering(recovery, lateral):
   recovery = recovery or {}
   age = recovery.get('age_s')
   fresh = type(age) in (int, float) and 0 <= age < .5
-  apex_active = (fresh and lateral is True and recovery.get('mode') == 'apex'
-                 and recovery.get('reference') == 'midpoint' and recovery.get('confirmed') is True
-                 and (recovery.get('lane_reference') or {}).get('active') is True)
-  weight = (recovery.get('lane_reference') or {}).get('weight')
+  lane = recovery.get('lane_reference') or {}
+  reference = recovery.get('reference')
+  apex = fresh and lateral is True and recovery.get('mode') == 'apex'
+  # Apex steers from both markings or from one. Name the one it follows.
+  apex_active = (apex and reference in ('midpoint', 'single', 'widening')
+                 and recovery.get('confirmed') is True and lane.get('active') is True)
+  # Only claim the model when Apex reports it is neither tracking nor holding.
+  model = (apex and not lane.get('active') and not lane.get('holding')
+           and (reference == 'model' or lane.get('active') is False))
+  # The side outlives a return to both markings, so ignore it there.
+  side = lane.get('side') if apex_active and reference != 'midpoint' else None
+  weight = lane.get('weight')
   return dict(mode=recovery.get('mode') if fresh else None, apex_active=apex_active,
               apex_age_s=age if apex_active else None,
               apex_weight=weight if apex_active and type(weight) in (float, int) and 0 <= weight <= 1 else None,
-              lane_reason=(recovery.get('lane_reference') or {}).get('reason') if fresh else None)
+              apex_side=side if side in ('left', 'right') else None,
+              steering_source='apex' if apex_active else 'model' if model else None,
+              lane_reason=lane.get('reason') if fresh else None)
 
 
 def cockpit_snapshot(sample, model=None, calibration=None):

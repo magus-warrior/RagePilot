@@ -82,16 +82,52 @@ activated. Never truncate a live queue or mix queue sizes across processes.
 
 Logo: original unmodified PNG from
 https://abrasax.technology/static/img/abrasax_logo.png?v=transparent-20261012
-Used on white backgrounds in the sidebar and Fleet Manager. The parked dashboard
-uses the static rainbow-circuit.jpg artwork from assets/toad_neon.
-The boot surface uses assets/other_images/abrasax_boot_logo.png, rendered from
-the original artwork by tools/native_ui/render_boot_logo.cc with a white
-background and the compositor's portrait orientation. setup_frogpilot installs
-it to /usr/comma/bg.jpg. The previous boot image and executable are backed up
-under /data/toadpilot/ui-fix-backup-20261105-151819.
+The original is available for light web backgrounds. The parked dashboard
+uses the silver Camry illustration in assets/toad_neon/camry-night.png.
+
+Startup artwork
+---------------
+The dark splash uses the cockpit's abrasax.svg, the bundled Inter fonts and
+abrasax-logo-dark.png. The parked sidebar uses the same dark logo.
+To rebuild both images from the repository root with Qt 5 Gui and SVG, run
+
+  c++ -std=c++17 -fPIC tools/native_ui/render_boot_logo.cc -o /tmp/render_boot_logo \
+    $(pkg-config --cflags --libs Qt5Gui Qt5Svg)
+  static=selfdrive/frogpilot/fleetmanager/static
+  QT_QPA_PLATFORM=offscreen /tmp/render_boot_logo "$static/abrasax-logo-dark.png" \
+    selfdrive/frogpilot/assets/other_images/abrasax_boot_logo.png "$static/ragepilot-boot.png"
+
+On a normal manager start, setup_frogpilot updates the existing OS background
+for the next compositor start. AGNOS 20.8 uses the 2160 x 1080 landscape image
+at /usr/comma/bg.png. The older compositor uses the 1080 x 2160 clockwise
+rotation at /usr/comma/bg.jpg. Uninstall restores the matching stock image.
+The screenless manager skips display setup. Open /static/ragepilot-boot.png
+on the cockpit server to preview the landscape artwork without a restart.
 
 RagePilot overview and road display
 ----------------------------------
+On the standard comma LCD choose Drive view at the bottom of the parked
+dashboard or tap the same row below the speed display while onroad.
+
+  Camera    The full camera with the existing calibrated graphics
+  3D        A perspective rendering of the model path, lanes and traffic
+  PiP       The camera with a compact 3D view on the right (default)
+  Split     Equal panes with the camera on the left and 3D on the right
+
+The LCD saves roadView in the user's Abrasax/Display.ini in the Qt config
+directory. It leaves driving settings, camera selection and phone settings
+alone. Alerts, the map and driver camera take priority. When the camera has
+no matching model frame, vehicle data expires or geometry is unusable, the
+whole camera returns. The selected view resumes when data is available.
+Radar contacts disappear independently if their data expires. The Camry
+illustration appears only while parked. Driving views use live data.
+
+Run tools/native_ui/test_onroad_controls.py to generate the four sample
+screens in .native-preview with simulated measurements. Optionally set
+TOADPILOT_PREVIEW_FRAME to a landscape photo for the sample camera.
+The preview tests use isolated settings and exercise the native painter.
+They do not require a connected LCD or a live camera.
+
 Open Settings from the sidebar for historical drive totals, the selected model
 and up to two minutes of device samples while the overview is visible. Gaps
 indicate missing readings. The shortcuts use the same controls as the menus.

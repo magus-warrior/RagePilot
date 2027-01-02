@@ -14,7 +14,31 @@ REPLAYS = Path('/data/ragepilot/drive-replay')
 stream_lock = threading.Lock()
 
 
-def packets(sock, paired, startup_timeout=0, check_interval=1):
+APEX_STATE = Path('/dev/shm/ragepilot-apex/latest')
+
+
+def apex_record(idx, now):
+  """Only for negotiated road previews. Never wait for a result or alter the camera packet."""
+  try:
+    with APEX_STATE.open('rb') as f:
+      snapshot = json.loads(f.read(25600))
+    result = snapshot['result']
+    stamp = idx.timestampEof
+    age = now - int(result['timestamp_eof_ns'])
+    if not (0 < stamp <= now < stamp + 250_000_000 and 0 <= age < 250_000_000):
+      return b''
+    value = dict(version=1, camera='road', stream='qRoad', frame_id=idx.frameId,
+                 encode_id=idx.encodeId, timestamp_eof_ns=str(stamp), age_us=(now-stamp)//1000,
+                 session=result['session'], result=result, result_age_us=age//1000, link=snapshot['link'])
+    payload = json.dumps(value, separators=(',', ':'), allow_nan=False).encode()
+    if len(payload) <= 25600:
+      return struct.pack('!IIB', len(payload), idx.frameId, 4) + payload
+  except (OSError, KeyError, ValueError, TypeError, RecursionError, OverflowError):
+    pass
+  return b''
+
+
+def packets(sock, paired, startup_timeout=0, check_interval=1, apex=None):
   from cereal import log
   # A subscriber already waiting when encoderd binds can time out once
   # even though the publisher is now sending frames. Retry until a keyframe.
@@ -43,7 +67,10 @@ def packets(sock, paired, startup_timeout=0, check_interval=1):
         header = packet.header or header
       data = (header if key else b'') + packet.data
       last = idx.encodeId
-      yield struct.pack('!IIB', len(data), idx.frameId, key) + data
+      record = b''
+      if apex and event.valid and apex():
+        record = apex_record(idx, time.clock_gettime_ns(time.CLOCK_BOOTTIME))
+      yield record + struct.pack('!IIB', len(data), idx.frameId, key) + data
 
 
 @contextmanager
@@ -104,8 +131,50 @@ def synchronized_packets(video):
       yield packet
 
 
-def register_preview(app, parked, onroad_camera):
+def wide_packets(ready):
+  """Low-rate full-field preview from the existing wide camera, without another encoder process."""
+  from io import BytesIO
+  import numpy as np
+  from PIL import Image
+  from msgq.visionipc import VisionIpcClient, VisionStreamType
+
+  camera = VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_WIDE_ROAD, True)
+  if not camera.connect(False):
+    return
+  w, h, stride = camera.width, camera.height, camera.stride
+  while ready():
+    start = time.monotonic()
+    frame = camera.recv(300)
+    if frame is None or not ready() or not 0 <= time.monotonic() - camera.timestamp_eof * 1e-9 < .35:
+      return
+    # Each NV12 chroma pair corresponds to one 2x2 block of luma.
+    raw = frame.data
+    pixels = np.empty((h//2, w//2, 3), dtype=np.uint8)
+    pixels[:, :, 0] = raw[:h*stride].reshape(h, stride)[::2, :w:2]
+    uv = raw[camera.uv_offset:camera.uv_offset + h//2*stride]
+    pixels[:, :, 1:] = uv.reshape(h//2, stride)[:, :w].reshape(h//2, w//2, 2)
+    out = BytesIO()
+    Image.frombytes("YCbCr", (w//2, h//2), pixels.tobytes()).save(out, "JPEG", quality=80)
+    data = out.getvalue()
+    yield struct.pack("!IIB", len(data), camera.frame_id, 3) + data
+    time.sleep(max(0, .2 - (time.monotonic() - start)))
+
+
+def register_preview(app, parked, onroad_camera, apex_access=None):
   """Only registered on the loopback server with its same-origin request guard."""
+  def negotiate():
+    if apex_access and request.headers.get('X-Apex-Vision') == '1':
+      check = apex_access()
+      if check():
+        return check
+
+  @app.route('/road/clock', methods=['HEAD'])
+  def clock():
+    if not negotiate():
+      abort(403)
+    return Response(status=204, headers={'X-Apex-Time': str(time.clock_gettime_ns(time.CLOCK_BOOTTIME)),
+                                         'Cache-Control': 'no-store'})
+
   def response(stream):
     if not stream_lock.acquire(blocking=False):
       return jsonify(error="Camera already in use."), 409
@@ -128,11 +197,17 @@ def register_preview(app, parked, onroad_camera):
     if not onroad_camera():
       return jsonify(error="Onroad camera unavailable."), 409
 
+    lens = request.args.get("camera", "road")
+    if lens == "wide":
+      return response(lambda: wide_packets(onroad_camera))
+    if lens != "road":
+      abort(400)
+    apex = negotiate()
     overlay = request.headers.get("X-Road-Overlay") == "1"
 
     def stream():
       video = packets(msgq.sub_sock("qRoadEncodeData", timeout=300), onroad_camera,
-                         startup_timeout=4, check_interval=.1)
+                         startup_timeout=4, check_interval=.1, apex=apex)
       yield from synchronized_packets(video) if overlay else video
     return response(stream)
 
@@ -144,6 +219,7 @@ def register_preview(app, parked, onroad_camera):
     if subprocess.run(["pgrep", "-x", "camerad|encoderd"], stdout=subprocess.DEVNULL).returncode != 1:
       return jsonify(error="Camera already in use."), 409
 
+    apex = negotiate()
     def stream():
       if not parked():
         return
@@ -151,7 +227,7 @@ def register_preview(app, parked, onroad_camera):
         def keep_running():
           return all(child.poll() is None for child in children) and preview_ready(parked)
         yield from packets(msgq.sub_sock("qRoadEncodeData", timeout=300), keep_running,
-                           startup_timeout=4, check_interval=.25)
+                           startup_timeout=4, check_interval=.25, apex=apex)
     return response(stream)
 
 

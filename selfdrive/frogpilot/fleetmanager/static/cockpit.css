@@ -49,7 +49,7 @@ time{font-size:16px;font-weight:600}
 .strip>:is(div,button):nth-child(even) svg,.signals>div:nth-child(2) svg,.tools>*:nth-child(3n+2) svg{color:var(--violet)}
 nav{height:var(--bottom);gap:6px;justify-content:center}
 nav a{justify-content:center;gap:10px;padding:0 16px;height:65%;border:1px solid transparent;border-radius:16px;color:var(--muted);font-weight:580;font-size:clamp(14px,1.45vw,19px);flex:1}
-nav a[aria-current],nav a:hover,.tools>*:hover,#expand:hover{background:#123049;border-color:#235976;color:#95f5ff}
+nav a[aria-current],.tools>*:hover,#expand:hover{background:#123049;border-color:#235976;color:#95f5ff}
 #hal{color:#eee9ff;background:linear-gradient(112deg,#252a59,#332451);border-color:#6b559c}
 #hal svg{color:#cdb7ff;filter:drop-shadow(0 0 7px #b492ff)}
 .title{justify-content:space-between;margin:5px 0 18px;gap:10px;color:var(--muted)}
@@ -88,18 +88,23 @@ nav a[aria-current],nav a:hover,.tools>*:hover,#expand:hover{background:#123049;
  .tools>*{gap:10px;font-size:14px;min-height:72px;padding:11px}.plot{padding:12px}
  .title{font-size:13px}.plot small{font-size:10px}
 }
-#switches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-#switches article{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px;border-radius:18px;border:1px solid var(--line);background:var(--panel)}
-#switches small{display:block;color:var(--muted);margin-top:5px}
-#switches button{height:44px;min-width:44px;border-radius:13px;color:#dae6ff;background:#25314a;font-weight:650}
+#switches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#switches article{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-radius:16px;border:1px solid var(--line);background:#101829}
+#switches article b{font-weight:620}
+#switches small{display:block;color:var(--muted);margin-top:4px;font-size:13px;line-height:1.35}
+#switches .waiting{border-color:#8a6a34}
+#switches .waiting small{color:#ffcb78}
+#switches button{height:52px;min-width:52px;border-radius:14px;font-size:16px;color:#dae6ff;background:#25314a;font-weight:650}
 #switches button[role=switch]{min-width:76px;border-radius:25px;display:flex;align-items:center;justify-content:space-evenly;gap:4px}
 #switches button[role=switch]:before{content:"";background:currentColor;width:16px;height:16px;border-radius:50%}
 #switches [aria-checked=true]{color:#001a25;background:var(--ice);flex-direction:row-reverse}
+#switches .stepper button{font-size:24px;font-weight:500}
+#switches button:active,.quick-actions button:active,nav a:active{transform:scale(.97)}
 #switches button:disabled{opacity:.62;cursor:default}
 .stepper{display:flex;align-items:center;gap:8px;font-size:14px;white-space:nowrap}
 #saved{margin:0 0 13px;font-size:14px}
 @media(max-width:950px){#switches article{padding:12px;font-size:14px}#switches small{font-size:12px}nav a{padding:0 6px}}
-@media(max-width:700px){#switches{grid-template-columns:1fr}nav a{padding:0 2px;font-size:10px}}
+@media(max-width:700px){#switches{grid-template-columns:1fr}nav a{padding:0 2px;font-size:11px}}
 
 .strip button{height:100%;min-height:44px;text-align:left;justify-content:flex-start;border-radius:14px}
 .strip button:hover,.strip button:active{background:#142640}
@@ -127,8 +132,10 @@ dialog button:disabled:not(.selected){opacity:.55}
 @media(max-height:510px){dialog{padding:12px 16px;font-size:14px;width:min(94vw,590px)}dialog p{margin:9px 0;line-height:1.32}}
 #cruise-tile{min-height:44px;transform:translateY(-13px);border-radius:14px}
 #cruise-tile:hover{background:#142640}
-#max-speed{font:inherit;padding:12px;background:#1b2943;color:white;border-radius:12px;border:1px solid #527092}
-#max-set,#max-pair{background:#72e9ff;color:#041729;font-weight:650}
+#max-dialog #max-presets button{min-height:62px;font-size:19px}
+#max-dialog .actions{margin-top:14px}
+#max-help{font-size:13px;color:var(--muted)}
+#max-pair{background:#72e9ff;color:#041729;font-weight:650}
 .scene{overflow:hidden}
 #road-view{position:absolute;top:15%;width:100%;height:64%;z-index:-1}
 .scene[data-live=true] .road-art,.scene[data-onroad=true] .road-art{display:none}
@@ -155,3 +162,5 @@ dialog button:disabled:not(.selected){opacity:.55}
 #replay-link{position:absolute;bottom:3%;left:51%;padding:10px 12px;z-index:2;border-radius:24px;background:#203354;color:var(--ice);font-weight:650}
 #replay-link:not([hidden])+#road-demo{right:51%;padding:10px 11px}
 #replay-link:not([hidden]),#replay-link:not([hidden])+#road-demo{white-space:nowrap;font-size:clamp(11px,3.7cqw,15px)}
+@media(hover:hover){nav a:hover{background:#123049;border-color:#235976;color:#95f5ff}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

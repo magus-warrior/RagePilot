@@ -845,7 +845,10 @@ class Controls:
     # transition back to model steering even if recovery state is unchanged.
     tracking = lane_status.get('lane_reference_active') is True
     lane_state = (lane_status.get('centering_condition'), lane_status.get('path_recovery_state'), tracking)
-    lane_due = (cue or tracking or lane_state != getattr(self, 'last_lane_status', None)) and (
+    # Apex falls back to the model for seconds at a time. The phone drops a
+    # status after half a second, so keep that one just as fresh.
+    apex = lane_status.get('centering_mode') == 'apex'
+    lane_due = (cue or tracking or apex or lane_state != getattr(self, 'last_lane_status', None)) and (
       now_monotonic - self.ragepilot_steering_last_publish_monotonic >= .20)
     if cue != getattr(self, 'last_wide_lane_cue', None):
       self.last_wide_lane_cue = cue
@@ -934,7 +937,8 @@ class Controls:
     output = self.sm['carOutput'].actuatorsOutput
     fault = getattr(CS, 'steerFaultTemporary', False) or getattr(CS, 'steerFaultPermanent', False)
     limited, paired, aligned = self.starpilot_path_recovery.feedback.check(
-      output, self.sm.logMonoTime.get('carOutput', 0) * 1e-9, now, valid and not fault, self.steer_limited)
+      output, self.sm.logMonoTime.get('carOutput', 0) * 1e-9, now, valid and not fault, self.steer_limited,
+      motor=getattr(CS, 'steeringTorqueEps', None), limits=getattr(self, 'camry_torque_limits', None))
     # Matching a deliberately paced return is not evidence that extra
     # centering is available. Resume with fresh observations after release.
     if getattr(self.LaC, 'return_limit', None) is not None:
@@ -957,6 +961,9 @@ class Controls:
     # A veto can clear the selected side in update(). Do not transfer
     # its observations to ordinary centering on that same tick.
     wide = self.starpilot_path_recovery.wide
+    # The accelerator asks for speed, not steering. Apex keeps the lane
+    # through a press. The other modes still hand back to the model.
+    gas = getattr(CS, 'gasPressed', False) and mode != 'apex'
     # A prompt alone does not cancel a verified boundary. A gesture,
     # manual selection and all driver vetoes still take priority.
     prompt = wide.opened is not None and not getattr(getattr(self, 'camry_lane', None), 'following_boundary', False)
@@ -968,7 +975,7 @@ class Controls:
       enabled=recovery_enabled(self.CP, self.LaC, self.frogpilot_toggles),
       active=lateral_active and (CS.vEgo >= 5. or traffic_centering) and not CS.brakePressed,
       midpoint_allowed=midpoint_allowed, traffic_centering=traffic_centering,
-      lane_first=not getattr(CS, "gasPressed", False),
+      lane_first=not gas,
       override=CS.steeringPressed, blinker=CS.leftBlinker or CS.rightBlinker, limited=limited, conditional=True,
       matched_output=paired, clearance_allowed=clearance_allowed,
       confidence_pct=getattr(self, "lane_confidence_pct", 90),
@@ -981,7 +988,7 @@ class Controls:
     lane = getattr(self, 'camry_lane', None)
     if lane is not None:
       ready = (midpoint_allowed and self.camry_inputs_fresh and status['path_recovery_enabled'] and not was_choosing
-               and not (CS.gasPressed or CS.brakePressed or CS.steeringPressed or CS.standstill
+               and not (gas or CS.brakePressed or CS.steeringPressed or CS.standstill
                         or CS.leftBlinker or CS.rightBlinker or self.LaC.driver_hold_frames or self.LaC.return_limit is not None)
                and str(model.meta.laneChangeState) == 'off' and str(model.meta.turnDirection) == 'none'
                and math.isfinite(CS.steeringTorqueEps) and math.isfinite(model.action.desiredCurvature))

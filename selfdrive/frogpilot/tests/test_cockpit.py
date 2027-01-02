@@ -1,5 +1,7 @@
 from unittest.mock import patch
 
+import pytest
+
 from openpilot.selfdrive.frogpilot.diagnostics import cockpit_snapshot
 from openpilot.selfdrive.frogpilot.fleetmanager import helpers
 from openpilot.selfdrive.frogpilot.fleetmanager.fleet_manager import app
@@ -93,6 +95,51 @@ def test_apex_requires_live_lane_reference():
   assert not active(lane_reference=None)
   for age in (None, -.01, .5, float('nan')):
     assert not active(age_s=age)
+
+
+def test_steering_label_names_what_is_steering():
+  lane = dict(active=True, holding=False, side='left', weight=1., reason='lane')
+  status = dict(mode='apex', reference='single', confirmed=True, age_s=.15, lane_reference=lane)
+  def read(lat=True, **changes):
+    d = cockpit_snapshot(dict(lat_active=lat, recovery={**status, **changes}))
+    return d['steering_source'], d['apex_active'], d['apex_side']
+  assert read() == ('apex', True, 'left')
+  assert read(lane_reference={**lane, 'side': 'right'}) == ('apex', True, 'right')
+  # The last side stays in the status after both markings return.
+  assert read(reference='midpoint') == ('apex', True, None)
+  off = {**lane, 'active': False, 'reason': 'no_room'}
+  assert read(reference='model', lane_reference=off) == ('model', False, None)
+  assert read(reference='midpoint', lane_reference={**off, 'holding': True}) == (None, False, None)
+  assert read(False) == (None, False, None)
+  assert read(age_s=.5) == (None, False, None)
+  assert read(mode='pulse') == (None, False, None)
+  assert read(lane_reference=None) == (None, False, None)
+
+
+@pytest.mark.parametrize('mode, count', [('apex', 5), ('pulse', 1)])
+def test_model_steering_stays_fresh_in_apex(mode, count):
+  # Run the actual schedule for one second without tracking or transitions.
+  import ast
+  import inspect
+  import textwrap
+  from types import SimpleNamespace as NS
+  from openpilot.selfdrive.controls import controlsd
+  source = textwrap.dedent(inspect.getsource(controlsd.Controls._publish_ragepilot_steering_status))
+  tree = ast.parse(source)
+  body = tree.body[0].body
+  start = next(i for i, n in enumerate(body) if ast.unparse(n).startswith('now_monotonic'))
+  end = next(i for i, n in enumerate(body) if ast.unparse(n).startswith('self.ragepilot_steering_last_publish_monotonic ='))
+  tree.body[0].body = body[start:end+1] + ast.parse('sent.append(now_monotonic)').body
+  clock, sent = [10.], []
+  names = dict(vars(controlsd), time=NS(monotonic=lambda: clock[0]), sent=sent, transition=False, state='stock', transition_publish=False)
+  exec(compile(tree, 'schedule', 'exec'), names)
+  status = dict(centering_mode=mode, centering_condition='weak_lines', path_recovery_state='gated', lane_reference_active=False)
+  c = NS(sm=NS(frame=1), starpilot_path_recovery=NS(status=status), last_lane_status=('weak_lines', 'gated', False), last_wide_lane_cue=None,
+         ragepilot_steering_publish_pending=False, ragepilot_steering_last_publish_monotonic=9.99)
+  for i in range(1, 101):
+    c.sm.frame, clock[0] = i, 10.+i*.01
+    names['_publish_ragepilot_steering_status'](c, None)
+  assert count <= len(sent) <= count+1
 
 
 def test_phone_uses_current_steering_and_expires_cached_health():

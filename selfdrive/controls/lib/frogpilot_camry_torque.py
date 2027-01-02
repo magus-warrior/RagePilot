@@ -280,7 +280,7 @@ class FrogPilotCamryTorque(LatControl):
       self.return_limit = None
     return steer
 
-  def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles, *, centering=False, fresh_inputs=False, lane_reference=False, ordinary_lane=False):
+  def update(self, active, CS, VM, params, steer_limited_by_safety, desired_curvature, curvature_limited, lat_delay, llk, model_data, frogpilot_toggles, *, centering=False, fresh_inputs=False, lane_reference=False, ordinary_lane=False, centering_error=0.):
     pid_log = log.ControlsState.LateralTorqueState.new_message()
     # At city speeds the low-speed gain amplifies small wheel and model
     # increments. On a nearly straight road they can trip the steering
@@ -301,7 +301,9 @@ class FrogPilotCamryTorque(LatControl):
               getattr(CS, 'canValid', False) and not (CS.steerFaultTemporary or CS.steerFaultPermanent) and
               (gentle or abs(desired_curvature)*CS.vEgo**2 <= (.5 if CS.vEgo >= 22. else .25)) and abs(getattr(CS, 'steeringRateDeg', math.inf)) <= 6. and
               not (CS.steeringPressed or self.driver_hold_frames or self.return_limit is not None) and
-              not (CS.leftBlinker or CS.rightBlinker or CS.brakePressed or CS.gasPressed) and
+              not (CS.leftBlinker or CS.rightBlinker or CS.brakePressed or
+                   # Keep the filter while the lane steers through a press.
+                   (CS.gasPressed and not ordinary)) and
               model_data is not None and str(model_data.meta.laneChangeState) == 'off' and str(model_data.meta.turnDirection) == 'none')
     # Restrict this smoothing to unmodified model requests on gentle roads.
     # The stronger two-line case already has its own feedback filter.
@@ -425,10 +427,15 @@ class FrogPilotCamryTorque(LatControl):
       # TODO jerk is weighted by lat_delay for legacy reasons, but should be made independent of it
       ff += get_friction(error, lateral_accel_deadzone, FRICTION_THRESHOLD, self.torque_params, True) * self.torque_params.latAccelFactor
 
+      # During a ramp, the general limit flag also covers requests still in
+      # flight. Only count an unmet centering demand when both the current
+      # request and the request due now call for more in the same direction.
+      correcting = (centering_error * raw_error > 0. and centering_error * error_lsf > 0. and
+                    centering_error * expected_lateral_accel > 0. and centering_error * (expected_lateral_accel - measurement) > 0.)
       # A driver press can leave a delayed zero hold after the sensor returns
       # to neutral. Do not build integral against a command that can still
       # be suppressed by yield_to_driver, including the last held tick.
-      freeze_integrator = (steer_limited_by_safety or CS.steeringPressed or self.driver_hold_frames > 0 or
+      freeze_integrator = ((steer_limited_by_safety and not correcting) or CS.steeringPressed or self.driver_hold_frames > 0 or
                            self.return_limit is not None or CS.vEgo < 5.)
       output_lataccel = self.pid.update(pid_log.error,
                                        -measurement_rate,

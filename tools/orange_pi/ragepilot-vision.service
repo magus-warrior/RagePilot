@@ -1,0 +1,17 @@
+[Unit]
+Description=RagePilot paired USB video receiver
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/ragepilot-vision
+TimeoutStartSec=infinity
+ExecStartPre=/bin/sh -c 'until /usr/bin/ip -4 -o addr show | /usr/bin/grep -Fq "inet 10.77.5.2/30 "; do sleep 2; done'
+ExecStart=/usr/bin/python3 -B -u bridge.py --listen 10.77.5.2 --keys keys --quiet
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

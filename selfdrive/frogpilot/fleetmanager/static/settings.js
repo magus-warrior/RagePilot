@@ -38,7 +38,9 @@ window.cockpitSettings = function (save) {
       const val=state.queued?.[key] ?? values[key];
       const row=document.createElement('article'), text=document.createElement('div'), title=document.createElement('b'), note=document.createElement('small');
       title.textContent=name;
-      note.textContent=state.queued?.[key]!==undefined?'Queued · currently '+(values[key]?'on':'off'):desc;
+      const waiting=state.queued?.[key]!==undefined;
+      row.classList.toggle('waiting',waiting);
+      note.textContent=waiting?(key==='live_steering_delay'?'Turns '+(val?'on':'off')+' when steering is inactive':'Turns '+(val?'on':'off')+' when you cancel cruise'):desc;
       text.append(title,note);
       row.append(text);
       function action(label,v) {
@@ -51,7 +53,7 @@ window.cockpitSettings = function (save) {
       }
       if (val==null) row.append('Unavailable');
       else if (Array.isArray(options)) {
-        row.className='choice';
+        row.classList.add('choice');
         const choices=document.createElement('div');
         choices.className='choices';
         for (const [v,label] of options) {
@@ -65,10 +67,21 @@ window.cockpitSettings = function (save) {
         const controls=document.createElement('div'), n=document.createElement('b');
         controls.className='stepper';
         const digits=step===.01?2:1;
-        const display=step===.01?val.toFixed(digits):val;
-        n.textContent=(key.startsWith('offset_') && val>0?'+':'')+display+(unit==='%'?'':' ')+unit;
-        const move=delta=>Math.min(max,Math.max(min,Number((val+delta).toFixed(digits))));
-        controls.append(action('−',move(-step)),n,action('+',move(step)));
+        const shown=v=>(key.startsWith('offset_') && v>0?'+':'')+(step===.01?v.toFixed(digits):v)+(unit==='%'?'':' ')+unit;
+        n.textContent=shown(val);
+        // Tap as fast as you like. Only the final value is saved.
+        let draft=val, settle;
+        const move=(label,delta)=>{
+          const b=action(label,val);
+          b.onclick=()=>{
+            draft=Math.min(max,Math.max(min,Number((draft+delta).toFixed(digits))));
+            n.textContent=shown(draft);
+            clearTimeout(settle);
+            settle=setTimeout(()=>{if (draft!==val) save(key,draft,name);},450);
+          };
+          return b;
+        };
+        controls.append(move('−',-step),n,move('+',step));
         if (key==='confidence') controls.append(action('Reset 90%',90));
         row.append(controls);
       } else {
@@ -93,7 +106,7 @@ window.cockpitSettings = function (save) {
     field('traffic_mode_entry_time','Traffic entry delay','Time before entering traffic mode.',{min:.5,max:30,step:.5,unit:'s'});
     field('traffic_mode_max_speed_mph','Traffic speed threshold','Upper speed for automatic traffic mode.',{min:5,max:60,step:1,unit:'mph'});
     section('Steering');
-    field('steering_mode','Steering mode','Applies with cruise MAIN off. Apex is experimental.',[['solo','Solo'],['carrot','CarrotPilot'],['apex','Apex']]);
+    field('steering_mode','Steering mode','Switches the next time cruise MAIN is off.',[['solo','Solo'],['carrot','CarrotPilot'],['apex','Apex']]);
     field('confidence','Lane confidence','Minimum confidence for lane tracking.',{min:60,max:90,step:1,unit:'%'});
     field('smart_saturation_warning','Steering warning','Warn when steering reaches its limit.');
     field('live_steering_delay','Steering delay learning','Estimate steering response during drives.');

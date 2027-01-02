@@ -11,19 +11,24 @@
 {% if request.is_secure and not config.RAGEPILOT_SCREENLESS %}<link rel="manifest" href="/static/cockpit.webmanifest">{% endif %}
 <title>RagePilot · Abrasax</title>
 <link rel="icon" href="/static/abrasax.svg">
-<link rel="stylesheet" href="/static/cockpit.css?v=replay1">
+<link rel="stylesheet" href="/static/cockpit.css?v=tap1">
 <link rel="stylesheet" href="/static/road-hud.css?v=lane67">
-<script src="/static/road-hud.js?v=lane67" defer></script>
+<script src="/static/road-hud.js?v=lane68" defer></script>
 <script src="/static/road-renderer.js?v=streets1" defer></script>
-<script src="/static/road-view.js?v=surround1" defer></script>
+{% if config.RAGEPILOT_SCREENLESS %}<script src="/static/apex-vision.js?v=1" defer></script>{% endif %}
+<script src="/static/road-view.js?v=apex1" defer></script>
 {% if config.RAGEPILOT_SCREENLESS %}<script src="/static/limit-review.js?v=1" defer></script>{% endif %}
-<link rel="stylesheet" href="/static/overview.css?v=stage1">
-<script src="/static/drive-stage.js?v=streets1" defer></script>
+<link rel="stylesheet" href="/static/overview.css?v=tap1">
+<script src="/static/drive-stage.js?v=streets2" defer></script>
 <script src="/static/drives.js?v=stage1" defer></script>
-<script src="/static/settings.js?v=follow1" defer></script>
-<script src="/static/cockpit.js?v=drives1" defer></script>
+<script src="/static/settings.js?v=tap1" defer></script>
+<script src="/static/cockpit.js?v=tap1" defer></script>
 {% if config.RAGEPILOT_SCREENLESS %}
 <style>
+  #apex-analysis{display:none;pointer-events:none;position:absolute;left:2%;bottom:21%;width:min(36%,38cqh);border:1px solid #75ebba;border-radius:8px;overflow:hidden;background:#071c19;color:#98ffcf;z-index:2}
+  #apex-analysis:has(canvas:not([hidden])){display:block}
+  #apex-analysis canvas{display:block;position:static;width:100%;height:auto}
+  #apex-analysis span{display:block;font:700 10px system-ui;letter-spacing:.04em;padding:3px 6px}
   #limit-review:not([hidden]){position:fixed;z-index:120;left:50%;transform:translateX(-50%);top:max(8px,env(safe-area-inset-top));width:max-content;max-width:96vw;display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;padding:9px 12px;background:#101b30;color:white;border:2px solid #ffcb78;border-radius:18px;box-shadow:0 4px 22px #0008}
   #limit-review button{min-height:46px;padding:8px 14px;font:600 16px system-ui;background:#253856;border-radius:12px;color:white}
   #limit-review button[data-choice=yes]{background:#8debd8;color:#071927}
@@ -87,6 +92,7 @@
       <div class="mode"><i></i><span id="road">Waiting for device</span></div>
       <div class="road-art" aria-hidden="true"></div>
       <canvas id="road-view" hidden aria-label="Road visualization"></canvas>
+      {% if config.RAGEPILOT_SCREENLESS %}<div id="apex-analysis"><span>Apex Vision</span><canvas hidden aria-label="Matched camera frame with Pi detections"></canvas></div>{% endif %}
       <canvas id="road-inset" hidden aria-label="3D road below camera"></canvas>
       <div class="hud" aria-label="Driving display">
         <button id="road-max" class="hud-limit" aria-label="Cruise MAX and speed presets"><span>MAX ⌄<b id="hud-max">—</b></span><span id="sign" hidden>SPEED<br>LIMIT<b id="hud-sign"></b></span></button>
@@ -101,6 +107,7 @@
       <div id="view-buttons">
         <button id="graphics" aria-pressed="true">3D</button>
         <button id="video-view" aria-pressed="false">Camera</button>
+        {% if config.RAGEPILOT_SCREENLESS %}<button id="wide-view" aria-pressed="false" hidden>Wide</button>{% endif %}
         {% if request.is_secure %}<button id="road-voice" aria-label="Hey Hal"><svg><use href="#mic"/></svg></button>{% endif %}
         {% if config.RAGEPILOT_SCREENLESS %}<button id="speaker" aria-label="Alert sounds off" aria-haspopup="dialog">🔇</button>{% endif %}
         <button id="road-options" aria-label="Display options" aria-haspopup="dialog"><svg><use href="#sliders"/></svg></button>
@@ -144,7 +151,7 @@
   {% if request.is_secure %}
   <button id="nav-settings" aria-haspopup="dialog">Navigation &amp; Mapbox key</button>
   <div id="device-power"><button id="device-reboot">Reboot device</button><span id="power-note" role="status"></span></div>
-  <script src="/static/device-reboot.js?v=cruise-main-4" defer></script>
+  <script src="/static/device-reboot.js?v=queue5" defer></script>
   {% endif %}
   <div id="settings-totals" class="totals"></div>
   <div id="shortcuts" class="shortcuts"></div>
@@ -206,8 +213,8 @@
   <div id="catalog"></div>
   <div id="warning" hidden>
     <strong id="gate"></strong>
-    <p>Available in Drive. Turn cruise MAIN fully off and disengage steering and acceleration control. Cancel alone leaves MAIN on.</p>
-    <p>With fresh vehicle data and those checks clear, the device will reboot and disable model randomization. The request expires after two minutes. Closing this window does not cancel it.</p>
+    <p>Confirm once, even in Drive. The device waits for cruise MAIN off and inactive steering and acceleration controls. Cancel alone leaves MAIN on.</p>
+    <p>With fresh vehicle data and those checks clear, the device will reboot automatically and disable model randomization. The request expires after two minutes. Closing this window does not cancel it.</p>
   </div>
   <div class="actions"><button id="back" hidden>Back</button><button id="reboot" hidden>Confirm reboot</button><button id="cancel-reboot" hidden>Cancel pending reboot</button></div>
 </dialog>
@@ -262,7 +269,7 @@
   <button id="hal-close" aria-label="Stop listening and close">×</button>
   {% include 'hal_overlay.html' %}
 </aside>
-<link rel="stylesheet" href="/static/hal-panel.css">
-<script src="/static/hal.js?v=dec28speed1"></script>
+<link rel="stylesheet" href="/static/hal-panel.css?v=tap1">
+<script src="/static/hal.js?v=tap1"></script>
 {% endif %}
 </body></html>

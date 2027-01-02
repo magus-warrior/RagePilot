@@ -925,44 +925,46 @@ def cockpit_offsets():
           for i, (lower, upper) in enumerate(zip((-1,) + bounds, bounds), 1)}
 
 
-def cockpit_controls(change=None, *, device=False):
+def cockpit_controls(change=None, *, device=False, live=False):
+  """live saves while driving. The phone handler decides which settings may use it."""
   from openpilot.selfdrive.frogpilot.fleetmanager import device_settings
+  require_offroad = (lambda: None) if live else _require_ragepilot_offroad
   # Serialize against the existing settings editor. Never accept a whole
   # browser-side config snapshot that could overwrite unrelated changes.
   with _ragepilot_config_lock:
     config = read_ragepilot_config(params)
     offsets = cockpit_offsets()
     if change is not None:
-      _require_ragepilot_offroad()
+      require_offroad()
       if not isinstance(change, dict) or len(change) != 1:
         raise ValueError("Choose one control.")
       key, value = next(iter(change.items()))
       if key == "speed_limit_controller" and type(value) is bool:
-        _require_ragepilot_offroad()
+        require_offroad()
         params.put_bool("SpeedLimitController", value)
         update_frogpilot_toggles()
       elif key in offsets:
         band = offsets[key]
         if type(value) is not int or abs(value) > band['limit']:
           raise ValueError('Invalid speed limit offset.')
-        _require_ragepilot_offroad()
+        require_offroad()
         if key not in cockpit_offsets():
           raise ValueError('Units changed. Refresh controls.')
         params.put(band['param'], str(value))
         update_frogpilot_toggles()
       elif device and key in ('takeoff_style', 'pickup'):
         updated = normalize_ragepilot_config(_driving_fields(change), base=config, partial=True)
-        _require_ragepilot_offroad()
+        require_offroad()
         write_ragepilot_config(updated, params)
         update_frogpilot_toggles()
       elif device and key in device_settings.options(params):
-        _require_ragepilot_offroad()
+        require_offroad()
         device_settings.write(params, key, value)
         update_frogpilot_toggles()
       elif key in COCKPIT_FIELDS:
         updated = normalize_ragepilot_config(change, base=config, partial=True)
-        _require_ragepilot_offroad()
-        _save_ragepilot_config(asdict(updated))
+        require_offroad()
+        _save_ragepilot_config(asdict(updated), live=live)
       else:
         raise ValueError("Unknown control or invalid value.")
       config = read_ragepilot_config(params)
@@ -1023,8 +1025,9 @@ def set_ragepilot_config(request_data):
     return _save_ragepilot_config(request_data)
 
 
-def _save_ragepilot_config(request_data):
-  _require_ragepilot_not_onroad()
+def _save_ragepilot_config(request_data, *, live=False):
+  if not live:
+    _require_ragepilot_not_onroad()
 
   request_data = dict(request_data)
   steering_request_present = "experimental_steering_response_requested" in request_data
@@ -1056,8 +1059,9 @@ def _save_ragepilot_config(request_data):
   config = normalize_ragepilot_config(request_data, base=current, partial=True)
   driving_fields = ("pickup_strength", "matched_lead_prediction", "accel_boost")
   preference_changed = any(getattr(current, key) != getattr(config, key) for key in driving_fields)
-  _require_ragepilot_not_onroad()
-  if steering_request_changed or preference_changed:
+  if not live:
+    _require_ragepilot_not_onroad()
+  if steering_request_changed or (preference_changed and not live):
     _require_ragepilot_offroad()
   write_ragepilot_config(config, params)
   if steering_request_changed:

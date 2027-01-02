@@ -35,31 +35,7 @@ def ready(sm, now, params, shared):
 
 
 def confirm():
-  from cereal import messaging
-  from openpilot.common.params import Params
-  control = model_reboot.coordinator()
-  shared = Params('/dev/shm/params')
-  sm = messaging.SubMaster(['deviceState', 'managerState', 'pandaStates', 'carState', *model_reboot.SERVICES], poll='pandaStates')
-  # Use the same single-request coordinator and stable-time test as the
-  # model picker, with no delayed or background reboot after a failed check.
-  with control.lock:
-    control.submit_device(start_thread=False)
-    generation = control.generation
-    try:
-      deadline = time.monotonic() + 4
-      while time.monotonic() < deadline:
-        sm.update(100)
-        now = time.monotonic()
-        ok, message = ready(sm, now, control.params, shared)
-        if not control.step(generation, ok, message, now):
-          state = control.status()
-          if state['state'] == 'rebooting':
-            return state
-          raise ValueError(state['message'])
-      raise ValueError(message if not ok else 'Device state changed. Confirm again.')
-    finally:
-      if control.status()['pending']:
-        control.cancel(device_only=True)
+  return model_reboot.coordinator().submit_device()
 
 
 def register(app, paired):
@@ -72,6 +48,13 @@ def register(app, paired):
         not request.is_json or not request.content_length or request.content_length > 256 or not paired()):
       return jsonify(error='Use your paired HTTPS app.'), 403
     data = request.get_json(silent=True)
+    if data == {'action': 'status'}:
+      return jsonify(model_reboot.coordinator().status())
+    if data == {'action': 'cancel'}:
+      try:
+        return jsonify(model_reboot.coordinator().cancel(device_only=True))
+      except ValueError as exc:
+        return jsonify(error=str(exc)), 409
     with lock:
       if data == {'action':'review'}:
         ticket = secrets.token_hex(16)

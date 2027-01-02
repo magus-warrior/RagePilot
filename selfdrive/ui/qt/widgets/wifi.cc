@@ -30,7 +30,7 @@ WiFiPromptWidget::WiFiPromptWidget(QWidget *parent) : QFrame(parent) {
     setup_layout->addLayout(title_layout);
 
     QLabel *desc = new QLabel(tr("Connect to Wi-Fi to upload driving data and help improve openpilot"));
-    desc->setStyleSheet("font-size: 30px; color: #d4c8e5; font-weight: 400;");
+    desc->setStyleSheet("font-size: 30px; color: #a3b8d2; font-weight: 400;");
     desc->setWordWrap(true);
     setup_layout->addWidget(desc);
 
@@ -41,11 +41,11 @@ WiFiPromptWidget::WiFiPromptWidget(QWidget *parent) : QFrame(parent) {
         font-size: 30px;
         font-weight: 500;
         border-radius: 16px;
-        background-color: #65428b;
+        background-color: #1e4265;
         padding: 15px;
       }
       QPushButton:pressed {
-        background-color: #815aa7;
+        background-color: #29557e;
       }
     )");
     setup_layout->addWidget(settings_btn);
@@ -75,7 +75,7 @@ WiFiPromptWidget::WiFiPromptWidget(QWidget *parent) : QFrame(parent) {
     uploading_layout->addLayout(title_layout);
 
     QLabel *desc = new QLabel(tr("Training data will be pulled periodically while your device is on Wi-Fi"));
-    desc->setStyleSheet("font-size: 30px; color: #d4c8e5; font-weight: 400;");
+    desc->setStyleSheet("font-size: 30px; color: #a3b8d2; font-weight: 400;");
     desc->setWordWrap(true);
     uploading_layout->addWidget(desc);
   }
@@ -104,7 +104,7 @@ WiFiPromptWidget::WiFiPromptWidget(QWidget *parent) : QFrame(parent) {
     not_uploading_layout->addLayout(title_layout);
 
     QLabel *desc = new QLabel(tr("Toggle off the 'Turn Off Data Uploads' toggle to re-enable uploads."));
-    desc->setStyleSheet("font-size: 30px; color: #d4c8e5; font-weight: 400;");
+    desc->setStyleSheet("font-size: 30px; color: #a3b8d2; font-weight: 400;");
     desc->setWordWrap(true);
     not_uploading_layout->addWidget(desc);
   }
@@ -112,7 +112,7 @@ WiFiPromptWidget::WiFiPromptWidget(QWidget *parent) : QFrame(parent) {
 
   setStyleSheet(R"(
     WiFiPromptWidget {
-      background-color: #201930;
+      background-color: #101a2b;
       border-radius: 16px;
     }
   )");

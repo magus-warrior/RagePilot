@@ -94,6 +94,32 @@ def frogpilot_boot_functions(build_metadata, params_cache):
 
   threading.Thread(target=backup_thread, daemon=True).start()
 
+def _set_boot_logo(boot_dir=Path("/usr/comma"), *, restore=False):
+  # AGNOS 20.8 draws a landscape texture. The older compositor rotates a
+  # portrait image and accepts PNG data at its legacy bg.jpg path.
+  root = Path(__file__).parent
+  images = root / "assets/other_images"
+  if (boot_dir / "bg.png").is_file():
+    target = boot_dir / "bg.png"
+    source = images / "stock_bg.png" if restore else root / "fleetmanager/static/ragepilot-boot.png"
+  elif (boot_dir / "bg.jpg").is_file():
+    target = boot_dir / "bg.jpg"
+    source = images / ("stock_bg.jpg" if restore else "abrasax_boot_logo.png")
+  else:
+    return
+
+  if not source.is_file() or filecmp.cmp(source, target, shallow=False):
+    return
+
+  options = subprocess.run(["findmnt", "-no", "OPTIONS", "/"], capture_output=True, text=True).stdout.strip()
+  if not options:
+    return
+  run_cmd(["sudo", "mount", "-o", "remount,rw", "/"], "Remounted / as read-write", "Failed to remount / as read-write")
+  try:
+    run_cmd(["sudo", "cp", source, target], "Updated boot logo", "Failed to update boot logo")
+  finally:
+    run_cmd(["sudo", "mount", "-o", f"remount,{options}", "/"], "Restored mount options", "Failed to restore mount options")
+
 def setup_frogpilot(build_metadata):
   run_cmd(["sudo", "mount", "-o", "remount,rw", "/persist"], "Successfully remounted /persist as read-write", "Failed to remount /persist")
   run_cmd(["sudo", "chmod", "0777", "/cache"], "Successfully updated /cache permissions", "Failed to update /cache permissions")
@@ -129,14 +155,7 @@ def setup_frogpilot(build_metadata):
       if item.name not in {"params", "tracking"}:
         delete_file(item)
 
-  boot_logo_location = Path("/usr/comma/bg.jpg")
-  frogpilot_boot_logo = Path(__file__).parent / "assets/other_images/abrasax_boot_logo.png"
-  if not filecmp.cmp(frogpilot_boot_logo, boot_logo_location, shallow=False):
-    stock_mount_options = subprocess.run(["findmnt", "-no", "OPTIONS", "/"], capture_output=True, text=True).stdout.strip()
-
-    run_cmd(["sudo", "mount", "-o", "remount,rw", "/"], "Successfully remounted / as read-write", "Failed to remount / as read-write")
-    run_cmd(["sudo", "cp", frogpilot_boot_logo, boot_logo_location], "Successfully replaced boot logo", "Failed to replace boot logo")
-    run_cmd(["sudo", "mount", "-o", f"remount,{stock_mount_options}", "/"], "Successfully restored stock mount options", "Failed to restore stock mount options")
+  _set_boot_logo()
 
   persist_comma_path = Path("/persist/comma")
   backup_comma_path = Path("/data/backup_comma")
@@ -170,10 +189,5 @@ def setup_frogpilot(build_metadata):
     subprocess.run(["sudo", "python3", "/persist/frogsgomoo.py"], check=True)
 
 def uninstall_frogpilot():
-  boot_logo_location = Path("/usr/comma/bg.jpg")
-  stock_boot_logo = Path(__file__).parent / "assets/other_images/stock_bg.jpg"
-
-  run_cmd(["sudo", "mount", "-o", "remount,rw", "/"], "Successfully remounted / as read-write", "Failed to remount / as read-write")
-  run_cmd(["sudo", "cp", stock_boot_logo, boot_logo_location], "Successfully restored boot logo", "Failed to restore boot logo")
-
+  _set_boot_logo(restore=True)
   HARDWARE.uninstall()

@@ -1,6 +1,7 @@
 #include "selfdrive/ui/qt/onroad/rage_marker.h"
 #include "selfdrive/ui/qt/onroad/annotated_camera.h"
 
+#include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
@@ -49,6 +50,8 @@ AnnotatedCameraWidget::AnnotatedCameraWidget(VisionStreamType type, QWidget* par
   main_layout->setMargin(UI_BORDER_SIZE);
   main_layout->setSpacing(0);
 
+  viewSelector = new lcd::ViewSelector(this);
+  viewSelector->hide();
   speed_limit_btn = new SpeedLimitButton(this);
   speed_limit_btn->hide();
 
@@ -145,6 +148,28 @@ void AnnotatedCameraWidget::updateState(int alert_height, const UIState &s) {
   speed_limit_btn->updateState(s.scene.longitudinal_control, s.scene.speed_limit_controller, vienna);
   speed_limit_btn->setGeometry(setSpeedRect().adjusted(12, 204, -12, -12));
   speed_limit_btn->setVisible(s.scene.longitudinal_control && show_speed_sign && !hideBottomIcons && !bigMapOpen);
+
+  // Keep the navigation cue, driver monitor and optional pause icons clear.
+  const int extras = 96*int(cemStatus) + 144*(int(lateralPaused)+int(longitudinalPaused));
+  const int left = std::max(604, rightHandDM ? 0 : 232 + 250*int(onroadDistanceButton) + extras);
+  const int right = rightHandDM ? 232 + extras : 24;
+  const bool showViews = !hideBottomIcons && !alert_height && !mapOpen && cameraView != 1 &&
+                         width() >= std::max(1400, left+680+right) && height() >= 720;
+  if (showViews) {
+    const int x = std::clamp((width()-680)/2, left, width()-680-right);
+    viewSelector->setGeometry(x, height()-112-(roadNameUI ? 56 : 0), 680, 94);
+  }
+  viewSelector->setVisible(showViews);
+  // VisionIPC normally drives repaints. Also clear the last rendered scene
+  // if the stream stalls, or an alert or map takes priority.
+  if (display.view != lcd::View::Camera) {
+    const uint64_t now = nanos_since_boot();
+    if (!showViews || !lcd::fresh(s,"modelV2",now) || !lcd::fresh(s,"carState",now)) update();
+  }
+}
+
+lcd::Layout AnnotatedCameraWidget::driveLayout(bool available) const {
+  return lcd::layoutFor(size(), viewSelector->choice(), available && !viewSelector->isHidden());
 }
 
 QRect AnnotatedCameraWidget::setSpeedRect() const {
@@ -171,31 +196,48 @@ void AnnotatedCameraWidget::drawHud(QPainter &p) {
 
   // Header gradient
   QLinearGradient bg(0, UI_HEADER_HEIGHT - (UI_HEADER_HEIGHT / 2.5), 0, UI_HEADER_HEIGHT);
-  bg.setColorAt(0, QColor(21, 8, 48, 155));
-  bg.setColorAt(1, QColor(16, 11, 42, 0));
-  p.fillRect(0, 0, width(), UI_HEADER_HEIGHT, bg);
+  bg.setColorAt(0, QColor(5, 14, 30, 166));
+  bg.setColorAt(1, QColor(7, 17, 35, 0));
+  // Darken only the camera. Keep the distance badge and horizon legible.
+  if (display.view != lcd::View::Model) {
+    const int cameraWidth = display.view == lcd::View::Split ? display.scene.left() : width();
+    p.fillRect(0, 0, cameraWidth, UI_HEADER_HEIGHT, bg);
+  }
+  if (display.view == lcd::View::Split && !hideSpeed && standstillDuration <= 1) {
+    p.save();
+    p.translate(width()/2, 0);
+    QPainterPath panel;
+    panel.moveTo(-195,-2);
+    panel.lineTo(-168,241);
+    panel.cubicTo(-162,300,-130,311,0,311);
+    panel.cubicTo(130,311,162,300,168,241);
+    panel.lineTo(195,-2);
+    panel.closeSubpath();
+    QLinearGradient paint(0,0,0,312);
+    paint.setColorAt(0,QColor("#071123"));
+    paint.setColorAt(1,QColor("#152c45"));
+    p.setPen(QPen(QColor("#41627b"),2));
+    p.setBrush(paint);
+    p.drawPath(panel);
+    p.restore();
+  }
   if (width() >= 1400 && !hideBottomIcons && !hideSpeed && !mapOpen && !alertHeight && standstillDuration <= 1) {
     if (brand.isNull()) {
-      brand = QPixmap(304, 44);
+      brand = QPixmap(312, 48);
       brand.fill(Qt::transparent);
       QPainter ink(&brand);
       ink.setRenderHint(QPainter::Antialiasing);
-      QFont face = InterFont(30, QFont::Black);
+      ink.setPen(Qt::NoPen);
+      ink.setBrush(QColor(6,16,34,185));
+      ink.drawRoundedRect(brand.rect(), 24, 24);
+      QImageReader reader("../frogpilot/fleetmanager/static/abrasax.svg");
+      reader.setScaledSize({66,35});
+      ink.drawImage(17,7,reader.read());
+      QFont face = InterFont(28, QFont::Bold);
       face.setLetterSpacing(QFont::AbsoluteSpacing, 5);
       ink.setFont(face);
-      ink.setPen(QColor(6, 4, 32, 220));
-      ink.drawText(brand.rect().translated(0, 2), Qt::AlignCenter, "ABRASAX");
-      QLinearGradient chrome(0, 9, 0, 34);
-      chrome.setColorAt(0., QColor("#ffffff"));
-      chrome.setColorAt(.52, QColor("#71faff"));
-      chrome.setColorAt(.53, QColor("#f79aff"));
-      chrome.setColorAt(1., QColor("#fff5ff"));
-      ink.setPen(QPen(chrome, 1));
-      ink.drawText(brand.rect(), Qt::AlignCenter, "ABRASAX");
-      for (int i = 0; i < 3; ++i) {
-        ink.fillRect(8+i*8, 13+i*7, 34-i*8, 3, QColor("#ff58bb"));
-        ink.fillRect(262, 13+i*7, 34-i*8, 3, QColor("#68eeff"));
-      }
+      ink.setPen(QColor("#e4f6ff"));
+      ink.drawText(QRect(88,0,212,48), Qt::AlignCenter, "ABRASAX");
     }
     p.drawPixmap((width()-brand.width())/2, 5, brand);
   }
@@ -462,8 +504,8 @@ void AnnotatedCameraWidget::drawHud(QPainter &p) {
     } else {
       p.setFont(InterFont(176, QFont::Bold));
       drawText(p, rect().center().x(), 210, speedStr);
-      p.setFont(InterFont(66));
-      drawText(p, rect().center().x(), 290, speedUnit, 200);
+      p.setFont(InterFont(50, QFont::DemiBold));
+      drawText(p, rect().center().x(), 273, speedUnit, 224);
     }
   }
 
@@ -515,8 +557,11 @@ void AnnotatedCameraWidget::updateFrameMat() {
   // 1) Put (0, 0) in the middle of the video
   // 2) Apply same scaling as video
   // 3) Put (0, 0) in top left corner of video
+  // Shift the projected video and its calibrated graphics together. Keep
+  // full resolution and crop the sides instead of stretching the camera.
+  if (display.cameraShift && w) frame_mat.v[3] += 2.f * display.cameraShift / w;
   s->car_space_transform.reset();
-  s->car_space_transform.translate(w / 2 - x_offset, h / 2 - y_offset)
+  s->car_space_transform.translate(w / 2 + display.cameraShift - x_offset, h / 2 - y_offset)
       .scale(zoom, zoom)
       .translate(-intrinsic_matrix.v[2], -intrinsic_matrix.v[5]);
 }
@@ -847,6 +892,9 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
   const double start_draw_t = millis_since_boot();
   const cereal::ModelDataV2::Reader &model = sm["modelV2"].getModelV2();
   const float v_ego = sm["carState"].getCarState().getVEgo();
+  const uint64_t now = nanos_since_boot();
+  const bool modelFresh = lcd::fresh(*s, "modelV2", now);
+  auto roadScene = driveLayout(true).view == lcd::View::Camera ? std::nullopt : lcd::readScene(*s, laneGuide, now);
   bool draw_world_objects = false;
 
   // draw camera frame
@@ -854,7 +902,7 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
     std::lock_guard lk(frame_lock);
 
     if (frames.empty()) {
-      if (skip_frame_count > 0) {
+      if (skip_frame_count > 0 && display.view == lcd::View::Camera) {
         skip_frame_count--;
         qDebug() << "skipping frame, not ready";
         return;
@@ -891,10 +939,13 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
       CameraWidget::updateCalibration(DEFAULT_CALIBRATION);
     }
     std::optional<uint32_t> model_frame_id;
-    if (s->scene.world_objects_visible && sm.valid("modelV2") && sm.alive("modelV2") &&
+    if (s->scene.world_objects_visible && modelFresh &&
         (stream == VISION_STREAM_ROAD || stream == VISION_STREAM_WIDE_ROAD)) {
       model_frame_id = s->scene.wide_cam ? model.getFrameIdExtra() : model.getFrameId();
     }
+    // Use the same frame gate as the camera, under the same lock. Decide
+    // before computing the video transform so fallback never leaves a crop.
+    display = driveLayout(roadScene && selectFrame(model_frame_id).second);
     painter.beginNativePainting();
     draw_world_objects = CameraWidget::drawFrame(model_frame_id);
     painter.endNativePainting();
@@ -902,7 +953,13 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
 
   painter.setPen(Qt::NoPen);
 
-  if (draw_world_objects) {
+  const bool radarFresh = lcd::fresh(*s, "radarState", now);
+  const auto position = model.getPosition();
+  if (draw_world_objects && display.view != lcd::View::Model &&
+      position.getX().size() == 33 && position.getZ().size() == 33 &&
+      model.getLaneLines().size() >= 6 && model.getLaneLineProbs().size() >= 4 &&
+      model.getRoadEdges().size() >= 2 && model.getRoadEdgeStds().size() >= 2 &&
+      sm["liveCalibration"].getLiveCalibration().getHeight().size()) {
     update_model(s, model, sm["uiPlan"].getUiPlan());
     drawLaneLines(painter, s, v_ego);
     if (model.hasSteeringPreview() && s->scene.calibration_valid &&
@@ -922,7 +979,7 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
     }
 
     leadTextRect = QRect();
-    if (s->scene.longitudinal_control && sm.rcv_frame("radarState") > s->scene.started_frame && !s->scene.hide_lead_marker) {
+    if (s->scene.longitudinal_control && radarFresh && !s->scene.hide_lead_marker) {
       auto radar_state = sm["radarState"].getRadarState();
       update_leads(s, radar_state, model.getPosition());
       auto lead_one = radar_state.getLeadOne();
@@ -941,6 +998,12 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
         drawLead(painter, lead_right, s->scene.lead_vertices[3], v_ego, purpleColor(), true);
       }
     }
+    if (radarTracks && lcd::fresh(*s, "liveTracks", now)) drawRadarTracks(painter);
+  }
+
+  if (display.view != lcd::View::Camera) {
+    roadScene->distance = travel.advance(roadScene->time, v_ego);
+    lcd::drawScene(painter, display, *roadScene);
   }
 
   // DMoji
@@ -951,7 +1014,7 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
 
   drawHud(painter);
 
-  paintFrogPilotWidgets(painter, draw_world_objects);
+  paintFrogPilotWidgets(painter);
   double cur_draw_t = millis_since_boot();
   double dt = cur_draw_t - prev_draw_t;
   double fps = fps_filter.update(1. / dt * 1000);
@@ -970,6 +1033,8 @@ void AnnotatedCameraWidget::paintEvent(QPaintEvent *event) {
 
 void AnnotatedCameraWidget::showEvent(QShowEvent *event) {
   CameraWidget::showEvent(event);
+  viewSelector->reload();
+  travel = {};
 
   ui_update_params(uiState());
   prev_draw_t = millis_since_boot();
@@ -1188,7 +1253,7 @@ void AnnotatedCameraWidget::updateFrogPilotVariables(int alert_height, const UIS
   vtscSpeed = vtscEnabled ? scene.vtsc_speed * speedConversion : setSpeed;
 }
 
-void AnnotatedCameraWidget::paintFrogPilotWidgets(QPainter &painter, bool draw_world_objects) {
+void AnnotatedCameraWidget::paintFrogPilotWidgets(QPainter &painter) {
   if (cemStatus && !hideBottomIcons) {
     drawCEMStatus(painter);
   } else {
@@ -1205,10 +1270,6 @@ void AnnotatedCameraWidget::paintFrogPilotWidgets(QPainter &painter, bool draw_w
 
   if (longitudinalPaused && !mapOpen && !hideBottomIcons) {
     drawLongitudinalPaused(painter);
-  }
-
-  if (radarTracks && draw_world_objects) {
-    drawRadarTracks(painter);
   }
 
   if (roadNameUI && !bigMapOpen) {

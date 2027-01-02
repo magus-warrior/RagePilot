@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "selfdrive/ui/qt/onroad/buttons.h"
+#include "selfdrive/ui/qt/onroad/road_scene.h"
 #include "selfdrive/ui/qt/onroad/drive_status_icons.h"
 #include "selfdrive/ui/qt/widgets/cameraview.h"
 
@@ -86,7 +87,7 @@ private:
   void drawRoadName(QPainter &p);
   void drawTurnSignals(QPainter &p);
   void initializeFrogPilotWidgets();
-  void paintFrogPilotWidgets(QPainter &painter, bool draw_world_objects);
+  void paintFrogPilotWidgets(QPainter &painter);
   void updateFrogPilotVariables(int alert_height, const UIScene &scene);
   void updateSignals();
 
@@ -217,4 +218,8 @@ protected:
 
   double prev_draw_t = 0;
   FirstOrderFilter fps_filter;
+  lcd::ViewSelector *viewSelector;
+  lcd::Travel travel;
+  lcd::Layout display{lcd::View::Camera, {}};
+  lcd::Layout driveLayout(bool available) const;
 };

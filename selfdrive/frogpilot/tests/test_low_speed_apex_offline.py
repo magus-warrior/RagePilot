@@ -56,7 +56,7 @@ def test_center_and_bend_independent_of_lean(monkeypatch, sign):
     assert result[-1][1] == pytest.approx(bend, abs=1e-7)
 
 
-@pytest.mark.parametrize('veto', ['brakePressed', 'steeringPressed', 'leftBlinker', 'gasPressed', 'turn'])
+@pytest.mark.parametrize('veto', ['brakePressed', 'steeringPressed', 'leftBlinker', 'turn'])
 def test_exit(monkeypatch, veto):
   def interrupt(i, cs, m):
     if i >= 155:

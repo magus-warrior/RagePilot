@@ -9,6 +9,11 @@ import time
 COOKIE = '__Host-ragepilot-settings'
 MODELS = '/ragepilot/models'
 CONTROLS = '/ragepilot/controls'
+# Most settings are read live and save immediately. These change the speed target,
+# lead or launch state at once, so they apply when cruise disengages.
+WHEN_DISENGAGED = frozenset(('speed_limit_controller', 'matched_lead_prediction', 'responsive_takeoff', 'improved_stop_and_go'))
+# This one changes the steering calculation and waits for steering to go inactive.
+WHEN_NOT_STEERING = frozenset(('live_steering_delay',))
 BOOT = Path('/proc/sys/kernel/random/boot_id')
 
 
@@ -21,13 +26,15 @@ def neighbor(address):
 
 
 class PhoneSettings:
-  def __init__(self, fleet, offroad, cruise_off, directory=Path('/data/ragepilot-hal')):
+  def __init__(self, fleet, offroad, cruise_off, directory=Path('/data/ragepilot-hal'), *, idle=None):
     self.fleet, self.offroad, self.cruise_off = fleet, offroad, cruise_off
+    # Returns fresh (cruise disengaged, steering also inactive) confirmations.
+    self.idle = idle or (lambda: (cruise_off(), cruise_off()))
     self.devices = directory / 'remembered-phones.json'
     self.grant = directory / 'settings-once.json'
     self.key = directory / 'settings-phone.json'
     self.lock = threading.Lock()
-    self.pending = None
+    self.pending = {}
     self.error = ''
 
   def remember(self, mac):
@@ -77,21 +84,30 @@ class PhoneSettings:
       except (OSError, ValueError, KeyError, TypeError):
         return None
 
+  def applies_now(self, key):
+    if self.offroad():
+      return True
+    if key in WHEN_DISENGAGED:
+      return self.idle()[0]
+    if key in WHEN_NOT_STEERING:
+      return self.idle()[1]
+    return True
+
+  def save(self, change):
+    if self.offroad():
+      return self.fleet.cockpit_controls(change, device=True)
+    return self.fleet.cockpit_controls(change, device=True, live=True)
+
   def tick(self):
-    if self.pending is None:
+    if not self.pending:
       return
     with self.lock:
-      if self.pending is None:
-        return
-      if time.monotonic() >= self.deadline:
-        self.pending = None
-        self.error = 'Speed controller selection expired. No change saved.'
-      elif self.offroad():
-        value, self.pending = self.pending, None
+      for key in [k for k in self.pending if self.applies_now(k)]:
+        value = self.pending.pop(key)
         try:
-          self.fleet.cockpit_controls({'speed_limit_controller':value})
+          self.save({key: value})
         except (ValueError, OSError):
-          self.error = 'Could not save the speed controller preference.'
+          self.error = 'Could not save a waiting setting. Choose it again.'
 
   def handle(self, path, change=None):
     from flask import jsonify
@@ -102,31 +118,24 @@ class PhoneSettings:
         data = self.fleet.get_ragepilot_models()
         return jsonify(screenless=True, model_reboot=True, **{k:data[k] for k in ('models','selected','randomizer')})
       state = self.fleet.cockpit_controls(device=True)
-      key = 'speed_limit_controller'
       if change is not None:
         if len(change) != 1 or not set(change) <= state['values'].keys():
           return jsonify(error='Choose one setting.'), 400
-        if self.offroad():
-          try:
-            state = self.fleet.cockpit_controls(change, device=True)
-          except ValueError as e:
-            return jsonify(error=str(e)), 400
-          if key in change:
-            self.pending = None
-        elif 'steering_mode' in change:
-          # Only persist the preference. controlsd owns the MAIN-off handoff.
-          from openpilot.selfdrive.frogpilot.fleetmanager import device_settings
-          try:
-            device_settings.write(self.fleet.params, 'steering_mode', change['steering_mode'])
-          except ValueError as e:
-            return jsonify(error=str(e)), 400
-          state = self.fleet.cockpit_controls(device=True)
-        elif key in change and type(change[key]) is bool and self.cruise_off():
-          self.pending = change[key] if change[key] != state['values'][key] else None
-          self.deadline = time.monotonic() + 600
-        else:
-          return jsonify(error='Turn cruise MAIN off or wait for offroad mode.'), 409
+        key, value = next(iter(change.items()))
+        try:
+          if self.applies_now(key):
+            # controlsd still owns the MAIN-off handoff for a saved steering mode.
+            state = self.save(change)
+            self.pending.pop(key, None)
+          elif type(value) is not bool:
+            return jsonify(error='Choose On or Off.'), 400
+          elif value == state['values'][key]:
+            self.pending.pop(key, None)
+          else:
+            self.pending[key] = value
+        except ValueError as e:
+          return jsonify(error=str(e)), 400
         self.error = ''
-      state.update(screenless=True, steering_preference='steering_mode' in state['values'], writable=self.offroad(), staging=self.cruise_off(),
-                   queued={key:self.pending} if self.pending is not None else {}, notice=self.error)
+      state.update(screenless=True, steering_preference='steering_mode' in state['values'], writable=self.offroad(),
+                   live=True, staging=self.cruise_off(), queued=dict(self.pending), notice=self.error)
       return jsonify(state)

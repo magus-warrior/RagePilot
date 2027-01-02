@@ -35,6 +35,7 @@ def build():
                    [f'cereal/{s}.capnp' for s in schemas], cwd=ROOT, check=True)
   sources += [ROOT / f'cereal/gen/cpp/{s}.capnp.c++' for s in schemas]
   sources += list((ROOT / 'selfdrive/ui/qt/offroad').glob('toadpilot*.cc'))
+  sources.append(ROOT / 'selfdrive/ui/qt/onroad/road_scene.cc')
   services = subprocess.check_output(['python3', 'cereal/services.py'], cwd=ROOT)
   service_header = ROOT / 'cereal/services.h'
   if not service_header.exists() or service_header.read_bytes() != services:

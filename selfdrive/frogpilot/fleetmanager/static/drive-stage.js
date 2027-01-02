@@ -102,10 +102,11 @@ window.driveStage=function(canvas,metric) {
       ctx.fillStyle='#6ce8ff';
       ctx.fillRect(30,91,6,25);
       text('APEX',48,106,27,'#73efff',900);
-      if (valid(d.apex_weight) && d.apex_weight<1) text('Acquiring',132,106,20,'#d5edff',500);
+      const detail=valid(d.apex_weight) && d.apex_weight<1?'Acquiring':d.apex_side?(d.apex_side==='left'?'Left line':'Right line'):'';
+      if (detail) text(detail,132,106,20,'#d5edff',500);
     } else if (d.mode==='apex') {
       text('APEX',31,106,27,'#a9bbcd',900);
-      text('Standby',117,106,20,'#c2d0de',500);
+      text(d.steering_source==='model'?'Model steering':'Standby',117,106,20,'#c2d0de',500);
     } else if (mode?.[0]) text(mode[0].toUpperCase(),31,105,22,mode[2]);
     if (d.gap>0) {
       text('LEAD',30,h-37,19,'#afcbe6');
