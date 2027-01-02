@@ -2,7 +2,8 @@
 // WebGL2 scene for the recorded drive. Vehicle poses are in world coordinates.
 const $=n=>document.getElementById(n),v=$('cam'),canvas=$('world'),stage=$('stage');
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x)),blend=(a,b,t)=>a+(b-a)*t,wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
-let W,H,zoom=1,theta=0,tilt=.427,overhead=false,drag;
+let W,H,zoom=1,theta=0,tilt=.427,overhead=false,driver=false,drag;
+let showSurvey=true;
 let frames=[],index=0,playing=false,clip='',from=0,until=0,clock=0;
 const data={frames};
 const gl=canvas.getContext('webgl2',{antialias:true,alpha:false});
@@ -111,6 +112,13 @@ function carMesh(s){const m=new Mesh(),{L,B}=s,h=L/2,N=44,rows=[],xs=Array.from(
   m.box(-2.48,-2.04,y*.96-.02,y*.96+.02,.89,.99,RED,2);
   m.capsule([-2.05,y*.61,1.74],[.27,y*.61,1.775],.025,DARK)
  }
+ if(s.rails){
+  for(const t of [-1,1]){
+   const y=t*B*.305;
+   m.capsule([-.72*h,y,s.top-.014],[.12*h,y,s.top+.01],.03,DARK);
+   m.box(-.8*h,.83*h,t*B*.49-.012,t*B*.49+.012,.27,.36,DARK);
+  }
+ }
  if(s.bed){m.box(-.96*h,-.17*h,-B*.41,B*.41,s.bedz-.02,s.bedz+.04,DARK)}
  return m.done()}
 const SEDAN={L:4.6,B:1.85,top:1.56,mirror:1.02,wheel:.35,axles:[-.60,.62],low:[[-1,.36],[-.88,.25],[.86,.24],[1,.3]],plan:[[-1,.80],[-.88,.95],[-.5,1],[.5,1],[.82,.95],[1,.70]],belt:[[-1,.93],[-.9,1.02],[-.3,.99],[.3,.95],[.45,.93],[.85,.82],[1,.66]],roof:[[-.95,.98],[-.72,1.43],[-.2,1.56],[.06,1.53],[.48,.92]],cabin:[-.95,.48],flat:[-.70,.09],pillars:[-.66,-.24,.12]};
@@ -119,6 +127,17 @@ const VAN={...SEDAN,L:5.12,B:1.96,top:1.76,wheel:.36,mirror:1.17,axles:[-.57,.59
  belt:[[-1,1.13],[-.75,1.12],[.19,1.07],[.48,.98],[.76,.94],[1,.77]],
  roof:[[-1,1.18],[-.91,1.67],[-.68,1.76],[-.03,1.75],[.25,1.68],[.64,.99]],
  cabin:[-.996,.64],flat:[-.88,.25],pillars:[-.91,-.46,-.04,.35],van:true};
+// Separate roof lines keep the profile legible in the parked row.
+const COMPACT={...SEDAN,L:4.24,B:1.79,top:1.51,wheel:.326,
+ roof:[[-.99,1.03],[-.77,1.46],[-.4,1.51],[.01,1.5],[.53,.9]],
+ cabin:[-.99,.53],flat:[-.77,.04],pillars:[-.8,-.43,-.06,.31]};
+const SUV={...SEDAN,L:4.77,B:1.92,top:1.73,mirror:1.16,wheel:.372,rails:true,
+ plan:[[-1,.87],[-.88,.98],[-.31,1],[.57,1],[.86,.96],[1,.79]],
+ belt:[[-1,1.15],[-.72,1.13],[.2,1.01],[.8,.98],[1,.89]],
+ roof:[[-.993,1.16],[-.78,1.67],[-.49,1.73],[.12,1.7],[.62,.96]],
+ cabin:[-.993,.62],flat:[-.78,.1],pillars:[-.81,-.48,-.03,.34]};
+const LARGE={...SUV,L:5.0,B:1.99,top:1.79,wheel:.395,
+ roof:[[-.995,1.16],[-.84,1.71],[-.49,1.79],[.15,1.75],[.62,.96]]};
 const PICKUP={...SEDAN,L:5.7,B:2,top:1.88,wheel:.40,axles:[-.58,.63],low:[[-1,.48],[1,.4]],plan:[[-1,.95],[-.9,.99],[.8,.98],[1,.84]],belt:[[-1,1.14],[-.2,1.15],[.35,1.14],[.48,1.14],[.9,1.05],[1,.88]],roof:[[-.19,1.15],[-.13,1.82],[.1,1.9],[.24,1.85],[.47,1.14]],cabin:[-.2,.47],flat:[-.1,.25],pillars:[-.17,.05,.25],mirror:1.28,bed:true,bedz:1.17};
 const BUS={...SEDAN,L:11,B:2.5,top:3.1,wheel:.48,axles:[-.58,.68],low:[[-1,.4],[1,.4]],plan:[[-1,.97],[1,.95]],belt:[[-1,1.35],[1,1.35]],roof:[[-1,3],[-.9,3.1],[.9,3.1],[1,2.9]],cabin:[-.995,.995],flat:[-.95,.95],pillars:[-.9,-.5,-.1,.3,.7],mirror:1.7};
 function personMesh(bike){const m=new Mesh(),S=[1,.80,.52],Q=[.86,.60,.30],z=bike?.18:0;
@@ -134,10 +153,36 @@ function shadowMesh(L,B){const m=new Mesh(),n=32,out=k=>Array.from({length:n+1},
 const KIND=k=>k===7?'truck':k===5?'bus':k===0?'person':k===1||k===3?'bike':'car';
 const mesh={van:carMesh(VAN),car:carMesh(SEDAN),truck:carMesh(PICKUP),bus:carMesh(BUS),person:personMesh(false),bike:personMesh(true)};
 const shade={van:shadowMesh(5.1,1.92),car:shadowMesh(4.5,1.75),truck:shadowMesh(5.6,1.9),bus:shadowMesh(10.8,2.4),person:shadowMesh(.35,.35),bike:shadowMesh(1.5,.3)};
+for(const [key,s] of Object.entries({compact:COMPACT,suv:SUV,large:LARGE})){
+ mesh[key]=carMesh(s);shade[key]=shadowMesh(s.L-.1,s.B-.05)
+}
 const dyn=gl.createBuffer(),dynV=gl.createVertexArray();gl.bindVertexArray(dynV);gl.bindBuffer(gl.ARRAY_BUFFER,dyn);attrs();
 function size(){const s=Math.min(2,Math.max(1,devicePixelRatio||1),2200/canvas.clientWidth);W=canvas.width=Math.round(canvas.clientWidth*s);H=canvas.height=Math.round(canvas.clientHeight*s);draw()}
 const mul=(a,b)=>{const r=new Float32Array(16);for(let i=0;i<4;i++)for(let j=0;j<4;j++)for(let k=0;k<4;k++)r[i*4+j]+=b[i*4+k]*a[k*4+j];return r};
 let eye;
+// Normalized camera model shared with the recorded road-frame projection in place.py.
+// Left/right and up/down limits in the two panes represent the same camera rays.
+function driverMatrix([roll,pitch,yaw,h]){
+ const cr=Math.cos(roll),sr=Math.sin(roll),cp=Math.cos(pitch),sp=Math.sin(pitch);
+ const cy=Math.cos(yaw),sy=Math.sin(yaw),near=.24,far=160;
+ const f=[cp*cy,-cr*sy+sr*sp*cy,sr*sy+cr*sp*cy];
+ const r=[cp*sy,cr*cy+sr*sp*sy,-sr*cy+cr*sp*sy],d=[-sp,sr*cp,cr*cp];
+ const vp=new Float32Array(16);
+ for(let j=0;j<4;j++){
+  const k=Math.min(2,j),scale=[1,1,-1,h][j],w=scale*f[k];
+  vp[4*j]=scale*r[k]*2648/964;
+  vp[4*j+1]=-scale*d[k]*2648/604;
+  vp[4*j+2]=w*(far+near)/(far-near)-(j===3?2*far*near/(far-near):0);
+  vp[4*j+3]=w;
+ }
+ return vp
+}
+function driverCamera(pose){
+ const scale=Math.min(W/964,H/604),w=Math.round(scale*964),h=Math.round(scale*604);
+ gl.viewport(Math.round((W-w)/2),Math.round((H-h)/2),w,h);
+ eye=[0,0,pose[3]];
+ return driverMatrix(pose)
+}
 function camera(){ // x forward, y right, z up. Right on screen is +y.
  const orbit=Math.abs(theta)>.01,pitch=overhead?1.5:tilt*.86,target=overhead?17:orbit?8:8.5,range=(overhead?50:orbit?24:20.5)/zoom*(W/H<.86?1.18:1),cs=Math.cos(theta),sn=Math.sin(theta),sp=Math.sin(pitch),cp=Math.cos(pitch);
  eye=[target-range*cp*cs,-range*cp*sn,range*sp+.6];const f=[cp*cs,cp*sn,-sp],r=[-sn,cs,0],u=[sp*cs,sp*sn,cp],d=a=>-(a[0]*eye[0]+a[1]*eye[1]+a[2]*eye[2]);
@@ -153,7 +198,36 @@ const fade=x=>clamp((x+13)/7,0,1)*clamp((66-x)/26,0,1);
 // Recorded course and triangulated reference marks for the parking-lot study.
 // The blue strip ends at the last observed position. It is never projected
 // through the crossing or used by the independent replay cue.
+// Subdued stall dividers are inferred from the surveyed bumper spacing.
+// Leave driveways open. These are display guides, separate from detected paint.
+function parkingSpaces(m,loc,lot) {
+ if(!lot||!showSurvey)return;
+ const c=Math.cos(lot.axis),s=Math.sin(lot.axis);
+ const edge=(p,x,y)=>loc(p[0]+c*x-s*y*lot.side,p[1]+s*x+c*y*lot.side);
+ for(const row of lot.rows) {
+  const line=(p,t)=>[edge(p,t,-2.86),edge(p,t,2.78)];
+  const marks=[line(row[0],-1.26)];
+  for(let j=1;j<row.length;j++){
+   const p=row[j-1].map((v,k)=>(v+row[j][k])/2);
+   marks.push(line(p,0))
+  }
+  marks.push(line(row.at(-1),1.26));
+  for(let i=0;i<marks.length;i++){
+   const [a,b]=marks[i],f=fade(a[0]);
+   if(i>0){
+    const [u,v]=marks[i-1],flat=P=>[...P,.007];
+    m.quad(flat(u),flat(a),flat(b),flat(v),[.127,.19,.241,.66*f]);
+   }
+   ribbon(m,[a,b],.046,[.75,.84,.88,.55],.021);
+   ribbon(m,[a,a.map((v,j)=>blend(v,b[j],.095))],.062,[.89,.91,.91,.68],.022)
+  }
+  const back=marks.map(m=>m[1]);
+  ribbon(m,back,.16,[.29,.38,.43,.60],.022);
+  ribbon(m,back,.045,[.72,.81,.85,.65],.026)
+ }
+}
 function parkingLot(m,loc,progress) {
+ parkingSpaces(m,loc,frames[0].parking);
  const landmark=frames[0].landmarks;
  const at=k=>loc(...landmark[k]),edge=[.88,.29,.24,.76],concrete=[.6,.7,.75,.32];
  const span=(a,b,w,c,z)=>ribbon(m,[a,b],w,c,z);
@@ -164,9 +238,20 @@ function parkingLot(m,loc,progress) {
  // A small raised curb and planting strip between measured island corners.
  const P=(t,h,z)=>[A[0]+t*dx+dy/len*h,A[1]+t*dy-dx/len*h,z];
  const alpha=fade((A[0]+B[0])*.5);
+ // Rounded ends, red curb face and recessed planting bed between the observed ends.
+ for(const [u,d] of [[0,-1],[1,1]]){
+  const rim=a=>P(u+d*.54*Math.sin(a)/len,.55-.55*Math.cos(a),.18);
+  for(let j=0;j<12;j++){
+   const a=rim(j*Math.PI/12),b=rim((j+1)*Math.PI/12);
+   m.tri(P(u,.55,.18),a,b,[.16,.30,.27,.84*alpha]);
+   m.quad([a[0],a[1],0],[b[0],b[1],0],b,a,[.76,.21,.18,.82*alpha]);
+  }
+ }
  m.quad(P(0,0,0),P(1,0,0),P(1,0,.18),P(0,0,.18),[.77,.19,.17,.8*alpha]);
  m.quad(P(0,0,.18),P(1,0,.18),P(1,1.1,.18),P(0,1.1,.18),[.16,.30,.27,.86*alpha]);
  span(A,B,.079,edge,.19);
+ span(P(.025,.14,.20),P(.975,.14,.20),.055,[.43,.57,.53,.68],.20);
+ span(P(.025,.62,.20),P(.975,.62,.20),.37,[.13,.26,.22,.8],.20);
  span(C,R,.09,edge,.04);
  span(C,S,.09,concrete,.04);
  const sign=fade(S[0]);
@@ -186,7 +271,7 @@ function parkingLot(m,loc,progress) {
   ribbon(m,path,.04,[.31,.65,1,.6],.014)
  }
 }
-const finish={van:[.96,.973,.98],charcoal:[.21,.26,.32],silver:[.52,.59,.68],pearl:[.8,.84,.87]};
+const finish={obsidian:[.114,.142,.19],slate:[.34,.40,.47],mist:[.43,.55,.67],van:[.96,.973,.98],charcoal:[.21,.26,.32],silver:[.52,.59,.68],pearl:[.8,.84,.87]};
 function vehicleBand(){
  const m=new Mesh();
  for(const [d,w,alpha] of [[.16,.21,.10],[.12,.09,.29],[.12,.046,1]]){
@@ -297,16 +382,17 @@ function draw(){
  const progress=trackPosition(clock,from,frames.length);index=Math.floor(progress);const t=progress-index,f=frames[index],n=frames[Math.min(index+1,frames.length-1)];
  // Ego pose is recorded at 20 Hz, twice as often as the objects.
  const [p,q,s]=t<.5?[f.e,f.e1,t*2]:[f.e1,n.e,t*2-1],ego=[blend(p[0],q[0],s),blend(p[1],q[1],s),p[2]+wrap(q[2]-p[2])*s],cs=Math.cos(ego[2]),sn=Math.sin(ego[2]);
- const vp=camera();gl.useProgram(prog);gl.uniformMatrix4fv(U.vp,false,vp);gl.uniform3fv(U.eye,eye);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE);
+ const fromRoad=driver&&!!f.camera;
+ const vp=fromRoad?driverCamera(f.camera):camera();gl.useProgram(prog);gl.uniformMatrix4fv(U.vp,false,vp);gl.uniform3fv(U.eye,eye);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE);
  gl.disable(gl.DEPTH_TEST);drawSurface(f,n,t,ego,vp);const I=model(0,0,0);gl.uniformMatrix4fv(U.m,false,I);gl.uniform1f(U.flat_,1);gl.uniform1f(U.alpha,1);gl.uniform1f(U.lamp,1);gl.uniform3f(U.tint,1,1,1);gl.disable(gl.DEPTH_TEST);
  reviewCue(f,n,t);
  const R=roadLayer(f,n,t,ego);gl.bindVertexArray(dynV);gl.bindBuffer(gl.ARRAY_BUFFER,dyn);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(R.a),gl.DYNAMIC_DRAW);gl.drawArrays(gl.TRIANGLES,0,R.a.length/11);
- const A=[];for(const o of f.a){let [u,k,x,y,a,mv,sg,op,rider,body]=o;const m=n.a.find(z=>z[0]===u);if(m&&Math.hypot(m[2]-x,m[3]-y)<5){x=blend(x,m[2],t);y=blend(y,m[3],t);const turn=wrap(m[4]-a);a+=Math.abs(turn)<1?turn*t:0;op=blend(op,m[7],t)}else if(!m)op*=1-t;
-  if(!(index&&frames[index-1].a.some(z=>z[0]===u)))op*=.35+.65*t;const dx=x-ego[0],dy=y-ego[1];A.push({body,marked:!!f.across?.[u],k:body==='van'?'van':KIND(k===0&&rider?1:k),x:dx*cs+dy*sn,y:-dx*sn+dy*cs,a:a-ego[2],mv,sg,op})}
- A.push({k:'car',x:-.75,y:0,a:0,mv:1,sg:1,op:1,me:true});for(const o of A)o.d=Math.hypot(o.x-eye[0],o.y-eye[1]);A.sort((a,b)=>b.d-a.d);
+ const A=[];for(const o of f.a){if(o[0]<0&&!showSurvey)continue;let [u,k,x,y,a,mv,sg,op,rider,body,dimensions,profile]=o;const m=n.a.find(z=>z[0]===u);if(m&&Math.hypot(m[2]-x,m[3]-y)<5){x=blend(x,m[2],t);y=blend(y,m[3],t);const turn=wrap(m[4]-a);a+=Math.abs(turn)<1?turn*t:0;op=blend(op,m[7],t)}else if(!m)op*=1-t;
+  if(!(index&&frames[index-1].a.some(z=>z[0]===u)))op*=.35+.65*t;const dx=x-ego[0],dy=y-ego[1];A.push({body,marked:!!f.across?.[u],survey:u<0,k:mesh[profile]?profile:body==='van'?'van':KIND(k===0&&rider?1:k),x:dx*cs+dy*sn,y:-dx*sn+dy*cs,a:a-ego[2],mv,sg,op})}
+ if(!fromRoad)A.push({k:'car',x:-.75,y:0,a:0,mv:1,sg:1,op:1,me:true});for(const o of A)o.d=Math.hypot(o.x-eye[0],o.y-eye[1]);A.sort((a,b)=>b.d-a.d);
  gl.depthMask(false);for(const o of A){const s=shade[o.k];gl.uniform1f(U.alpha,o.op);gl.uniformMatrix4fv(U.m,false,model(o.x,o.y,o.a,.014));gl.bindVertexArray(s.o);gl.drawArrays(gl.TRIANGLES,0,s.n);if(o.marked){gl.bindVertexArray(amberBand.o);gl.drawArrays(gl.TRIANGLES,0,amberBand.n)}}gl.depthMask(true);
  gl.enable(gl.DEPTH_TEST);gl.uniform1f(U.flat_,0);
- for(const o of A){const m=mesh[o.k];gl.uniformMatrix4fv(U.m,false,model(o.x,o.y,o.a));gl.uniform1f(U.lamp,o.me?(f.pedal&&f.pedal[t>=.5-.000025?1:0]!=='brake' ? .38 : 1):o.sg?(o.mv?1:.75):0);gl.uniform3fv(U.tint,o.me?[.17,.45,.95]:finish[o.body]|| (o.mv?[.36,.76,.72]:[.36,.41,.47]));gl.bindVertexArray(m.o);
+ for(const o of A){const m=mesh[o.k];gl.uniformMatrix4fv(U.m,false,model(o.x,o.y,o.a));gl.uniform1f(U.lamp,o.me?(f.pedal&&f.pedal[t>=.5-.000025?1:0]!=='brake' ? .38 : 1):o.survey ? .29 : o.sg?(o.mv?1:.5):0);gl.uniform3fv(U.tint,o.me?[.17,.45,.95]:finish[o.body]|| (o.mv?[.36,.76,.72]:[.36,.41,.47]));gl.bindVertexArray(m.o);
   if(o.op<.99){gl.colorMask(false,false,false,false);gl.drawArrays(gl.TRIANGLES,0,m.n);gl.colorMask(true,true,true,true);gl.depthFunc(gl.EQUAL)}gl.uniform1f(U.alpha,o.op);gl.drawArrays(gl.TRIANGLES,0,m.n);gl.depthFunc(gl.LESS)}
  const speed=f.v==null?'–':Math.round(Math.max(0,blend(f.v,n.v??f.v,t)));$('velocity').textContent=speed;
  const palette={G:'green',Y:'amber',R:'red'},sig=f.signal.join('');if($('lights').dataset.s!==sig){$('lights').dataset.s=sig;$('lights').replaceChildren(...f.signal.map(k=>{const e=document.createElement('span');e.className=palette[k];e.title=palette[k]+' light in view';return e}))}

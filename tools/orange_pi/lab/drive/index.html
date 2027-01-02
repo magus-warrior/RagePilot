@@ -124,6 +124,16 @@ footer{gap:7px;padding:10px 10px max(10px,env(safe-area-inset-bottom))}#clock{fo
  #review #jumps button{padding:0 6px;font-size:10px}
 }
 @media(max-height:530px) and (max-width:624px){#review #jumps button:nth-child(2),#readings span:last-child{display:none}#review #jumps button{padding:0 4px}#review #prediction::before{display:none}}
+#stage[data-camera=road][data-view=split] #world{left:50%;width:50%}
+#stage[data-camera=road][data-view=split] #cam{width:50%}
+#stage[data-camera=road] #world{cursor:default}
+#survey{font-size:13px;padding:6px 11px;color:#bfece7;background:#18313c;border:1px solid #41636b}
+@media(max-width:760px) and (orientation:portrait){
+ #stage[data-camera=road][data-view=split] #world{left:0;top:50%;width:100%;height:50%}
+ #stage[data-camera=road][data-view=split] #cam{width:100%;height:50%}
+ #stage[data-camera=road][data-view=split] #hud{top:calc(50% + 8px)}
+}
+@media(max-width:395px){#tools{gap:3px}#tools button{font-size:11px;padding-inline:7px}#library summary{padding-inline:9px}}
 </style></head>
 <body>
 <header>
@@ -142,7 +152,7 @@ footer{gap:7px;padding:10px 10px max(10px,env(safe-area-inset-bottom))}#clock{fo
 <a href="/review">Pedestrian review</a>
 <a href="/compare">Stopped car comparison</a>
 </nav></details>
-<div id="tools"><button id="chase" aria-pressed="true">Follow</button><button id="above" aria-pressed="false">Overhead</button></div>
+<div id="tools"><button id="chase" aria-pressed="true">Follow</button><button id="driver" title="Match the recorded road camera" aria-pressed="false">Driver</button><button id="above" aria-pressed="false">Overhead</button></div>
 <div id="message" role="status">Loading drive…</div>
 <aside id="explain" aria-label="How to read this replay" hidden>
 <button id="closeWhy">Close</button><h2>Reading the crossing</h2>
@@ -150,6 +160,8 @@ footer{gap:7px;padding:10px 10px max(10px,env(safe-area-inset-bottom))}#clock{fo
 <p><b>Depth</b> comes from Depth Anything V2. <b>Contact</b> estimates distance from the bottom of the vehicle in the image. Both use the same camera. Agreement takes three observations and can still be wrong.</p>
 <p><b>Road</b> checks visible pavement on the approach using TwinLiteNet+. It excludes the vehicle. The <b style="color:#d2c4ff">dashed line</b> stops where the comma’s prediction ends. The <b style="color:#79b2ff">blue strip</b> shows the course actually driven.</p>
 <p id="detail"></p>
+<p><b>Driver</b> uses the camera calibration. The parked row on the right uses hand-matched bumper points and Pi detections. Bay lines, paint colors and body sizes are estimates. This 3D replay uses later frames to fit motion.</p>
+<button id="survey" aria-pressed="true">Hide surveyed cars</button>
 <p>Only the recorded driver used the pedals. This review makes no braking decision.</p>
 <div class="details"><button data-jump="546">First cue</button><button data-jump="680">Agreement</button><button data-jump="700">Brake press</button></div>
 </aside>

@@ -26,7 +26,7 @@ def triangulate(obs, pairs):
     return np.round(p, 3).tolist()
 
 
-def rebuild(rows, obs, pixels, faces, marks, telemetry):
+def rebuild(rows, obs, pixels, faces, marks, telemetry, survey=None):
     if pixels["video"] != marks["video"]:
         raise ValueError("Landmarks from another recording")
     groups, flags, fits, axis = initial(obs, pixels["frames"], faces)
@@ -94,4 +94,7 @@ def rebuild(rows, obs, pixels, faces, marks, telemetry):
         r["a"] = actors
         if frame:
             r["across"] = frame
+    if survey is not None:
+        from parking import apply_survey
+        apply_survey(rows, obs, groups, survey, marks["video"])
     return rows

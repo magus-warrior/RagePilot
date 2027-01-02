@@ -37,11 +37,14 @@ class Replay(unittest.TestCase):
         self.assertEqual(metrics(ROOT/'queue.json'),(0,0,0,0,0,71))
 
     @unittest.skipUnless((ROOT/'turn.json').is_file(), 'Private recorded drive required')
-    def test_earlier_clips_unchanged(self):
+    def test_earlier_clips_keep_recorded_ego_and_observations(self):
         for name in ['rider','rain']:
             scene=read(ROOT/f'{name}.json')
-            for frame in scene: self.assertTrue(frame.pop('s'))
-            self.assertEqual(scene, read(SOURCE.parent/'before'/f'{name}.json'))
+            for frame, before in zip(scene, read(SOURCE.parent/'before'/f'{name}.json'), strict=True):
+                self.assertTrue(frame.pop('s'))
+                self.assertEqual(len(frame.pop("camera")),4)
+                self.assertEqual([a[0] for a in frame.pop('a')],[a[0] for a in before.pop('a')])
+                self.assertEqual(frame, before)
             obs=read(SOURCE/f'obs-{name}.json')
             self.assertEqual(recover_motion(obs),[])
             self.assertEqual(reject_glare(obs, read(SOURCE/f'face-{name}.json'), read(SOURCE/f'lamps-{name}.json')),[])

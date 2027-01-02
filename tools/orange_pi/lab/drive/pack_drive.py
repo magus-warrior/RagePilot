@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from trajectories import refine, annotate
 from replay_motion import recover_motion, reject_glare, facing_for_replay
 
 CODE = Path(__file__).resolve().parent
@@ -46,7 +47,14 @@ def build(clip, source=SOURCE, edge=True, glare=True, orient=True):
         inputs=ROOT/'turn-input'
         subprocess.run(['sha256sum','--quiet','-c','inputs.sha'],check=True,cwd=inputs)
         frames=rebuild(frames,obs,read(inputs/'features.json'),cues,read(inputs/'landmarks.json'),
-                       read(inputs/'observed.json'))
+                       read(inputs/'observed.json'),read(inputs/'aisle.json'))
+        tones=read(inputs/'features.json')
+    else:
+        inputs=ROOT/'appearance-input'
+        subprocess.run(['sha256sum','--quiet','-c','inputs.sha'],check=True,cwd=inputs)
+        tones=read(inputs/f'{clip}.json')
+    refine(frames, obs)
+    annotate(frames, obs, tones)
     layer=ROOT/'surface-input'
     subprocess.run(['sha256sum','--quiet','-c','inputs.sha'],check=True,cwd=layer)
     for frame,(i,texture) in zip(frames,read(layer/f'{clip}.json'),strict=True):

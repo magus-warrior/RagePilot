@@ -139,6 +139,38 @@ with ThreadingHTTPServer(('127.0.0.1',0),Handler) as server, sync_playwright() a
   page.click('#jumps [data-jump="680"]')
   until('v.paused&&!v.seeking&&frames[index].i===680')
   assert js('$("judgment").textContent==="Ranges agree"')
+  page.goto(base+'/?clip=turn&view=split&pose=driver&frame=700&pause')
+  until("ready&&v.paused&&v.readyState>=2&&!v.seeking&&frames[index].i===700")
+  assert js('driver && !overhead && showSurvey && frames[index].a.filter(a=>a[0]<0).length===8')
+  # A point straight ahead under a level calibration lands in the image centre.
+  assert js("""() => {
+    const P=driverMatrix([0,0,0,1.2]);
+    const uv=([x,y,z])=>[0,1].map(k=>(P[k]*x+P[k+4]*y+P[k+8]*z+P[k+12])/x);
+    return Math.abs(uv([30,0,1.2])[1])<1e-6&&Math.abs(uv([10,1,1.2])[0]-.1*2648/964)<1e-6
+  }""")
+  for width,height in ((320,690),(390,844),(568,320),(768,1024),(1370,820)):
+    page.set_viewport_size({'width':width,'height':height})
+    page.wait_for_timeout(160)
+    assert js("""() => {
+      const l=$('library').getBoundingClientRect(),a=$('tools').getBoundingClientRect(),
+            c=v.getBoundingClientRect(),m=canvas.getBoundingClientRect();
+      return a.left>=l.right-1 && Math.abs(c.width-m.width)<2 && Math.abs(c.height-m.height)<2 &&
+             gl.getError()===gl.NO_ERROR && document.body.scrollWidth<=innerWidth
+    }"""), (width,js("[$('tools').offsetLeft,$('library').offsetWidth,v.clientWidth,canvas.clientWidth,v.clientHeight,canvas.clientHeight]"))
+    page.screenshot(path=f'view-{width}-driver-700.jpg',quality=92)
+  page.click('#why')
+  page.click('#survey')
+  assert not js('showSurvey')
+  page.click('#survey')
+  assert js('showSurvey')
+  page.keyboard.press('Escape')
+  page.click('#above')
+  assert js('overhead&&!driver')
+  page.wait_for_timeout(150)
+  page.screenshot(path='view-1370-above-700.jpg',quality=92)
+  page.click('#chase')
+  assert js('!driver&&!overhead')
+  print('PASS calibrated view, survey controls and parked row',flush=True)
   print('PASS checks for distance, prediction, jumps and six sizes',flush=True)
   print('PASS 10 gas and brake transitions',flush=True)
   print('PASS',checked,'update boundaries plus half steps',flush=True)

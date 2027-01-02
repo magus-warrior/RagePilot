@@ -115,7 +115,12 @@ class TestAcross(unittest.TestCase):
             read(SOURCE / "face-turn.json"),
             read(folder / "landmarks.json"),
             read(folder / "observed.json"),
+            read(folder / "aisle.json"),
         )
+        from trajectories import refine, annotate
+        source=read(SOURCE / "obs-turn.json")
+        refine(rows,source)
+        annotate(rows,source,read(folder/"features.json"))
         published=read(ROOT / "turn.json")
         for row in published:
             self.assertTrue(row.pop("s"))
