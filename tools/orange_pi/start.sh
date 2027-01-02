@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run independently of the driving processes. Both systemd units are transient.
+# Run independently of the driving processes. All accessory units are transient.
 set -euo pipefail
 cd "$(dirname "$0")"
 keys=/data/ragepilot-vision
@@ -20,11 +20,27 @@ if [[ ${1:-} == network ]]; then
 fi
 [[ -s $keys/local.pem && -s $keys/local.key && -s $keys/peer.pem ]]
 [[ -x $base/bin/python3 ]]
+start_shadow() {
+  start_unit ragepilot-vision-shadow --uid=comma --gid=comma --nice=15 \
+    --property=NoNewPrivileges=yes --property=UMask=0077 --property=DevicePolicy=closed \
+    --property=ProtectSystem=strict --property="ReadWritePaths=$keys /dev/shm" \
+    --property="InaccessiblePaths=-/data/params -/data/media/0/realdata -$keys/local.key" \
+    --property=RestrictAddressFamilies=AF_UNIX \
+    --setenv="LD_LIBRARY_PATH=$base/lib" --setenv="PYTHONPATH=$(realpath ../..)" \
+    --setenv=PYTHONNOUSERSITE=1 --setenv=OPENBLAS_NUM_THREADS=1 \
+    "$base/bin/python3" -B -u -m openpilot.tools.orange_pi.shadow.worker
+}
+if [[ ${1:-} == shadow ]]; then
+  [[ -f $keys/apex && -f $keys/enabled ]] || exit 0
+  start_shadow
+  exit
+fi
 start_apex() {
   start_unit ragepilot-vision-send --uid=comma --gid=comma --nice=10 --property=NoNewPrivileges=yes \
     --setenv="LD_LIBRARY_PATH=$base/lib" --setenv="PYTHONPATH=$(realpath ../..)" \
     --setenv=PYTHONNOUSERSITE=1 --setenv=OPENBLAS_NUM_THREADS=1 \
     "$base/bin/python3" -B -u "$PWD/apex_sender.py"
+  start_shadow || echo "Pi shadow review unavailable" >&2
 }
 if [[ ${1:-} == boot ]]; then
   [[ -f $keys/enabled ]] || exit 0

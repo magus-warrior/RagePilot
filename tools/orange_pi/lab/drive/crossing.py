@@ -7,7 +7,10 @@ import json
 import math
 import zlib
 import numpy as np
-from across import cues, slopes
+if __package__:
+    from .across import cues, slopes
+else:
+    from across import cues, slopes
 
 MAX_PATH_NS = 150_000_000
 STEP = 2  # input camera is 20 Hz, detection review is 10 Hz

@@ -13,3 +13,9 @@ Use the `RagePilot` branch of [magus-warrior/RagePilot](https://github.com/magus
 The installed bend experiment extends the precise two-line prediction by 0.13 seconds and estimates a missing turn from the change in lane direction. The recorded S-bend simulation improved from 7.9 to 7.0 cm mean error and 30.6 to 25.0 cm peak error. Other simulations regressed, including up to 2.2 cm more mean error in one segment. Vehicle performance is unverified. The owner selected the experiment for evaluation.
 
 Apex Vision uses a paired USB link with a Wi-Fi fallback. The released receiver returns 2D observations. A separate replay uses road masks, depth, object tracks and time-matched trajectory samples. Fitted scenes can use later frames. Keep these estimates separate from evidence available at the time of a decision. The white minivan turn did not establish a braking trigger. Most samples lacked a trajectory long enough to reach the vehicle.
+
+## Vision update on January 2, 2027
+
+Both boards use the [same branch and shared wire protocol](../tools/orange_pi/). The [recorded drive](../tools/orange_pi/lab/drive/) adds a calibrated driver perspective, surveyed parking rows and continuous actor trajectories.
+
+The [shadow subscriber](../tools/orange_pi/shadow/) studies low-speed slowdown estimates only when there is no primary lead. The existing cockpit saves Off or Shadow on the comma. The subscriber has no vehicle command output. Neither of two recorded Pi passes produced an estimate at the white minivan. The driver was braking, longitudinal assist was inactive and the predicted path ended short of the object.

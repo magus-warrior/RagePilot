@@ -546,9 +546,14 @@
       if (stats) devicePanel.totals('drive-totals',stats,last,metric());
       return;
     }
-    const same=settings && JSON.stringify(settings)===JSON.stringify(result);
+    // Frequent Pi observations must not replace an in-progress settings edit.
+    const stable=state=>JSON.stringify({...state,shadow:undefined});
+    const same=settings && stable(settings)===stable(result);
     settings=result;
-    if (same) return;
+    if (same) {
+      devicePanel.shadowStatus?.(settings.shadow);
+      return;
+    }
     if (stats) devicePanel.totals('settings-totals',stats,last,metric());
     set('saved',settings.notice || (settings.live?(Object.keys(settings.queued || {}).length?queuedNote:'Changes save as you tap.'):settings.queued?.speed_limit_controller!==undefined?queuedNote:settings.staging?
       'Cruise MAIN is off. Queue Speed Limit Controller for offroad.':settings.writable?

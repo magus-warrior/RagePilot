@@ -6,6 +6,8 @@ import secrets
 import threading
 import time
 
+from openpilot.tools.orange_pi.shadow.state import SETTING, Store
+
 COOKIE = '__Host-ragepilot-settings'
 MODELS = '/ragepilot/models'
 CONTROLS = '/ragepilot/controls'
@@ -26,10 +28,11 @@ def neighbor(address):
 
 
 class PhoneSettings:
-  def __init__(self, fleet, offroad, cruise_off, directory=Path('/data/ragepilot-hal'), *, idle=None):
+  def __init__(self, fleet, offroad, cruise_off, directory=Path('/data/ragepilot-hal'), *, idle=None, shadow=None):
     self.fleet, self.offroad, self.cruise_off = fleet, offroad, cruise_off
     # Returns fresh (cruise disengaged, steering also inactive) confirmations.
     self.idle = idle or (lambda: (cruise_off(), cruise_off()))
+    self.shadow = shadow if shadow is not None else Store()
     self.devices = directory / 'remembered-phones.json'
     self.grant = directory / 'settings-once.json'
     self.key = directory / 'settings-phone.json'
@@ -119,11 +122,16 @@ class PhoneSettings:
         return jsonify(screenless=True, model_reboot=True, **{k:data[k] for k in ('models','selected','randomizer')})
       state = self.fleet.cockpit_controls(device=True)
       if change is not None:
-        if len(change) != 1 or not set(change) <= state['values'].keys():
+        if type(change) is not dict or len(change) != 1 or not set(change) <= state['values'].keys() | {SETTING}:
           return jsonify(error='Choose one setting.'), 400
         key, value = next(iter(change.items()))
         try:
-          if self.applies_now(key):
+          if key == SETTING:
+            try:
+              self.shadow.select(value)
+            except OSError:
+              return jsonify(error='Could not save Pi review mode.'), 503
+          elif self.applies_now(key):
             # controlsd still owns the MAIN-off handoff for a saved steering mode.
             state = self.save(change)
             self.pending.pop(key, None)
@@ -136,6 +144,9 @@ class PhoneSettings:
         except ValueError as e:
           return jsonify(error=str(e)), 400
         self.error = ''
+      # The worker and phone use one on-device preference, independent of driving Params.
+      shadow = self.shadow.status()
+      state.update(shadow=shadow, values={**state['values'], SETTING: shadow['mode']})
       state.update(screenless=True, steering_preference='steering_mode' in state['values'], writable=self.offroad(),
                    live=True, staging=self.cruise_off(), queued=dict(self.pending), notice=self.error)
       return jsonify(state)

@@ -21,6 +21,22 @@ window.cockpitSettings = function (save) {
       if (b.textContent!==String(value)) b.textContent=value;
     });
   }
+  function shadowStatus(status) {
+    const note=$('pi-review-status');
+    if (!note) return;
+    const reason={
+      off:'Off', waiting_worker:'Waiting for worker', waiting_camera:'Waiting for camera',
+      waiting_model:'Waiting for matching prediction', unknown_lead:'Lead data unavailable',
+      vehicle:'Waiting for drive data', pedal:'Driver using pedals', lead:'Lead already tracked',
+      inactive:'Longitudinal assist inactive', speed:'Outside low-speed range',
+      stale:'Data expired', invalid:'Invalid input', order:'Out-of-order frame',
+      calibration:'Waiting for calibration', path:'Waiting for path', short:'Path too short',
+      outside:'Outside path', searching:'Watching the path', confidence:'Low confidence',
+      confirming:'Confirming object', estimate:'Slowdown estimate recorded',
+    }[status?.reason] || 'Waiting for status';
+    const value=reason+' · Logs only. Never controls the car.';
+    if (note.textContent!==value) note.textContent=value;
+  }
   function paint(state) {
     const values=state.values, root=$('switches'), shortcuts=$('shortcuts');
     const previous=document.activeElement;
@@ -38,6 +54,7 @@ window.cockpitSettings = function (save) {
       const val=state.queued?.[key] ?? values[key];
       const row=document.createElement('article'), text=document.createElement('div'), title=document.createElement('b'), note=document.createElement('small');
       title.textContent=name;
+      if (key==='apex_shadow') note.id='pi-review-status';
       const waiting=state.queued?.[key]!==undefined;
       row.classList.toggle('waiting',waiting);
       note.textContent=waiting?(key==='live_steering_delay'?'Turns '+(val?'on':'off')+' when steering is inactive':'Turns '+(val?'on':'off')+' when you cancel cruise'):desc;
@@ -93,6 +110,8 @@ window.cockpitSettings = function (save) {
       root.append(row);
     }
     section('Gas / brake');
+    field('apex_shadow','Pi slowdown review','Logs only. Never controls the car.',[['off','Off'],['shadow','Shadow']]);
+    shadowStatus(state.shadow);
     field('personality','Driving personality','Following profile.',[['0','Aggressive'],['1','Standard'],['2','Relaxed']]);
     field('aggressive_follow','Aggressive following time','Increase to leave more room behind a moving lead.',{min:1,max:5,step:.01,unit:'s'});
     field('takeoff_style','Takeoff from stop','Saved boost applies when the planner asks to move.',
@@ -134,5 +153,5 @@ window.cockpitSettings = function (save) {
       match?.focus({preventScroll:true});
     }
   }
-  return {paint,totals};
+  return {paint,totals,shadowStatus};
 };

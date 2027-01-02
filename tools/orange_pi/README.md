@@ -2,6 +2,12 @@
 
 The [RagePilot branch](https://github.com/magus-warrior/RagePilot/tree/RagePilot) contains the comma client, accessory, protocol and replay tools. Both developers work on this branch. Use Git to transfer changes. Preserve any outstanding edits before pulling and use a fast-forward when updating a clean checkout. An installed release and a replay export are build outputs.
 
+## Verify the source
+
+Run `python3 tools/orange_pi/verify_source.py` from the Git root on either board. This checks the branch and revision against GitHub and reports local accessory or cockpit changes. Use `--offline` to check the last fetch. On the comma add `--installed /data/ragepilot-bench` to compare the installed files. The verifier does not pull, install or restart anything. Check the active processes separately.
+
+The [recorded 3D drive](lab/drive/) and [Pi slowdown review](shadow/) share calibration and overlap calculations. The live subscriber uses one preference on the comma. The Pi has no corresponding control switch.
+
 ## Orange Pi development checkout
 
 For a fresh development board with Git and an empty destination, use a sparse checkout to avoid downloading the whole openpilot tree.

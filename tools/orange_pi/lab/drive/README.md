@@ -2,23 +2,25 @@
 
 This directory is the source of the WebGL player. The code works against an external, private replay workspace. The `drive.js` bundle, recordings, poses, signal histories, masks, standalone exports, TLS material and browser screenshots are local products. Do not check them in. The signed accessory returns observations, and this reconstruction can use **future frames**. Never feed it into a live planner.
 
+Use Driver to compare the calibrated camera perspective with the image. The turn includes surveyed parking rows and curbs. Bay boundaries are estimates. Parked vehicles use matched image points and corroborating cropped detections. The fitted scene uses later observations to smooth heading and motion. These details are specific to the recording and are excluded from the [live shadow study](../../shadow/).
+
 ## Run tests
 
 Use Python 3.11 or later with NumPy. Run the following from this directory. Recorded comparisons skip when their inputs are missing. Synthetic tests work without any recording.
 
 ```sh
 export OPENBLAS_NUM_THREADS=1
-python -B -m unittest test_place test_replay test_across test_crossing
+python -B -m unittest test_place test_replay test_across test_crossing test_geometry
 ```
 
-With the complete private workspace, set `APEX_DRIVE` to the absolute path of a private export. It contains `turn-input` for observations of the crossing, `surface-input` for road tiles, `crossing-input` for raw masks and model clocks, four generated scene files and the player. Set `APEX_INPUTS` to the pinned placement inputs. The original layout uses `../edition-7/inputs` relative to that export, with baseline comparison fixtures alongside `inputs`. Never mix clip names or timestamps across journeys. Use `pin_crossing.py` on the original mask outputs to create a **new** input set.
+With the complete private workspace, set `APEX_DRIVE` to the absolute path of a private export. It contains `turn-input` for observations of the crossing, parking survey and held-out views, `appearance-input` for appearance samples, `surface-input` for road tiles, `crossing-input` for raw masks and model clocks, four generated scene files and the player. Set `APEX_INPUTS` to the pinned placement inputs. The original layout uses `../edition-7/inputs` relative to that export, with baseline comparison fixtures alongside `inputs`. Never mix clip names or timestamps across journeys. Use `pin_crossing.py` on the original mask outputs to create a **new** input set.
 
 ```sh
 python -B pack_drive.py --stage "$APEX_DRIVE.next"
 # Compare against the previous build. Check image projection, track continuity,
 # occupied footprints and changes to causal evidence before publishing.
 python -B pack_drive.py
-python -B -m unittest test_place test_replay test_across test_crossing
+python -B -m unittest test_place test_replay test_across test_crossing test_geometry
 python -B test_server.py
 ```
 

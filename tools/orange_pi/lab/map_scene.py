@@ -1,6 +1,5 @@
 """Pair Pi boxes by presentation index. Reuse the narrow-camera pose in road-renderer.js."""
 import json, math, collections
-from direction import estimate
 from pathlib import Path
 
 
@@ -104,6 +103,7 @@ def run():
         st['projected']+=1
     previous=latest
     frames.append(frame)
+  from direction import estimate
   from smooth import stabilize,metrics
   stabilize(frames)
   trace=Path('motions.json')
