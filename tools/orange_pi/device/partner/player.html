@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>RagePilot · Road replay</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/player.css">
+<script defer src="/player.js"></script>
+</head>
+<body>
+<main id="stage">
+<header><div class="brand"><i></i>RagePilot <span>/</span> Apex Vision</div><div class="badge">Recorded video</div></header>
+<section id="login" hidden>
+  <div class="eyebrow">PRIVATE REPLAY</div>
+  <h1>Watch the road recording</h1>
+  <p>On the Pi, run <code>~/vision-pi/apex watch-code</code> and check the certificate fingerprint. Paste the one-time code here.</p>
+  <label for="code">Viewing code</label>
+  <div class="entry"><input type="password" id="code" autocomplete="off" maxlength="32" spellcheck="false"><button class="primary" id="unlock">Unlock</button></div>
+  <p id="error" role="alert"></p>
+</section>
+<section id="loading"><h1>Preparing playback</h1><p id="progressText">Checking the local player…</p><progress id="bar" value="0" max="1200"></progress></section>
+<section id="viewer" hidden>
+<div class="tools">
+  <div><h1>Road replay</h1><p id="source"></p></div>
+  <div class="row"><button id="boxes" aria-pressed="true">Boxes on</button><button id="full">Full screen</button><button id="lock" hidden>Lock</button></div>
+</div>
+<nav id="traffic" aria-label="Traffic in this recording" hidden>
+  <button id="only" aria-pressed="false" title="Skip gaps between detections of people and vehicles">Traffic only</button>
+  <div id="chapters" aria-label="Jump to a person or vehicle"></div>
+  <span id="mode"></span>
+</nav>
+<div class="frame"><canvas id="road" aria-label="Road recording with matched object boxes"></canvas><span id="buffer" hidden>Loading frame…</span></div>
+<div class="scrub"><input id="seek" type="range" min="0" max="0" value="0" step="1" aria-label="Frame position"></div>
+<div class="controls">
+  <div class="row"><button id="play" class="primary">Play</button><button id="back" aria-label="Previous frame">−1</button><button id="next" aria-label="Next frame">+1</button><button id="speed" title="Playback speed">1×</button></div>
+  <div class="time" id="clock"></div>
+</div>
+<div class="count"><span id="objects"></span><span id="frame"></span></div>
+</section>
+<footer>Local replay only. Boxes are detector observations. Numbers identify tracks within this clip.</footer>
+</main>
+</body></html>

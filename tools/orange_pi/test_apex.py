@@ -6,9 +6,9 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from apex.results import Display, build, decode, encode
-from apex.spec import AGE_NS, RK_REVISION
-from apex.transport import Source
+from device.vision.results import Display, build, decode, encode
+from device.vision.spec import AGE_NS, RK_REVISION
+from device.vision.transport import Source
 from apex_sender import Snapshot
 from cereal import log
 from openpilot.selfdrive.frogpilot.fleetmanager import road_view

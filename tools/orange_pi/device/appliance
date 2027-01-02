@@ -1,0 +1,104 @@
+#!/bin/bash
+# For the prototype. Never isolate targets or disconnect a user's desktop.
+set -euo pipefail
+export PATH=/usr/bin:/bin LC_ALL=C
+fail() { echo "$*" >&2; exit 1; }
+[[ $(</proc/sys/kernel/hostname) == vision-pi ]] || fail "Wrong prototype"
+action=${1:-}
+[[ $action == check || $EUID == 0 ]] || fail "Run with sudo on vision-pi"
+dir=/etc/systemd/sleep.conf.d
+file=$dir/90-ragepilot.conf
+settings='[Sleep]
+AllowSuspend=no
+AllowHibernation=no
+AllowSuspendThenHibernate=no
+AllowHybridSleep=no'
+if [[ -e $file || -L $file ]]; then
+  [[ -f $file && ! -L $file ]] && cmp -s "$file" <(echo "$settings") || fail "Unexpected existing policy"
+fi
+
+check_greeter() {
+  local sessions session type class
+  sessions=$(loginctl list-sessions --no-legend --no-pager)
+  while read -r session _; do
+    [[ -n $session ]] || continue
+    type=$(loginctl show-session "$session" -p Type --value)
+    class=$(loginctl show-session "$session" -p Class --value)
+    case $type in
+      wayland|x11|mir)
+        [[ $class == greeter && $(loginctl show-session "$session" -p Name --value) == gdm ]] ||
+          fail "A desktop is in use. Leave it running and use enable for next boot only." ;;
+    esac
+  done <<<"$sessions"
+}
+
+waiting_for_usb() {
+  # The unchanged v1 unit intentionally waits in ExecStartPre on a cable-free boot.
+  local status addresses
+  status=$(systemctl --user -M magus@.host show ragepilot-vision -p ActiveState -p SubState -p ControlPID) || return 1
+  addresses=$(/usr/bin/ip -4 -o addr show) || return 1
+  [[ $addresses != *"inet 10.77.5.2/30 "* ]] &&
+    grep -qx 'ActiveState=activating' <<<"$status" &&
+    grep -qx 'SubState=start-pre' <<<"$status" &&
+    grep -Eq '^ControlPID=[1-9][0-9]*$' <<<"$status"
+}
+
+check_access() {
+  local unit ip ssh_count
+  [[ $(systemctl get-default) =~ ^(graphical|multi-user)\.target$ ]] || fail "Unexpected boot target"
+  for unit in NetworkManager sshd; do
+    systemctl is-enabled --quiet "$unit" && systemctl is-active --quiet "$unit" ||
+      fail "$unit must be enabled and active"
+  done
+  [[ $(loginctl show-user magus -p Linger --value) == yes ]] || fail "Missing user linger"
+  for unit in ragepilot-vision ragepilot-status ragepilot-setup; do
+    systemctl --user -M magus@.host is-enabled --quiet "$unit" || fail "$unit must be enabled"
+    if ! systemctl --user -M magus@.host is-active --quiet "$unit"; then
+      [[ $unit == ragepilot-vision ]] && waiting_for_usb || fail "$unit must be active"
+      echo "Paired v1 receiver is waiting for USB in start-pre."
+    fi
+  done
+  [[ $(readlink -f /sys/class/net/end1/device/driver) == /sys/bus/platform/drivers/rk_gmac-dwmac ]] ||
+    fail "Cannot verify management Ethernet"
+  ip=$(/usr/bin/ip -4 -o addr show dev end1 scope global | awk 'NR==1 {split($4,a,"/"); print a[1]}')
+  [[ -n $ip ]] || fail "No management IPv4 address"
+  ssh_count=$(ss -Htn state established '( sport = :22 )' | awk -v local="$ip:22" '$3==local {n++} END {print n+0}')
+  (( ssh_count >= 2 )) || fail "Keep two Ethernet SSH sessions open for recovery."
+  echo "SSH, NetworkManager, receiver, status service and Ethernet recovery checks passed."
+}
+
+case $action in
+ rollback)
+   systemctl set-default graphical.target
+   if [[ -f $file ]]; then unlink "$file"; fi
+   echo "Graphical boot restored. Use sudo systemctl start gdm for an immediate login screen."
+   exit ;;
+ check) check_access; check_greeter; echo "No logged-in desktop detected."; exit ;;
+ enable|now) check_access ;;
+ sleep) ;;
+ *) echo "Usage: ./appliance check  or  sudo ./appliance sleep|enable|now|rollback"; exit 2 ;;
+esac
+if [[ ! -f $file ]]; then
+  mkdir -p "$dir"
+  tmp=$(mktemp "$dir/.ragepilot.XXXXXX")
+  trap 'if [[ -e $tmp ]]; then unlink "$tmp"; fi' EXIT
+  echo "$settings" > "$tmp"
+  chmod 644 "$tmp"
+  mv -T "$tmp" "$file"
+fi
+systemd-analyze cat-config systemd/sleep.conf | tail -6
+for mode in Suspend Hibernate HybridSleep SuspendThenHibernate; do
+  answer=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "Can$mode")
+  [[ $answer == 's "no"' || $answer == 's "na"' ]] || fail "Check effective $mode policy"
+done
+echo "Sleep modes disabled."
+if [[ $action == enable || $action == now ]]; then
+  if [[ $action == now ]]; then check_greeter; fi
+  systemctl set-default multi-user.target
+  if [[ $action == now ]]; then
+    check_greeter
+    systemctl stop gdm.service
+    check_access
+  fi
+fi
+systemctl get-default

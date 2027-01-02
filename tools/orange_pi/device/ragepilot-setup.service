@@ -1,0 +1,35 @@
+[Unit]
+Description=RagePilot Apex Vision local network setup
+StartLimitIntervalSec=60
+StartLimitBurst=5
+[Service]
+WorkingDirectory=%h/vision-pi
+ExecStart=%h/vision-pi/.web/bin/python -EsB -m setup.server
+Environment=LC_ALL=C
+Restart=on-failure
+RestartSec=8
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/vision-pi/.web %h/vision-pi/setup %h/vision-pi/static
+BindPaths=%h/.local/state/ragepilot-setup %t/ragepilot-setup
+RuntimeDirectory=ragepilot-setup
+RuntimeDirectoryMode=0700
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+CapabilityBoundingSet=
+
+LimitCORE=0
+UMask=0077
+MemoryMax=100M
+TasksMax=24
+LimitNOFILE=128
+TimeoutStopSec=8
+[Install]
+WantedBy=default.target

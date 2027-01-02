@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Apex Vision · RagePilot</title>
+<link rel="stylesheet" href="/style.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="brand"><i aria-hidden="true"></i>RagePilot <span>Apex Vision</span></div>
+<button id="lock" hidden class="quiet">Lock</button></header>
+<main>
+<section id="pair">
+<p class="eyebrow">Local setup</p><h1>Unlock this device</h1>
+<p>Connect to the same local network. Compare the certificate fingerprint with the one on the Pi before entering your code.</p>
+<form id="unlock" autocomplete="off">
+<label for="code">One-time setup code</label>
+<input id="code" required autocomplete="off" autocapitalize="none" spellcheck="false" minlength="20" maxlength="20" placeholder="20 characters">
+<button>Unlock</button>
+</form>
+<details><summary>Where’s my code?</summary>
+<p>On this prototype, run <code>~/vision-pi/claim</code> in the Pi’s trusted terminal. Each code works once and expires in three minutes.</p>
+</details>
+</section>
+<p id="message" role="alert" hidden></p>
+<div id="home" hidden>
+<div class="intro"><div><p class="eyebrow" id="device"></p><h1>Connection</h1></div>
+<button id="refresh" class="quiet">Refresh</button></div>
+<p id="browser"></p>
+<section id="trial" hidden aria-live="polite">
+<h2>Testing settings · <span id="seconds"></span></h2>
+<p id="trialState"></p><p id="reconnect"></p>
+<div class="actions"><button id="keep" disabled>Keep settings</button>
+<button id="revert" class="quiet">Revert</button></div>
+</section>
+<div class="grid">
+<section><h2><span id="ethLight" class="dot"></span>Ethernet</h2>
+<p id="eth"></p><p class="mono" id="ethIPs"></p>
+<details><summary>Advanced</summary><p id="wiredDetails"></p>
+<form id="wired" autocomplete="off">
+<label for="addressMode">IP assignment</label>
+<select id="addressMode"><option value="auto">Automatic (DHCP)</option><option value="manual">Manual IPv4</option></select>
+<div id="manual" hidden>
+<label for="ip">IP address</label><input id="ip" inputmode="decimal" maxlength="15">
+<label for="prefix">Prefix length</label><input id="prefix" type="number" min="8" max="30" value="24">
+<label for="gateway">Gateway · optional</label><input id="gateway" inputmode="decimal" maxlength="15">
+<label for="dns">DNS servers · optional</label><input id="dns" maxlength="54" placeholder="Separate with commas">
+</div>
+<button>Preview address</button>
+<p id="plan" role="status"></p>
+<button id="tryWired" hidden type="button">Test Ethernet for 60 seconds</button>
+</form></details>
+</section>
+<section><h2><span id="wifiLight" class="dot"></span>Wi-Fi</h2>
+<p id="wifi"></p><p class="mono" id="wifiIPs"></p><p id="wirelessDetails"></p>
+<div id="radio" hidden>
+<button id="scan" class="quiet">Scan Wi-Fi</button>
+<div id="networks"></div>
+<form id="join" autocomplete="off">
+<label for="ssid">Network name</label><input id="ssid" required maxlength="32" autocapitalize="none" spellcheck="false">
+<label for="security">Security</label>
+<select id="security"><option value="wpa-psk">WPA2 Personal</option><option value="sae">WPA3 Personal</option></select>
+<label for="passphrase">Password</label>
+<input id="passphrase" required type="password" minlength="8" maxlength="63" autocomplete="new-password" spellcheck="false">
+<label class="check"><input type="checkbox" id="show">Show password</label>
+<label class="check"><input type="checkbox" id="hidden">Hidden network</label>
+<label class="check"><input type="checkbox" id="remember" checked>Remember if confirmed</label>
+<label for="priority">Reconnect priority</label><input type="number" id="priority" min="-100" max="100" value="0" required>
+<button>Test and connect</button>
+</form>
+<details><summary>Saved Wi-Fi networks</summary><div id="saved"></div></details>
+</div></section>
+</div>
+<section><h2><span id="usbLight" class="dot"></span>Comma USB</h2>
+<p id="usb"></p><p class="mono" id="usbIPs"></p>
+<p id="receiver"></p></section>
+<section class="info"><details><summary>Device details</summary>
+<p id="temperature"></p><p id="model"></p><p>Network setup works without a comma or an internet connection.</p>
+</details></section>
+<p id="fresh" class="foot" role="status"></p>
+</div>
+</main>
+<noscript>Enable JavaScript for local setup.</noscript>
+</body></html>

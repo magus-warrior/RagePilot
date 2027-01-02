@@ -1,0 +1,23 @@
+#!/usr/bin/python3 -I
+"""Display the one-time claim only in the owner's interactive terminal."""
+import json
+import os
+import socket
+import sys
+
+if not sys.stdout.isatty():
+    raise SystemExit('Use an interactive terminal to display a setup code.')
+with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:
+    s.settimeout(3)
+    try:
+        s.connect(f'/run/user/{os.getuid()}/ragepilot-setup/claim.sock')
+        data=s.makefile('rb').readline(2048)
+    except OSError:
+        data=None
+    if not data:
+        raise SystemExit('No management address. Connect Ethernet and check ragepilot-setup.')
+    info=json.loads(data)
+print(f"Open https://{info['name']}:8443/ or",*info['urls'])
+print('Verify the device certificate SHA-256 fingerprint before entering the code.')
+print(info['fingerprint'])
+print('One-use code, valid for three minutes:',info['code'])

@@ -1,0 +1,10 @@
+[Unit]
+Description=Apex Vision management network helper socket
+[Socket]
+ListenStream=/run/ragepilot-network.sock
+SocketUser=magus
+SocketMode=0600
+RemoveOnStop=yes
+Backlog=4
+[Install]
+WantedBy=sockets.target

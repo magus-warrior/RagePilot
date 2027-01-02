@@ -1,0 +1,35 @@
+#!/bin/bash
+# A throwaway system bus and NetworkManager in a separate network, PID, mount and user namespace.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(id -u) != 0 ]] || { echo 'Use this only as an unprivileged user.'; exit 2; }
+exec bwrap --unshare-all --die-with-parent --new-session --uid 0 --gid 0 \
+  --cap-add CAP_NET_ADMIN --cap-add CAP_NET_RAW --cap-add CAP_NET_BIND_SERVICE \
+  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --proc /proc --dev /dev \
+  --tmpfs /run --symlink /run /var/run --dir /var/lib/dhclient --tmpfs /tmp --dir /var/lib/NetworkManager --dir /etc/NetworkManager/system-connections \
+  --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
+  --ro-bind "$PWD/setup" /app/setup --ro-bind "$PWD/tests" /app/tests --chdir /app \
+  --clearenv --setenv PATH /usr/bin --setenv HOME /tmp --setenv LC_ALL C \
+  --setenv DBUS_SYSTEM_BUS_ADDRESS unix:path=/run/lab-bus \
+  /usr/bin/bash -euc '
+    [[ ! -e /run/dbus/system_bus_socket && ! -e /run/lab-bus ]]
+    [[ $(ip -o link show | wc -l) == 1 ]]
+    ip -o link show lo >/dev/null
+    dbus-uuidgen --ensure=/etc/machine-id
+    dbus-daemon --session --address="$DBUS_SYSTEM_BUS_ADDRESS" --fork
+    ip link add test0 type veth peer name peer0
+    ip link set peer0 up
+    printf "[main]\nplugins=keyfile\ndhcp=dhclient\ndns=none\nno-auto-default=*\nauth-polkit=false\n[device]\nmanaged=1\n" > /etc/NetworkManager/NetworkManager.conf
+    NetworkManager --no-daemon --log-level=INFO > /tmp/nm.log 2>&1 &
+    nm=$!
+    for i in {1..40}; do
+      if nmcli -t general status >/dev/null 2>&1; then break; fi
+      sleep .1
+    done
+    if ! nmcli device; then cat /tmp/nm.log; exit 1; fi
+    nmcli connection add type ethernet ifname test0 con-name good ip4 192.168.99.2/24 ipv6.method disabled
+    nmcli --wait 5 connection up good || { cat /tmp/nm.log; exit 1; }
+    ip -br address
+    "$@"
+    kill "$nm"
+  ' network-lab "${@:-true}"

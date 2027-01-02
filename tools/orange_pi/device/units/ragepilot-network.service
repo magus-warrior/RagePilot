@@ -1,0 +1,28 @@
+[Unit]
+Description=Apex Vision restricted NetworkManager transactions
+After=NetworkManager.service
+Requires=ragepilot-network.socket
+[Service]
+WorkingDirectory=/usr/local/lib/ragepilot-network
+ExecStart=/usr/bin/python3 -EsB -m setup.helper
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectHome=yes
+ProtectSystem=strict
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+MemoryMax=80M
+TasksMax=16
+LimitCORE=0
+StandardOutput=null
+StandardError=null

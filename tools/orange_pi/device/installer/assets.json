@@ -1,0 +1,156 @@
+[
+  {
+    "group": "web",
+    "name": "aiohappyeyeballs-2.7.1-py3-none-any.whl",
+    "sha256": "9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472",
+    "size": 15038,
+    "url": "https://files.pythonhosted.org/packages/71/43/1947f06babed6b3f1d7f38b0c767f52df66bfb2bc10b468c4a7de9eceff2/aiohappyeyeballs-2.7.1-py3-none-any.whl"
+  },
+  {
+    "group": "web",
+    "name": "aiohttp-3.14.5-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl",
+    "sha256": "32e8fa6644e541fcd7e02430588c7fc93b602c1778ea0bc345505db76b61cfb4",
+    "size": 1928224,
+    "url": "https://files.pythonhosted.org/packages/8f/b8/dd9b95c5c20ceae1b47738e656bd79e9883e3117a9cc8b143901eb604e9a/aiohttp-3.14.5-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+  },
+  {
+    "group": "web",
+    "name": "aiosignal-1.4.0-py3-none-any.whl",
+    "sha256": "053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e",
+    "size": 7490,
+    "url": "https://files.pythonhosted.org/packages/fb/76/641ae371508676492379f16e2fa48f4e2c11741bd63c48be4b12a6b09cba/aiosignal-1.4.0-py3-none-any.whl"
+  },
+  {
+    "group": "web",
+    "name": "attrs-26.2.0-py3-none-any.whl",
+    "sha256": "8ce5fc34601b12750c76ec11f80e940ae90a292b2f881d7f20a2a5a7a6a5f410",
+    "size": 70706,
+    "url": "https://files.pythonhosted.org/packages/92/bc/6d77147126e7a81d55e070bd81afc89fdfaf515864afa20c1c63c4b9188b/attrs-26.2.0-py3-none-any.whl"
+  },
+  {
+    "group": "web",
+    "name": "frozenlist-1.8.0-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl",
+    "sha256": "957e7c38f250991e48a9a73e6423db1bb9dd14e722a10f6b8bb8e16a0f55f695",
+    "size": 233160,
+    "url": "https://files.pythonhosted.org/packages/45/7e/afe40eca3a2dc19b9904c0f5d7edfe82b5304cb831391edec0ac04af94c2/frozenlist-1.8.0-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+  },
+  {
+    "group": "web",
+    "name": "idna-3.22-py3-none-any.whl",
+    "sha256": "31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4",
+    "size": 70668,
+    "url": "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl"
+  },
+  {
+    "group": "web",
+    "name": "multidict-7.3.0-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl",
+    "sha256": "9423f44798e8b776e3768f39ea8d21abb95da8e5f3e600c5bf30b55c1c10d09e",
+    "size": 534813,
+    "url": "https://files.pythonhosted.org/packages/5f/c5/d68398d677dc29412cb9adb99ccac4342cb6bb2922f813a7525d88248ff6/multidict-7.3.0-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+  },
+  {
+    "group": "web",
+    "name": "propcache-0.5.4-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl",
+    "sha256": "62530ca89187827e4a4fe733f971abe81a7542eeea48ff61995f19b64d7199c8",
+    "size": 238729,
+    "url": "https://files.pythonhosted.org/packages/86/a8/7c6cd6bfead1a11f2e411e688640e6d26574cb0bde7dcaa7423b0b65ed7a/propcache-0.5.4-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+  },
+  {
+    "group": "web",
+    "name": "typing_extensions-4.16.0-py3-none-any.whl",
+    "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+    "size": 45571,
+    "url": "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl"
+  },
+  {
+    "group": "web",
+    "name": "yarl-1.25.1-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl",
+    "sha256": "acae6b45d1ace09b6ba3876da43b88366ef368f73b988c7f57e14231753d4420",
+    "size": 116444,
+    "url": "https://files.pythonhosted.org/packages/f0/0b/5a516f70641092283f57cf3670bdb75e7327bcc0dcb5038697e4dfbfd569/yarl-1.25.1-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl"
+  },
+  {
+    "group": "common",
+    "name": "numpy-1.26.4-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+    "sha256": "7ab55401287bfec946ced39700c053796e7cc0e3acbef09993a9ad2adba6ca6e",
+    "size": 14222994,
+    "url": "https://files.pythonhosted.org/packages/79/ae/7e5b85136806f9dadf4878bf73cf223fe5c2636818ba3ab1c585d0403164/numpy-1.26.4-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl"
+  },
+  {
+    "group": "common",
+    "name": "bus.jpg",
+    "sha256": "fb4914d123d97c440cd127ef0e98d4bdc68cd88e2683657528928b4a34014e16",
+    "size": 181374,
+    "url": "https://raw.githubusercontent.com/airockchip/rknn_model_zoo/837db8e992815ff8647eadb709f07067f4bc3a71/examples/yolox/model/bus.jpg"
+  },
+  {
+    "group": "common",
+    "name": "coco_80_labels_list.txt",
+    "sha256": "bd17f1ee35d5f3c862a4894605855abbb9dda4b0621fdb0ac4c2c8c7bb7e730a",
+    "size": 621,
+    "url": "https://raw.githubusercontent.com/airockchip/rknn_model_zoo/837db8e992815ff8647eadb709f07067f4bc3a71/examples/yolox/model/coco_80_labels_list.txt"
+  },
+  {
+    "group": "cpu",
+    "name": "ncnn-1.0.20261020-cp311-cp311-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl",
+    "sha256": "0503da4f3960ee2e555feef55db13adffd6c62eb59a4bd22f8083b12d1757ad8",
+    "size": 4893023,
+    "url": "https://files.pythonhosted.org/packages/ac/9c/25c7062b7245ef15c46d9f36eff670e57b4181a06319b06b2f5cae37dbf9/ncnn-1.0.20261020-cp311-cp311-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl"
+  },
+  {
+    "group": "cpu",
+    "name": "model.ncnn.bin",
+    "sha256": "35097869516ae7fdafe7ad79d4c19f28ca29053dd282a771b65646ccb160ece5",
+    "size": 17937644,
+    "url": null
+  },
+  {
+    "group": "cpu",
+    "name": "model.ncnn.param",
+    "sha256": "834ef19cce3567df3a46137f6e7edc7776f30e7675c0ce114b4490c33489ce22",
+    "size": 19497,
+    "url": null
+  },
+  {
+    "group": "int8",
+    "name": "RKNN-LICENSE",
+    "sha256": "d005b4a9a787ac1023fc7d353d9f263047e892b4edb9207303915e4a29b93c8e",
+    "size": 7639,
+    "url": null
+  },
+  {
+    "group": "int8",
+    "name": "int8-fb8c1c8a7f97bf0d0feac8ec09ce1d49ac6461dd663fb39403294f943bc1877c.rknn",
+    "sha256": "fb8c1c8a7f97bf0d0feac8ec09ce1d49ac6461dd663fb39403294f943bc1877c",
+    "size": 10565689,
+    "url": null
+  },
+  {
+    "group": "int8",
+    "name": "librknnrt.so",
+    "sha256": "4b6cc575bedf8952b13db4b1190fa3b3d2ac213f00be774ff6ccd19d651970c0",
+    "size": 8189368,
+    "url": null
+  },
+  {
+    "group": "common",
+    "name": "pillow-11.3.0-cp311-cp311-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl",
+    "sha256": "643f189248837533073c405ec2f0bb250ba54598cf80e8c1e043381a60632f58",
+    "size": 5973053,
+    "url": "https://files.pythonhosted.org/packages/6e/db/839d6ba7fd38b51af641aa904e2960e7a5644d60ec754c046b7d2aee00e5/pillow-11.3.0-cp311-cp311-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl"
+  },
+  {
+    "group": "build",
+    "name": "yolox_s.onnx",
+    "sha256": "a39c8476d10c242298d6a8654cb29937a9cc3c062358f4d96367689df23d1796",
+    "size": 35891401,
+    "url": "https://ftrg.zbox.filez.com/v2/delivery/data/95f00b0fc900458ba134f8b180b3f7a1/examples/yolox/yolox_s.onnx"
+  },
+  {
+    "group": "build",
+    "name": "pnnx-20261020-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+    "sha256": "13727adb291bf8061a4cc95c8b911ff2459b406144ad3c86e755b6e3f8953427",
+    "size": 24748930,
+    "url": "https://files.pythonhosted.org/packages/0a/85/ba5d0b9b632822b63354fa03d6f84e1948528068897bb2cef64398c99ba9/pnnx-20261020-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl"
+  }
+]

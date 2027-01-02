@@ -1,0 +1,31 @@
+#!/bin/bash
+# Run as the accessory account. stdin is empty or one trusted public certificate.
+set -euo pipefail
+umask 077
+base=$HOME/.local/share/ragepilot-vision
+mkdir -p "$base"
+cd "$base"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [[ ! -e keys ]]; then
+  mkdir "$tmp/identity"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 730 \
+    -subj "/CN=ragepilot-$(openssl rand -hex 8)" -addext basicConstraints=critical,CA:FALSE \
+    -keyout "$tmp/identity/local.key" -out "$tmp/identity/local.pem"
+  mv -T "$tmp/identity" keys
+fi
+test -s keys/local.key
+openssl x509 -in keys/local.pem -noout -fingerprint -sha256 -checkend 86400
+cat > "$tmp/input"
+if [[ -s $tmp/input ]]; then
+  openssl x509 -in "$tmp/input" -out "$tmp/peer"
+  cmp -s "$tmp/input" "$tmp/peer" || { echo 'Supply one canonical public PEM only'; exit 1; }
+  openssl verify -trusted "$tmp/peer" "$tmp/peer"
+  openssl x509 -in "$tmp/peer" -noout -checkend 86400
+  ! cmp -s "$tmp/peer" keys/local.pem || exit 1
+  if [[ -e keys/peer.pem ]]; then
+    cmp -s "$tmp/peer" keys/peer.pem || { echo 'Refusing to replace paired comma'; exit 1; }
+  else
+    ln "$tmp/peer" keys/peer.pem
+  fi
+fi

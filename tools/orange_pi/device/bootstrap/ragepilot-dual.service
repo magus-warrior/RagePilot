@@ -1,0 +1,42 @@
+[Unit]
+Description=RagePilot Apex Vision paired USB and LAN
+ConditionPathExists=%h/.local/share/ragepilot-vision/keys/local.key
+ConditionPathExists=%h/.local/share/ragepilot-vision/keys/local.pem
+ConditionPathExists=%h/.local/share/ragepilot-vision/keys/peer.pem
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+WorkingDirectory=%h/.local/share/ragepilot-apex/current
+EnvironmentFile=%h/.local/share/ragepilot-apex/current/inference.conf
+ExecStart=/usr/bin/python3 -EsB %h/.local/share/ragepilot-dual/pi_apex.py
+Restart=on-failure
+RestartSec=3
+# Let the supervisor close and drain its sandbox before systemd enforces the deadline.
+KillMode=mixed
+TimeoutStopSec=14
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=%h/.local/share/ragepilot-apex/current %h/.local/share/ragepilot-vision/keys %h/.local/share/ragepilot-dual
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+ProtectKernelModules=yes
+# On this BSP a masked /proc/sys prevents unprivileged nested PID namespaces.
+# Keep sysfs read-only. The worker remounts its own procfs read-only after setup.
+ReadOnlyPaths=/sys
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+CapabilityBoundingSet=
+LimitCORE=0
+LimitNOFILE=256
+TasksMax=64
+MemoryHigh=480M
+MemoryMax=650M
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=12
+
+[Install]
+WantedBy=default.target

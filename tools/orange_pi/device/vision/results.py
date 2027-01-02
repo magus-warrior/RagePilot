@@ -1,4 +1,4 @@
-"""Display-only results from the paired Apex supervisor."""
+"""Proposed display-only result wire format. No network listener or vehicle control."""
 
 import json
 import math

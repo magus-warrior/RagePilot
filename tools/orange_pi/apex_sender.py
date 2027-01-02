@@ -9,9 +9,9 @@ import subprocess
 import time
 from collections import OrderedDict
 
-from apex.results import Display, MAX_RESULT, PREFIX, decode
-from apex.spec import AGE_NS, RK_REVISION
-from apex.transport import HEADER, PING, Source, mutual_tls
+from device.vision.results import Display, MAX_RESULT, PREFIX, decode
+from device.vision.spec import AGE_NS, RK_REVISION
+from device.vision.transport import HEADER, PING, Source, mutual_tls
 from bridge import Link, Route, video
 
 PORT = 48752

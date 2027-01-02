@@ -1,0 +1,11 @@
+[Unit]
+Description=RagePilot local network status
+[Service]
+ExecStart=/usr/bin/python3 -IB %h/vision-pi/status.py
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=yes
+UMask=0077
+MemoryMax=96M
+[Install]
+WantedBy=default.target

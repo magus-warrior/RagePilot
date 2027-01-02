@@ -1,0 +1,44 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/bin:/bin LC_ALL=C
+umask 077
+root=$HOME/.local/share/ragepilot-apex/current
+if [[ ! -f "$root/manifest.json" ]]; then
+  echo "Run ./install.sh first." >&2
+  exit 1
+fi
+caller=$PWD
+cd "$root"
+case ${1:-status} in
+  claim) exec ./claim ;;
+  watch-code)
+    [[ -x ./watch-code ]] || { echo 'Install a vision release first.' >&2; exit 1; }
+    exec ./watch-code ;;
+  replay)
+    [[ -f partner/player.py ]] || { echo 'Install an INT8 or CPU release with replay support.' >&2; exit 1; }
+    if [[ $# == 1 || ${2:-} == --help ]]; then exec /usr/bin/python3 -EsB -m partner.player --help; fi
+    clip=$2
+    [[ $clip == /* ]] || clip=$caller/$clip
+    exec /usr/bin/python3 -EsB -m partner.player "$clip" "${@:3}" ;;
+  demo)
+    [[ -f partner/demo.py ]] || { echo 'Install an INT8 or CPU release to run the replay.' >&2; exit 1; }
+    exec /usr/bin/python3 -EsB -m partner.demo ;;
+  benchmark)
+    [[ -f tools/benchmark.py ]] || { echo 'Install a vision release first.' >&2; exit 1; }
+    export APEX_INVOKED_FROM=$caller
+    exec /usr/bin/python3 -EsB -m tools.benchmark "${@:2}" ;;
+  monitor) exec /usr/bin/python3 -EsB -m tools.stability "${@:2}" ;;
+  self-test) exec /usr/bin/python3 -EsB -m setup.verify ;;
+  status)
+    /usr/bin/python3 -IB -c "import json; m=json.load(open('manifest.json'));print('Installed',m['version'],'backend',m['backend'])"
+    for unit in ragepilot-setup ragepilot-status ragepilot-vision ragepilot-apex;do
+      printf '%-22s ' "$unit"; systemctl --user is-active "$unit" || true
+    done
+    if [[ $(systemctl --user show ragepilot-vision -p SubState --value) == start-pre ]]; then
+      echo "The original receiver is waiting for its USB address."
+    fi
+    echo "Boot target $(systemctl get-default)"
+    busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspend | sed 's/^s /Can suspend /'
+    ;;
+  *) echo 'Usage: apex [status|self-test|claim|demo|replay FILE|watch-code|benchmark|monitor]' >&2; exit 2 ;;
+esac

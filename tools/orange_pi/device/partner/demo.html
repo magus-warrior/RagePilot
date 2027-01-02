@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="stylesheet" href="/demo.css">
+  <title>Apex Vision · Local replay</title>
+  <script defer src="/apex-vision.js"></script>
+  <script defer src="/demo.js"></script>
+</head>
+<body>
+<main>
+  <header><strong><i></i>RagePilot</strong><span>Device test &nbsp; / &nbsp; $BACKEND</span></header>
+  <section class="intro">
+    <div><h1>Apex Vision</h1>
+    <p>Play a 20-second sample. Halfway through, the simulated accessory disconnects for a second. Watch the preview keep moving while the boxes clear and return.</p></div>
+    <button id="start">Run local replay</button>
+  </section>
+  <div class="stage">
+    <figure>
+      <figcaption><b>Preview</b><span>H.264 · 526 × 330</span></figcaption>
+      <div class="view"><span>Generated sample</span><canvas width="526" height="330" id="live" hidden></canvas></div>
+    </figure>
+    <figure>
+      <figcaption><b>Matched observations</b><span>YOLOX-S · 2D</span></figcaption>
+      <div class="view"><span id="empty">Waiting for observations</span><canvas width="526" height="330" id="inset" hidden></canvas></div>
+    </figure>
+  </div>
+  <progress max="400" value="0" id="progress" aria-label="Playback"></progress>
+  <div class="details">
+    <p id="status" role="status">Ready for a local test.</p>
+    <dl>
+      <div><dt>Preview frames</dt><dd id="frames">0</dd></div>
+      <div><dt>Overlays</dt><dd id="matches">0</dd></div>
+      <div><dt>After reconnect</dt><dd id="recovered">0</dd></div>
+    </dl>
+  </div>
+  <footer>Offline sample from a public test image. All frames stay in memory. No vehicle connection.</footer>
+</main>
+</body></html>

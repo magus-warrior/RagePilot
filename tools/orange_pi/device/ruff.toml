@@ -1,0 +1,18 @@
+target-version = "py311"
+line-length = 110
+exclude = [".venv",".web",".tools",".wheels","baseline","fixtures","models"]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[format]
+quote-style = "single"
+
+[lint.per-file-ignores]
+# gi.require_version and explicit source/extension paths precede these imports.
+"setup/{links,nmclient}.py" = ["E402"]
+"{replay,status}.py" = ["E402"]
+"vision/decoder.py" = ["E402"]
+"tools/{stage_network,parity,rk_check,watch_health}.py" = ["E402"]
+
+"installer/main.py" = ["E402"]

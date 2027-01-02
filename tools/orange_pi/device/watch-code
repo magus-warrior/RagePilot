@@ -1,0 +1,22 @@
+#!/usr/bin/python3 -I
+"""Request a one-use code from the local recording player."""
+
+import json
+import os
+import socket
+import sys
+
+if not sys.stdout.isatty():
+    raise SystemExit('Open the watch code on a local or SSH terminal.')
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+    sock.settimeout(3)
+    try:
+        sock.connect(f'/run/user/{os.getuid()}/ragepilot-replay/view.sock')
+        info = json.loads(sock.makefile('rb').readline(2048))
+    except (OSError, ValueError):
+        raise SystemExit('No active network replay. Start a recording with ./apex replay FILE --lan.')
+print('Open', info['url'])
+print('Check the HTTPS certificate fingerprint before entering the code')
+print(info['fingerprint'])
+print('One-use replay code, valid for three minutes')
+print(info['code'])
