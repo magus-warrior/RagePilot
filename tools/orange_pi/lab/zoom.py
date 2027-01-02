@@ -15,6 +15,18 @@ SIZE = (1928, 1208)
 WINDOWS = ((0, 0, *SIZE), (0, 324, 1064, 1064), (864, 324, 1928, 1064))
 
 
+# Zoomed crops keep full-frame measurements identical. Only the two secondary
+# views change. Never treat a crop border as a measured edge of a vehicle.
+def windows(width):
+  if not width:
+    return WINDOWS
+  if not 512 <= width <= SIZE[0] or width % 2:
+    raise ValueError('Expected an even crop width in 512..1928')
+  height = min(740, width * 3 // 4)
+  y = (SIZE[1] - height) // 2 + 70
+  return (WINDOWS[0], (0, y, width, y+height), (SIZE[0]-width, y, SIZE[0], y+height))
+
+
 class ParallelInput:
   """Start side views at RGB availability while the primary view resizes.
 
@@ -42,11 +54,13 @@ class ParallelInput:
 
 
 class Pass:
-  def __init__(self, make, slot):
+  def __init__(self, make, slot, width=0):
     from vision.rockchip import call
     from vision.tracking import Tracker
     self.detector = make()
+    self.window = windows(width)[slot]
     self.slot = slot
+    self.vehicles = bool(width and slot)
     self.tracker = Tracker()
     rt = self.detector.runtime
     try:
@@ -58,19 +72,22 @@ class Pass:
       raise
 
   def crop(self, rgb):
-    x, y, r, b = WINDOWS[self.slot]
+    x, y, r, b = self.window
     return self.detector.prepare(rgb[y:b, x:r].copy())
 
   def run(self, index, tensor):
-    x, y, r, b = WINDOWS[self.slot]
+    x, y, r, b = self.window
     boxes = self.detector.infer(tensor.result(), r-x, b-y)
     self.tracker.update((index+1)*50_000_000, boxes)
     out = []
     for t in self.tracker.active.values():
-      if t.cls not in ((0, 1) if self.slot else (0, 1, 2, 3, 5, 7, 9, 11)) or t.score < .25:
+      classes = (2, 5, 7) if self.vehicles else (0, 1) if self.slot else (0, 1, 2, 3, 5, 7, 9, 11)
+      if t.cls not in classes or t.score < .25:
         continue
       l, top, u, d = t.box
-      if self.slot and (l < 3 or u > r-x-3 or top < 3 or d > b-y-3):
+      if self.slot and (top < 3 or d > b-y-3 or
+                        (l < 3 and (not self.vehicles or x > 0)) or
+                        (u > r-x-3 and (not self.vehicles or r < SIZE[0]))):
         continue
       coords = [round(float(v)/size, 6) for v, size in zip((l+x, top+y, u+x, d+y), SIZE*2, strict=True)]
       if coords[0] < coords[2] and coords[1] < coords[3]:
@@ -78,7 +95,7 @@ class Pass:
     return out, int(self.detector.device_us)
 
 
-def worker(passes, count):
+def worker(passes, count, width):
   from vision.child import isolate
   from vision.replay_worker import inputs, samples
   from vision.thermal import peak_temp
@@ -92,7 +109,7 @@ def worker(passes, count):
     extra = []
     for slot in range(1, passes):
       pool = stack.enter_context(ThreadPoolExecutor(1, thread_name_prefix=f'tile-{slot}'))
-      task = pool.submit(Pass, factory, slot).result()
+      task = pool.submit(Pass, factory, slot, width).result()
       stack.callback(lambda pool=pool, task=task: pool.submit(task.detector.close).result())
       extra.append((pool, task))
     stream = stack.enter_context(closing(samples('h265', 0, count)))
@@ -122,7 +139,12 @@ def launch():
   parser.add_argument('folder', type=Path)
   parser.add_argument('--passes', type=int, choices=[1, 3], default=3)
   parser.add_argument('--count', type=int)
+  parser.add_argument('--vehicle-width', default=0, type=int,
+                      help='Include vehicles in side views. Width of each crop in pixels.')
   args = parser.parse_args()
+  if args.vehicle_width and args.passes != 3:
+    parser.error('Vehicle detail needs all three passes')
+  views = windows(args.vehicle_width)
   sys.path.insert(0, str(Path.cwd()))
   from partner.clip import protect, source
   from tests.stream_lab import npu_irqs
@@ -136,7 +158,7 @@ def launch():
   if cmd[-5:] != ['/usr/bin/python3', '-EsB', '-m', 'vision.replay_worker', 'int8']:
     raise RuntimeError('Unexpected replay release')
   cmd[-5:] = ['--ro-bind', str(Path(__file__).resolve()), '/app/zoom.py', '/usr/bin/python3', '-EsB', '-m',
-              'zoom', 'worker', str(args.passes), str(count)]
+              'zoom', 'worker', str(args.passes), str(count), str(args.vehicle_width)]
   before = npu_irqs()
   with source(args.folder/'approach.hevc') as media:
     doc = json.loads(subprocess.check_output(cmd, stdin=media, timeout=60+count*.35))
@@ -148,6 +170,8 @@ def launch():
     if (row['frame'] != j or base['frame'] != j or base['size'] != list(SIZE)
         or row['views'][0] != base['objects'] or len(row['views']) != args.passes):
       raise ValueError(f'Full frame disagrees with the original at {j}')
+  if args.vehicle_width:
+    doc['windows'] = views
   print(json.dumps(doc, allow_nan=False, separators=(',', ':')))
 
 

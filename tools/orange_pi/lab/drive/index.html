@@ -1,0 +1,173 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#09141f"><title>Apex Vision · Drive replay</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}html,body{color-scheme:dark;margin:0;width:100%;height:100%;overflow:hidden;background:#09141f;color:#f3f8ff;font:15px/1.3 system-ui,sans-serif;--a:#6ee9d2;--muted:#afc3d4;--panel:#0c1925ed}
+body{display:grid;grid-template-rows:auto 1fr auto}
+button,select{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:10px;background:#1a2c3b;min-height:40px;padding:0 15px}
+button:hover,select:hover{background:#284256}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--a)}
+header,footer,.group,.brand,#hud,.tabs{display:flex;align-items:center;gap:9px}
+header{position:relative;justify-content:space-between;padding:14px max(2vw,16px);background:#0b1521;border-bottom:1px solid #223143}
+.brand{font-size:15px;font-weight:700;letter-spacing:.085em;white-space:nowrap}.brand small{color:var(--a);font-size:inherit;font-weight:450}
+.brand svg{margin-right:3px;color:var(--a)}
+.tabs{gap:3px;background:#07101b;padding:3px;border-radius:12px}
+.tabs button{background:none;color:#abbdd0;padding:0 15px;min-height:36px;font-weight:500;font-size:14px}
+.tabs [aria-pressed=true]{background:#283e50;color:#fff}
+#layout button[aria-pressed=true]{background:var(--a);color:#092729}
+#stage{position:relative;min-width:0;min-height:0;overflow:hidden;isolation:isolate;background:#0d1a26}
+#world,#cam{display:block;position:absolute;inset:0;height:100%;width:100%;outline:none}
+#world{cursor:grab;touch-action:none}#world:active{cursor:grabbing}
+#cam{object-fit:contain;background:#07101a;pointer-events:none}
+#stage[data-view=inset] #cam{top:20px;left:2vw;width:min(29vw,440px);height:auto;aspect-ratio:964/604;border-radius:14px;border:1px solid #9fc0db55;box-shadow:0 9px 30px #0005}
+#stage[data-view=solo] #cam{width:1px;height:1px;opacity:0}
+#stage[data-view=split] #cam{width:46%;border-right:1px solid #395064}
+#stage[data-view=split] #world{left:46%;width:54%}
+#hud{position:absolute;top:22px;right:max(2vw,16px);align-items:flex-end;text-align:right;flex-direction:column;gap:0;pointer-events:none;text-shadow:0 2px 12px #000b}
+#mark{position:absolute;pointer-events:none;border-radius:6px;background:
+ linear-gradient(#ffbd52,#ffbd52) left top,
+ linear-gradient(#ffbd52,#ffbd52) left bottom,
+ linear-gradient(#ffbd52,#ffbd52) right top,
+ linear-gradient(#ffbd52,#ffbd52) right bottom,
+ linear-gradient(#ffbd52,#ffbd52) left top,
+ linear-gradient(#ffbd52,#ffbd52) left bottom,
+ linear-gradient(#ffbd52,#ffbd52) right top,
+ linear-gradient(#ffbd52,#ffbd52) right bottom;
+ background-repeat:no-repeat;background-size:13px 2px,13px 2px,13px 2px,13px 2px,2px 11px,2px 11px,2px 11px,2px 11px;filter:drop-shadow(0 1px 2px #0009)}
+#pedal{font-size:clamp(11px,1.02vw,13px);margin-top:6px;color:#bacddd;font-weight:530}
+#pedal[data-state="brake"]{color:#ff928d}
+#pedal[data-state="gas"]{color:#85e3cf}
+#cue{margin-top:7px;border-radius:8px;padding:6px 10px;font-size:clamp(11px,1.2vw,14px);color:#ffca76;background:#29241ce8;border:1px solid #f8b95b69;font-weight:550}
+#cue::before{content:'◆';padding-right:.55em;font-size:9px}
+#velocity{font-size:clamp(34px,4.2vw,64px);font-weight:520;letter-spacing:-.055em;line-height:1;font-variant-numeric:tabular-nums}
+#hud small{font-size:13px;color:#e0eaf5}
+#lights{display:flex;gap:7px;margin:13px 0 0}#lights:not(:empty)::before{content:"In view";font-size:11px;color:#c6d5e7;line-height:1}#lights{align-items:center}#lights span{width:13px;height:13px;border:1px solid #fbffff9c;border-radius:50%;box-shadow:0 0 17px currentColor;background:currentColor}
+.red{color:#ff626c}.amber{color:#ffbb58}.green{color:#49efaf}
+#tools{position:absolute;bottom:16px;right:max(2vw,16px);display:flex;gap:6px}
+#tools button{background:#0a1826dc;border:1px solid #a1b8ce44;font-size:13px;min-height:38px;backdrop-filter:blur(12px)}
+#tools [aria-pressed=true]{color:var(--a);border-color:#63e4c675}
+#message{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#07121ae8;padding:13px 21px;border-radius:13px;text-align:center;z-index:2;pointer-events:none}
+#message:empty{display:none}
+#library{position:absolute;bottom:16px;left:max(2vw,16px);font-size:13px}
+#library summary{display:flex;align-items:center;gap:8px;cursor:pointer;border-radius:10px;border:1px solid #a1b8ce44;padding:0 14px;min-height:38px;background:#0a1826e8;list-style:none}
+#library summary::-webkit-details-marker{display:none}
+#library summary::after{content:"";border:solid var(--a);border-width:1.5px 1.5px 0 0;width:6px;height:6px;transform:translateY(2px) rotate(-45deg)}
+#library[open] summary::after{transform:translateY(-1px) rotate(135deg)}
+#library nav{position:absolute;bottom:calc(100% + 6px);left:0;min-width:208px;background:#0b1b2afc;border:1px solid #3c5568;padding:5px;border-radius:12px;box-shadow:0 8px 34px #020c1680}
+#library a{display:block;padding:11px;border-radius:7px;text-decoration:none;color:#e1edf4;font-size:14px}
+#library a:hover,#library a:focus-visible,#library summary:hover{color:var(--a);background:#21394d}
+footer{padding:12px max(2vw,16px) max(12px,env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid #203548;gap:14px}
+#seek{accent-color:var(--a);flex:1;min-width:35px;cursor:pointer;height:36px}
+#play,#replay,#full{display:grid;place-items:center;width:42px;min-width:42px;padding:0;height:42px}
+#play{background:var(--a);color:#09252d;border-radius:50%}
+#play .running,#play[data-playing=true] .paused{display:none}#play[data-playing=true] .running{display:block}
+#clock{font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap;color:#cadae9}
+#rate{font-size:14px;padding:0 8px}
+@media(max-width:990px){.brand{font-size:13px}.brand small{display:none}.tabs button{font-size:13px;padding:0 10px}header{padding:11px 14px}}
+@media(max-width:730px){header{display:grid;grid-template-columns:1fr auto;gap:6px;padding:7px 10px}.brand small{display:inline}#chooser{grid-column:1/-1;grid-row:2}#chooser button{flex:1}
+#stage[data-view=split] #world{top:40%;left:0;height:60%;width:100%}#stage[data-view=split] #cam{width:100%;height:40%;border:0;border-bottom:1px solid #395064}
+#stage[data-view=split] #hud{top:calc(40% + 10px)}
+#stage[data-view=inset] #cam{left:10px;top:10px;width:41vw;max-width:215px;border-radius:10px}
+#hud{right:12px;top:12px}#tools{right:9px;bottom:9px}#tools button{font-size:12px;padding:0 10px;min-height:34px}
+footer{gap:7px;padding:10px 10px max(10px,env(safe-area-inset-bottom))}#clock{font-size:11px}#library{left:9px;bottom:9px;font-size:12px}#library summary{min-height:34px;padding:0 10px}#full{display:none}
+#rate{font-size:12px}#replay{width:34px;min-width:34px;background:transparent}#lights{margin-top:6px}#lights:not(:empty)::before{content:"In view";font-size:11px;color:#c6d5e7;line-height:1}#lights{align-items:center}#lights span{height:10px;width:10px}}
+@media(max-width:405px){.brand{font-size:11px;gap:4px}.brand svg{width:18px}.tabs button{min-height:32px;font-size:12px;padding:0 8px}.brand small{display:none}#replay{min-width:22px;width:22px}footer{gap:4px}}
+@media(max-height:530px){header{display:flex;padding:2px 9px;gap:3px}.brand{display:none}.tabs button{padding:0 8px;min-height:30px}#stage[data-view=inset] #cam{width:25vw;top:8px;left:9px}footer{padding:4px 12px}#tools{bottom:8px}}
+@media(min-width:731px) and (max-width:880px){header{padding-inline:9px}.brand{font-size:12px;gap:4px}.tabs button{font-size:13px;padding:0 9px}}
+@media(max-width:370px){#chooser button{padding:0 4px}.tabs button{padding:0 5px}header{padding-inline:6px}#seek{width:0}#clock{font-size:10px}#tools button{padding:0 7px}}
+@media(max-height:530px) and (max-width:630px){header{display:grid;grid-template-columns:1fr}#layout button{flex:1}}
+[hidden]{display:none!important}
+#review{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px max(2vw,16px);background:#0f1e2d;border-top:1px solid #284054;font-size:13px;font-variant-numeric:tabular-nums}
+#review button{background:transparent;min-height:34px;text-align:left;padding:0;white-space:nowrap;color:#bbccda;font-size:13px}
+#review b{font-size:15px;color:#ffc572;font-weight:570}
+#review[data-tone=calm] b{color:#a6bcce}
+#review[data-tone=close] b{color:var(--a)}
+#readings{display:flex;align-items:center;gap:clamp(16px,3vw,54px);color:var(--muted)}
+#readings strong{color:#eef5fc;margin-left:.45em;font-weight:550}
+#review #prediction{display:flex;align-items:center;gap:8px;color:#d2c4ff}
+#prediction::before{content:'';width:19px;border-top:2px dashed currentColor}
+#prediction[aria-pressed=false]{opacity:.55}
+#review #why{width:30px;min-height:30px;border-radius:50%;border:1px solid #466179;text-align:center;font:italic bold 16px Georgia,serif}
+#review #why:hover,#review #why[aria-expanded=true]{background:#26435c}
+#review #jumps{display:flex;gap:8px}
+#review #jumps button,#explain button{padding:0 13px;border-radius:9px;color:#d6ebfa;border:1px solid #3a566e;font-size:13px;min-height:33px}
+#review #jumps button:hover,#explain button:hover{background:#294662}
+#explain{position:absolute;bottom:9px;right:9px;z-index:4;max-width:min(440px,calc(100% - 18px));max-height:calc(100% - 18px);overflow:auto;box-shadow:0 12px 34px #06101ccc;background:#0b1827fa;border:1px solid #4c657b;border-radius:16px;padding:16px 18px;font-size:14px;line-height:1.45;color:#c8dbe9}
+#explain h2{font-size:16px;margin:3px 0 15px;color:white}
+#explain #closeWhy{float:right;margin-left:9px}
+#explain p{margin:10px 0}
+#explain b{font-weight:590;color:white}
+#explain .details{display:flex;flex-wrap:wrap;gap:6px}
+@media(max-width:1000px){
+ #readings span,#readings strong{display:block;text-align:left}#readings strong{margin:1px 0 0}#review{gap:8px}
+ #review b{font-size:14px}#readings{gap:16px}}
+@media(max-width:730px){
+ #review{display:grid;grid-template-columns:1fr auto auto;gap:0 8px;padding:5px 12px;font-size:12px}
+ #readings,#review #jumps{grid-column:1/-1;grid-row:2;justify-content:space-between;gap:4px;min-height:33px}
+ #review #jumps{justify-content:flex-start}
+ #review #jumps button{flex:1;padding:0 6px;text-align:center;min-height:28px;font-size:12px}
+ #readings strong{display:inline-block;margin:0 0 0 4px}
+ #review #prediction{font-size:12px;min-height:28px;gap:5px}#prediction::before{width:14px}
+ #review #why{width:24px;min-height:24px;font-size:14px}
+ #review b{font-size:13px}
+ #stage[data-view=split] #cue{margin-top:4px;padding:4px 6px;font-size:10px}
+}
+@media(max-width:414px){#review{padding:5px 10px;font-size:11px}#readings strong{margin-left:3px}}
+@media(max-width:374px){#review #prediction{font-size:11px}#readings strong{display:block;margin:0}#review #jumps button{font-size:11px}#review b{font-size:12px}}
+@media(max-height:530px){
+ #review{display:flex;padding:3px 9px;gap:6px}#review b,#review #prediction{font-size:11px}
+ #readings{gap:9px;font-size:10px}#readings strong{display:block;margin:0}
+ #stage[data-view=split] #world{top:0;left:46%;height:100%;width:54%}
+ #stage[data-view=split] #cam{width:46%;height:100%;border-bottom:0}
+ #stage[data-view=split] #hud{top:6px}#velocity{font-size:23px}
+ #stage #cue{font-size:10px;margin:3px 0;padding:4px}#pedal{margin:1px 0}
+ #review #jumps button{padding:0 6px;font-size:10px}
+}
+@media(max-height:530px) and (max-width:624px){#review #jumps button:nth-child(2),#readings span:last-child{display:none}#review #jumps button{padding:0 4px}#review #prediction::before{display:none}}
+</style></head>
+<body>
+<header>
+<div class="brand"><svg width="25" height="22" viewBox="0 0 28 24" fill="none" aria-hidden="true"><path d="M2 21 14 2l12 19M10 21l4-7 4 7" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round"/></svg>APEX <small>VISION</small></div>
+<nav class="tabs" id="chooser" aria-label="Recorded drive"><button data-clip="rider">Daylight</button><button data-clip="turn">Night turn</button><button data-clip="rain">Wet road</button><button data-clip="queue">Queue</button></nav>
+<div class="tabs" id="layout" aria-label="Camera layout"><button data-view="inset">Inset</button><button data-view="split">Split</button><button data-view="solo">3D only</button></div>
+</header>
+<main id="stage" data-view="inset">
+<canvas id="world" aria-label="3D replay. Drag to orbit."></canvas>
+<video id="cam" muted playsinline preload="auto" aria-label="Road recording"></video>
+<div id="mark" hidden aria-hidden="true"></div>
+<div id="hud"><div><span id="velocity"></span> <small>mph</small></div><div id="pedal" hidden></div><div id="cue" hidden>Cross traffic · Replay</div><div id="lights" title="Detected colors anywhere in the image, including other lanes and crosswalks"></div></div>
+<details id="library"><summary>Library</summary>
+<nav aria-label="Recorded studies">
+<a href="/lab/?clip=walk&amp;view=split&amp;frame=485">All 8 drives</a>
+<a href="/review">Pedestrian review</a>
+<a href="/compare">Stopped car comparison</a>
+</nav></details>
+<div id="tools"><button id="chase" aria-pressed="true">Follow</button><button id="above" aria-pressed="false">Overhead</button></div>
+<div id="message" role="status">Loading drive…</div>
+<aside id="explain" aria-label="How to read this replay" hidden>
+<button id="closeWhy">Close</button><h2>Reading the crossing</h2>
+<p><b style="color:#ffc572">Amber</b> marks a vehicle seen moving across our heading. It can stay highlighted while still visible. Losing the highlight doesn’t mean the road is clear.</p>
+<p><b>Depth</b> comes from Depth Anything V2. <b>Contact</b> estimates distance from the bottom of the vehicle in the image. Both use the same camera. Agreement takes three observations and can still be wrong.</p>
+<p><b>Road</b> checks visible pavement on the approach using TwinLiteNet+. It excludes the vehicle. The <b style="color:#d2c4ff">dashed line</b> stops where the comma’s prediction ends. The <b style="color:#79b2ff">blue strip</b> shows the course actually driven.</p>
+<p id="detail"></p>
+<p>Only the recorded driver used the pedals. This review makes no braking decision.</p>
+<div class="details"><button data-jump="546">First cue</button><button data-jump="680">Agreement</button><button data-jump="700">Brake press</button></div>
+</aside>
+</main>
+<div>
+<section id="review" hidden aria-label="Crossing evidence">
+<b id="judgment">Night turn</b>
+<div id="readings" hidden><span>Depth<strong id="depth"></strong></span><span>Contact<strong id="contact"></strong></span><span>Road<strong id="surface"></strong></span></div>
+<div id="jumps"><button data-jump="546">First cue</button><button data-jump="680">Agreement</button><button data-jump="700">Brake press</button></div>
+<button id="prediction" aria-pressed="true" title="Toggle dashed model path during the crossing">Model path</button>
+<button id="why" aria-label="Explain the crossing evidence" aria-expanded="false" aria-controls="explain">i</button>
+</section>
+<footer>
+<button id="play" aria-label="Play"><svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor"><path class="paused" d="M5 2 18 10 5 18Z"/><path class="running" d="M4 2h4v16H4zM12 2h4v16h-4z"/></svg></button>
+<button id="replay" aria-label="Replay from beginning"><svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round"><path d="M4 10a8 8 0 1 1 1.5 7M4 4v6h6"/></svg></button>
+<input id="seek" type="range" aria-label="Drive position" min="0" max="1" step=".01" value="0">
+<span id="clock">0:00 / 0:23</span>
+<select id="rate" aria-label="Playback speed"><option value=".25">¼×</option><option value=".5">½×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select>
+<button id="full" aria-label="Full screen"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 7V1h6m6 0h6v6m0 6v6h-6m-6 0H1v-6"/></svg></button>
+</footer></div><script src="/drive.js"></script>
+</body></html>

@@ -1,0 +1,23 @@
+# The replay sources are public. Media and all derived observations are private.
+__pycache__/
+*.mp4
+*.hevc
+*.h264
+*.h265
+*.avc
+*.jpg
+*.png
+*.json
+*.jsonl
+*.npz
+*.onnx
+*.rknn
+*.pem
+*.crt
+*.key
+*.sha
+*.log
+*.csv
+*input/
+drive/drive.js
+drive/fixture/

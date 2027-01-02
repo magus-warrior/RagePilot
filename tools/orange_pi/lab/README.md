@@ -1,3 +1,5 @@
+[Current 3D player and reconstruction](drive/README.md) · [Paired accessory](../README.md)
+
 # Apex Vision replay lab · version 5
 
 This private viewer has no connection to vehicle commands. Keep recordings, credentials and generated pages outside the checkout. Consult the local shared handoff for the current preview, data locations and rollback procedure.
